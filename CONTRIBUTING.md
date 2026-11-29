@@ -19,7 +19,7 @@ Everyone taking part is expected to follow the
 
 ## Development setup
 
-Requirements: Node.js 22.9 or later, pnpm (the version is set in
+Requirements: Node.js 22.19 or later, pnpm (the version is set in
 `package.json`) and PostgreSQL.
 
 ```bash
