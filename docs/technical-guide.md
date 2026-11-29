@@ -269,7 +269,7 @@ triggers reject `UPDATE`, `DELETE` and `TRUNCATE`.
 
 | Requirement | Notes |
 | --- | --- |
-| Docker with Docker Compose | For the supported installation. To [install without Docker](#install-without-docker), Node.js 22.9 or later and PostgreSQL 16 or later instead. |
+| Docker with Docker Compose | For the supported installation. To [install without Docker](#install-without-docker), Node.js 22.19 or later and PostgreSQL 16 or later instead. |
 | Git | To obtain the source. |
 | An Anthropic or OpenAI API key | Needed for AI features. Usage is billed by the provider. |
 | Memory and disk | Modest: one Node.js process for the API server, one for the worker, and PostgreSQL. Files are stored in the database, so plan disk space for attachments. |
@@ -303,7 +303,7 @@ next to a PostgreSQL server you manage yourself. The examples below use a
 checkout in `/opt/nodstep`, a system user `nodstep` and systemd; adjust them
 to your server.
 
-**1. Install the tools.** Node.js 22.9 or later, PostgreSQL 16 or later and
+**1. Install the tools.** Node.js 22.19 or later, PostgreSQL 16 or later and
 Git. Enable pnpm with `sudo corepack enable`.
 
 Then create the system user that runs Nodstep, and the folder it is installed
@@ -1684,7 +1684,7 @@ pages.
 
 | Tool | Version |
 | --- | --- |
-| Node.js | 22.9 or later |
+| Node.js | 22.19 or later |
 | pnpm | The version in `packageManager` in `package.json` (enable with `corepack enable`) |
 | PostgreSQL | 16 is used in CI; a local server for development and tests |
 
