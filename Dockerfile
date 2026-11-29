@@ -1,5 +1,5 @@
 # One image for both the API and the worker.
-FROM node:22-alpine AS build
+FROM node:26-alpine AS build
 RUN corepack enable
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -12,7 +12,7 @@ RUN pnpm build
 # Production dependencies plus the built API (dist) and migrations (drizzle).
 RUN pnpm --filter @nodstep/api deploy --legacy --prod /out
 
-FROM node:22-alpine
+FROM node:26-alpine
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /out ./
