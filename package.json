@@ -1,0 +1,37 @@
+{
+  "name": "nodstep",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Open-source platform for running business processes with AI and human approvals.",
+  "homepage": "https://nodstep.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nodstep/nodstep.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nodstep/nodstep/issues"
+  },
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "db:generate": "pnpm --filter @nodstep/api db:generate",
+    "db:migrate": "pnpm --filter @nodstep/api db:migrate",
+    "workflow:load": "pnpm --filter @nodstep/api workflow:load",
+    "settings:reset": "pnpm --filter @nodstep/api settings:reset",
+    "reset-password": "pnpm --filter @nodstep/api reset-password",
+    "test:model": "pnpm --filter @nodstep/api test:model",
+    "schema:generate": "pnpm --filter @nodstep/api schema:generate"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

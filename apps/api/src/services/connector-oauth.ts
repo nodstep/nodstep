@@ -1,0 +1,356 @@
+/**
+ * Signing in to an MCP server through its own sign-in page (OAuth 2.1, as the
+ * MCP specification describes it), instead of pasting a key into a header.
+ *
+ * A system admin presses "Sign in at the server": Nodstep finds the
+ * server's sign-in service, registers itself there, and sends the browser to
+ * the sign-in page. The server sends the browser back with a code, which is
+ * exchanged for tokens. From then on Nodstep acts at that server as the
+ * person who signed in, and renews the access token by itself.
+ *
+ * Everything secret (the registration, the tokens, the half-finished sign-in)
+ * lives in the connector's encrypted credentials, next to any headers.
+ */
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import {
+  discoverOAuthServerInfo,
+  exchangeAuthorization,
+  refreshAuthorization,
+  registerClient,
+  selectResourceURL,
+  startAuthorization,
+  type OAuthClientProvider,
+} from '@modelcontextprotocol/sdk/client/auth.js';
+import { OAuthError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import type { AuthorizationServerMetadata, OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { McpSettingsSchema } from '@nodstep/shared';
+import { audit, type Actor } from '../audit';
+import { db } from '../db/client';
+import { connectors } from '../db/schema';
+import { StepError } from '../engine/types';
+import { HttpError } from '../errors';
+import { appUrl } from '../gateway/outbound';
+import { remoteConnector, type RemoteConnector } from '../actions/remote';
+import { guardedFetch } from './guarded-fetch';
+import { decryptSecrets, encryptSecrets } from './secrets';
+
+type ConnectorRow = typeof connectors.$inferSelect;
+
+export const OAUTH_CALLBACK_PATH = '/api/connectors/oauth/callback';
+/** How long a started sign-in may take before the answer is refused. */
+const PENDING_MS = 10 * 60_000;
+/** Renew an access token this long before it runs out, so a call never starts with a dying one. */
+const RENEW_EARLY_MS = 60_000;
+
+export interface StoredOAuth {
+  /** The sign-in service the MCP server points to. */
+  authorizationServerUrl: string;
+  metadata?: AuthorizationServerMetadata;
+  /** What the tokens are for, where the server says so. */
+  resource?: string;
+  /** The address the registration was made for. A changed address needs a new registration. */
+  redirectUri: string;
+  /** Nodstep's registration at the sign-in service. */
+  client: OAuthClientInformationMixed;
+  tokens?: OAuthTokens;
+  /** When the tokens were issued, to know when the access token runs out. */
+  obtainedAt?: number;
+  signedInBy?: string;
+  /** A sign-in that has been started and not yet answered. */
+  pending?: { state: string; codeVerifier: string; startedAt: number };
+}
+
+/**
+ * An application a system admin registered by hand at the sign-in service,
+ * for a service that does not let Nodstep register itself (Google,
+ * Microsoft, Salesforce). Used in place of a registration of Nodstep's own.
+ */
+export interface RegisteredClient {
+  clientId: string;
+  clientSecret?: string;
+}
+
+/** What a connector's encrypted credentials hold. */
+export interface StoredSecrets {
+  headers?: Record<string, string>;
+  oauth?: StoredOAuth;
+  registeredClient?: RegisteredClient;
+}
+
+export const storedSecrets = (row: Pick<ConnectorRow, 'configEncrypted'>): StoredSecrets => decryptSecrets<StoredSecrets>(row.configEncrypted) ?? {};
+
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
+const signInEnded = (name: string): string =>
+  'The sign-in for "' + name + '" has ended. A system admin signs in again on the Connectors page.';
+
+/**
+ * Start a sign-in: returns the address of the server's sign-in page, to send
+ * the admin's browser to.
+ */
+export async function beginConnectorSignIn(connectorId: string): Promise<string> {
+  const [connector] = await db.select().from(connectors).where(eq(connectors.id, connectorId));
+  if (!connector || connector.type !== 'mcp') throw new HttpError(404, 'Connector not found.');
+  const { url } = McpSettingsSchema.parse(connector.settings);
+  const host = hostOf(url);
+
+  let info;
+  try {
+    info = await discoverOAuthServerInfo(url, { fetchFn: guardedFetch });
+  } catch (err) {
+    throw new HttpError(400, 'Could not ask ' + host + ' how to sign in: ' + (err instanceof Error ? err.message : String(err)));
+  }
+  const metadata = info.authorizationServerMetadata;
+  if (!metadata) {
+    throw new HttpError(400, host + ' does not offer a sign-in page. Give Nodstep a key or token instead, under Edit on the Connectors page.');
+  }
+
+  const redirectUri = appUrl(OAUTH_CALLBACK_PATH);
+  const secrets = storedSecrets(connector);
+  const known = secrets.oauth;
+  const given = secrets.registeredClient;
+  const sameRegistration =
+    known !== undefined &&
+    known.authorizationServerUrl === info.authorizationServerUrl &&
+    known.redirectUri === redirectUri &&
+    (given === undefined || known.client.client_id === given.clientId);
+
+  // Ask for what the server says it needs, and for a token that can be renewed where that has to be asked for.
+  const scopes = new Set(info.resourceMetadata?.scopes_supported ?? []);
+  if (metadata.scopes_supported?.includes('offline_access')) scopes.add('offline_access');
+  const scope = scopes.size ? [...scopes].join(' ') : undefined;
+
+  // An application registered by hand comes first; otherwise Nodstep's own registration, made once.
+  let client: OAuthClientInformationMixed | undefined = given
+    ? { client_id: given.clientId, ...(given.clientSecret ? { client_secret: given.clientSecret } : {}) }
+    : sameRegistration
+      ? known.client
+      : undefined;
+  if (!client) {
+    if (!metadata.registration_endpoint) {
+      throw new HttpError(
+        400,
+        host +
+          ' does not let Nodstep register itself. Register Nodstep there by hand, with ' +
+          redirectUri +
+          ' as the address to return to, and enter its client ID and secret under Edit on the Connectors page.',
+      );
+    }
+    try {
+      client = await registerClient(info.authorizationServerUrl, {
+        fetchFn: guardedFetch,
+        metadata,
+        scope,
+        clientMetadata: {
+          client_name: 'Nodstep',
+          client_uri: appUrl('/'),
+          redirect_uris: [redirectUri],
+          grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'],
+          token_endpoint_auth_method: 'none',
+        },
+      });
+    } catch (err) {
+      throw new HttpError(400, host + ' refused to register Nodstep: ' + (err instanceof Error ? err.message : String(err)));
+    }
+  }
+
+  let resource: URL | undefined;
+  try {
+    resource = await selectResourceURL(url, {} as OAuthClientProvider, info.resourceMetadata);
+  } catch (err) {
+    throw new HttpError(400, 'The sign-in service of ' + host + ' is set up for another address: ' + (err instanceof Error ? err.message : String(err)));
+  }
+
+  // The connector's id is in the state, so the answer finds its connector; the random part proves the answer is to this request.
+  const state = connectorId + '.' + randomBytes(24).toString('base64url');
+  const { authorizationUrl, codeVerifier } = await startAuthorization(info.authorizationServerUrl, { metadata, clientInformation: client, redirectUrl: redirectUri, scope, state, resource });
+  // Google gives a token that can be renewed only when asked this way, and only on a consent the person has just given.
+  if (new URL(info.authorizationServerUrl).hostname === 'accounts.google.com') {
+    authorizationUrl.searchParams.set('access_type', 'offline');
+    authorizationUrl.searchParams.set('prompt', 'consent');
+  }
+
+  const oauth: StoredOAuth = {
+    authorizationServerUrl: info.authorizationServerUrl,
+    metadata,
+    resource: resource?.href,
+    redirectUri,
+    client,
+    // What works now keeps working until the new sign-in is finished.
+    ...(sameRegistration ? { tokens: known.tokens, obtainedAt: known.obtainedAt, signedInBy: known.signedInBy } : {}),
+    pending: { state, codeVerifier, startedAt: Date.now() },
+  };
+  await db
+    .update(connectors)
+    .set({ configEncrypted: encryptSecrets({ ...secrets, oauth } satisfies StoredSecrets) })
+    .where(eq(connectors.id, connectorId));
+  return authorizationUrl.href;
+}
+
+/**
+ * The server sent the browser back. Exchange the code for tokens and keep
+ * them. Returns the connector, so its actions can be read.
+ */
+export async function finishConnectorSignIn(actor: Actor, answer: { state?: string; code?: string; error?: string; error_description?: string }): Promise<{ id: string; name: string }> {
+  const expired = new HttpError(400, 'That sign-in was not started here, or took too long. Press Sign in at the server again.');
+  const connectorId = answer.state?.split('.')[0] ?? '';
+  if (!/^[0-9a-f-]{36}$/i.test(connectorId)) throw expired;
+  const [connector] = await db.select().from(connectors).where(eq(connectors.id, connectorId));
+  if (!connector || connector.type !== 'mcp') throw expired;
+  const secrets = storedSecrets(connector);
+  const oauth = secrets.oauth;
+  const pending = oauth?.pending;
+  const given = Buffer.from(answer.state ?? '');
+  const wanted = Buffer.from(pending?.state ?? '');
+  if (!oauth || !pending || given.length !== wanted.length || !timingSafeEqual(given, wanted) || Date.now() - pending.startedAt > PENDING_MS) throw expired;
+
+  // Answered once: whatever happens next, this sign-in cannot be answered again.
+  const { pending: _answered, ...settled } = oauth;
+  await db
+    .update(connectors)
+    .set({ configEncrypted: encryptSecrets({ ...secrets, oauth: settled } satisfies StoredSecrets) })
+    .where(eq(connectors.id, connectorId));
+
+  const host = hostOf(oauth.authorizationServerUrl);
+  if (answer.error || !answer.code) {
+    const why = answer.error === 'access_denied' ? 'the sign-in was cancelled or refused' : answer.error_description || answer.error || 'no code came back';
+    throw new HttpError(400, 'Signing in at ' + host + ' was not completed: ' + why + '.');
+  }
+
+  let tokens: OAuthTokens;
+  try {
+    tokens = await exchangeAuthorization(oauth.authorizationServerUrl, {
+      fetchFn: guardedFetch,
+      metadata: oauth.metadata,
+      clientInformation: oauth.client,
+      authorizationCode: answer.code,
+      codeVerifier: pending.codeVerifier,
+      redirectUri: oauth.redirectUri,
+      resource: oauth.resource ? new URL(oauth.resource) : undefined,
+    });
+  } catch (err) {
+    throw new HttpError(400, host + ' did not accept the sign-in: ' + (err instanceof Error ? err.message : String(err)));
+  }
+
+  // The sign-in replaces any key in a header: one way of signing in at a time. The application registered by hand stays.
+  const next: StoredSecrets = { oauth: { ...settled, tokens, obtainedAt: Date.now(), signedInBy: actor.email }, ...(secrets.registeredClient ? { registeredClient: secrets.registeredClient } : {}) };
+  await db
+    .update(connectors)
+    .set({ configEncrypted: encryptSecrets(next), lastError: null })
+    .where(eq(connectors.id, connectorId));
+  await audit(db, {
+    actor,
+    action: 'connector.signed_in',
+    object: 'connector:' + connectorId,
+    detail: { name: connector.name, signInService: oauth.authorizationServerUrl, renewsItself: Boolean(tokens.refresh_token), replacedHeaders: Object.keys(secrets.headers ?? {}) },
+  });
+  return { id: connectorId, name: connector.name };
+}
+
+/**
+ * The access token to use now. It is renewed first when it is about to run
+ * out, or when `refused` is the token the server has just turned down. One
+ * renewal at a time per connector: the web server and the worker would
+ * otherwise both spend the same renewal token, and one would be signed out.
+ */
+async function accessToken(connectorId: string, name: string, refused?: string): Promise<string> {
+  const result = await db.transaction(async (tx): Promise<{ token: string } | { ended: true }> => {
+    const [row] = await tx.select().from(connectors).where(eq(connectors.id, connectorId)).for('update');
+    const secrets = row ? storedSecrets(row) : {};
+    const oauth = secrets.oauth;
+    if (!row || !oauth?.tokens) return { ended: true };
+    const { tokens } = oauth;
+    const runsOutAt = tokens.expires_in !== undefined && oauth.obtainedAt !== undefined ? oauth.obtainedAt + tokens.expires_in * 1000 : null;
+    const renew = refused !== undefined ? tokens.access_token === refused : runsOutAt !== null && runsOutAt - Date.now() < RENEW_EARLY_MS;
+    if (!renew) return { token: tokens.access_token };
+
+    const end = async (): Promise<{ ended: true }> => {
+      const { tokens: _gone, obtainedAt: _at, ...rest } = oauth;
+      await tx
+        .update(connectors)
+        .set({ configEncrypted: encryptSecrets({ ...secrets, oauth: rest } satisfies StoredSecrets), lastError: signInEnded(name) })
+        .where(eq(connectors.id, connectorId));
+      return { ended: true };
+    };
+    if (!tokens.refresh_token) return end();
+    let renewed: OAuthTokens;
+    try {
+      renewed = await refreshAuthorization(oauth.authorizationServerUrl, {
+        fetchFn: guardedFetch,
+        metadata: oauth.metadata,
+        clientInformation: oauth.client,
+        refreshToken: tokens.refresh_token,
+        resource: oauth.resource ? new URL(oauth.resource) : undefined,
+      });
+    } catch (err) {
+      // The sign-in service said no: the sign-in is over. Anything else (it is down, the network) may pass.
+      if (err instanceof OAuthError) return end();
+      throw err;
+    }
+    const kept: OAuthTokens = { ...renewed, refresh_token: renewed.refresh_token ?? tokens.refresh_token };
+    await tx
+      .update(connectors)
+      .set({ configEncrypted: encryptSecrets({ ...secrets, oauth: { ...oauth, tokens: kept, obtainedAt: Date.now() } } satisfies StoredSecrets) })
+      .where(eq(connectors.id, connectorId));
+    return { token: kept.access_token };
+  });
+  // Trying again would not help: a person has to sign in.
+  if ('ended' in result) throw new StepError(signInEnded(name));
+  return result.token;
+}
+
+/**
+ * The headers that sign a request in to this connector's own server: its
+ * stored credentials, or the access token of its sign-in. Only for that
+ * server: a download from any other host gets none of them.
+ */
+export async function signInHeaders(row: Pick<ConnectorRow, 'id' | 'name' | 'type' | 'configEncrypted'>): Promise<Record<string, string>> {
+  const secrets = storedSecrets(row);
+  const headers = { ...(secrets.headers ?? {}) };
+  if (row.type === 'mcp' && secrets.oauth?.tokens) headers.Authorization = 'Bearer ' + (await accessToken(row.id, row.name));
+  return headers;
+}
+
+const refusedToken = (err: unknown): boolean => (err as { code?: unknown } | null)?.code === 401;
+
+/**
+ * The connector, ready to call, whichever way it signs in. With a sign-in
+ * the access token is added to each request and renewed when needed; a
+ * request the server turns down is tried once more with a renewed token.
+ */
+export function connectorClient(row: Pick<ConnectorRow, 'id' | 'name' | 'type' | 'settings' | 'configEncrypted'>): RemoteConnector {
+  const secrets = storedSecrets(row);
+  const headers = secrets.headers ?? {};
+  if (row.type !== 'mcp' || !secrets.oauth) return remoteConnector(row.type, row.settings, { headers });
+  // Signed in before, and not any more: say so, rather than let the server answer "no token".
+  if (!secrets.oauth.tokens && Object.keys(headers).length === 0 && !secrets.oauth.pending) {
+    const ended = async (): Promise<never> => {
+      throw new StepError(signInEnded(row.name));
+    };
+    return { listActions: ended, call: ended };
+  }
+  if (!secrets.oauth.tokens) return remoteConnector(row.type, row.settings, { headers });
+
+  const run = async <T>(use: (connector: RemoteConnector) => Promise<T>): Promise<T> => {
+    const withToken = (token: string): RemoteConnector => remoteConnector(row.type, row.settings, { headers: { ...headers, Authorization: 'Bearer ' + token } });
+    const token = await accessToken(row.id, row.name);
+    try {
+      return await use(withToken(token));
+    } catch (err) {
+      if (!refusedToken(err)) throw err;
+      return use(withToken(await accessToken(row.id, row.name, token)));
+    }
+  };
+  return {
+    listActions: () => run((c) => c.listActions()),
+    call: (action, params, options) => run((c) => c.call(action, params, options)),
+  };
+}

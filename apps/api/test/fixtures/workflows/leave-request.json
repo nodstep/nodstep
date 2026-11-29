@@ -1,0 +1,248 @@
+{
+  "name": "Leave request",
+  "description": "A member of staff asks for time off. The AI reads the dates, asks for them if they are missing, and a business manager approves or declines. An approval comes with a calendar invite for the leave.",
+  "triggerExamples": [
+    "Can I take leave from 3 to 7 March?",
+    "I'd like to take next Friday off for a family event.",
+    "Please book two days of annual leave, 12 and 13 June."
+  ],
+  "definition": {
+    "schemaVersion": 1,
+    "start": "read",
+    "nodes": [
+      {
+        "id": "read",
+        "type": "ai",
+        "name": "Read the leave request",
+        "instruction": "Read this request for time off from a member of staff. Give the dates asked for in the employee's own words, and also as a first and a last day in the form YYYY-MM-DD (use today's date to work out the year). Give the reason if one is given. Use null for anything that is not stated. Do not guess dates.",
+        "input": {
+          "subject": "{{trigger.subject}}",
+          "request": "{{trigger.text}}"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "dates": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "first_day": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last_day": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "days": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "dates",
+            "first_day",
+            "last_day",
+            "days",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "has_dates",
+        "type": "condition",
+        "name": "Are the dates given?",
+        "expression": {
+          "!=": [
+            {
+              "var": "nodes.read.output.first_day"
+            },
+            null
+          ]
+        }
+      },
+      {
+        "id": "ask_dates",
+        "type": "approval",
+        "name": "Ask the requester for the dates",
+        "approver": {
+          "requester": true
+        },
+        "mode": "provide_input",
+        "title": "Which dates would you like off?",
+        "show": [
+          {
+            "label": "Your request",
+            "value": "{{trigger.text}}"
+          }
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "first_day": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "title": "First day off"
+            },
+            "last_day": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "title": "Last day off"
+            }
+          },
+          "required": [
+            "first_day",
+            "last_day"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "manager_approval",
+        "type": "approval",
+        "name": "Manager approval",
+        "approver": {
+          "role": "business_manager"
+        },
+        "mode": "approve",
+        "title": "{{requester.name}} asks for leave",
+        "show": [
+          {
+            "label": "Request",
+            "value": "{{trigger.text}}"
+          },
+          {
+            "label": "As asked",
+            "value": "{{nodes.read.output.dates}}"
+          },
+          {
+            "label": "Dates",
+            "value": "{{nodes.ask_dates.output.value.first_day ?? nodes.read.output.first_day}} to {{nodes.ask_dates.output.value.last_day ?? nodes.read.output.last_day}}"
+          },
+          {
+            "label": "Days",
+            "value": "{{nodes.read.output.days}}"
+          },
+          {
+            "label": "Reason",
+            "value": "{{nodes.read.output.reason}}"
+          }
+        ],
+        "remindAfter": {
+          "workingDays": 1
+        }
+      },
+      {
+        "id": "tell_approved",
+        "type": "action",
+        "name": "Tell the requester: approved",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "Your leave is approved",
+          "body": "Your leave for {{nodes.ask_dates.output.value.first_day ?? nodes.read.output.first_day}} to {{nodes.ask_dates.output.value.last_day ?? nodes.read.output.last_day}} was approved by {{nodes.manager_approval.output.decidedBy.name}}.\n\nComment: {{nodes.manager_approval.output.comment}}\n\nThe attached invite puts your leave in your calendar.",
+          "attachments": [
+            {
+              "type": "calendar",
+              "filename": "leave.ics",
+              "title": "Leave: {{requester.name}}",
+              "start": "{{nodes.ask_dates.output.value.first_day ?? nodes.read.output.first_day}}",
+              "end": "{{nodes.ask_dates.output.value.last_day ?? nodes.read.output.last_day}}",
+              "allDay": true,
+              "description": "Approved by {{nodes.manager_approval.output.decidedBy.name}}."
+            }
+          ]
+        },
+        "outputFields": [
+          "sent",
+          "to",
+          "attached"
+        ]
+      },
+      {
+        "id": "tell_declined",
+        "type": "action",
+        "name": "Tell the requester: declined",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "Your leave request was declined",
+          "body": "Your leave for {{nodes.ask_dates.output.value.first_day ?? nodes.read.output.first_day}} to {{nodes.ask_dates.output.value.last_day ?? nodes.read.output.last_day}} was declined by {{nodes.manager_approval.output.decidedBy.name}}.\n\nComment: {{nodes.manager_approval.output.comment}}"
+        },
+        "outputFields": [
+          "sent",
+          "to"
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "from": "read",
+        "to": "has_dates"
+      },
+      {
+        "from": "has_dates",
+        "to": "manager_approval",
+        "when": "true"
+      },
+      {
+        "from": "has_dates",
+        "to": "ask_dates",
+        "when": "false"
+      },
+      {
+        "from": "ask_dates",
+        "to": "manager_approval"
+      },
+      {
+        "from": "manager_approval",
+        "to": "tell_approved",
+        "when": "approved"
+      },
+      {
+        "from": "manager_approval",
+        "to": "tell_declined",
+        "when": "rejected"
+      }
+    ]
+  }
+}

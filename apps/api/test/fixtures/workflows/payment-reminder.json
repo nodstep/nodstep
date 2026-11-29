@@ -1,0 +1,97 @@
+{
+  "name": "Payment reminder",
+  "description": "A member of staff forwards an unpaid invoice (PDF) and asks for a reminder. The AI reads the invoice, checks earlier reminders, and drafts a polite reminder; once the staff member approves it, Nodstep emails it to the customer from the AI address, with the invoice attached.",
+  "triggerExamples": [
+    "Please send a payment reminder for the attached invoice.",
+    "Invoice INV-2041 is 30 days overdue, remind the customer. PDF attached.",
+    "Chase this unpaid invoice please."
+  ],
+  "definition": {
+    "schemaVersion": 1,
+    "start": "read",
+    "nodes": [
+      {
+        "id": "read",
+        "type": "ai",
+        "name": "Read the invoice",
+        "instruction": "Read the attached invoice (usually a PDF) and the staff member's note. Take the invoice number, customer, the customer's billing email address, amount, currency and due date from the invoice itself. Use null for anything the invoice does not show; never guess an email address.",
+        "input": { "subject": "{{trigger.subject}}", "note": "{{trigger.text}}", "forwarded_email": "{{trigger.quoted}}" },
+        "includeAttachments": true,
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "invoice_number": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "customer": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "customer_email": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "amount": { "anyOf": [{ "type": "number" }, { "type": "null" }] },
+            "currency": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "due_date": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["invoice_number", "customer", "customer_email", "amount", "currency", "due_date"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "history",
+        "type": "action",
+        "name": "Look up earlier reminders for this invoice",
+        "action": "search_job_history",
+        "params": { "query": "{{nodes.read.output.invoice_number}}", "limit": 5 },
+        "outputFields": ["jobs"]
+      },
+      {
+        "id": "draft",
+        "type": "ai",
+        "name": "Draft the reminder",
+        "instruction": "Draft a short, polite payment reminder to the customer for this invoice, on behalf of the staff member. State the invoice number, amount and due date. If earlier jobs show reminders were already sent, say so gently and ask when payment will be made. Do not threaten, charge interest or offer a discount unless the staff member's note or a rule says to. Address it to the customer's billing email; if it is unknown, leave the address empty for the staff member to fill in. Sign it with the staff member's name, not a placeholder.",
+        "input": { "note": "{{trigger.text}}", "staff_member": "{{requester.name}}", "invoice": "{{nodes.read.output}}", "earlier_jobs": "{{nodes.history.output.jobs}}" },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "to": { "type": "string" },
+            "subject": { "type": "string" },
+            "body": { "type": "string" }
+          },
+          "required": ["to", "subject", "body"],
+          "additionalProperties": false
+        },
+        "escalateTo": { "role": "business_manager" }
+      },
+      {
+        "id": "confirm",
+        "type": "approval",
+        "name": "Confirm the reminder",
+        "approver": { "requester": true },
+        "mode": "approve",
+        "title": "Send this payment reminder to {{nodes.draft.output.to}}, with the invoice attached?",
+        "show": [
+          { "label": "Invoice", "value": "{{nodes.read.output.invoice_number}}" },
+          { "label": "Amount", "value": "{{nodes.read.output.currency}} {{nodes.read.output.amount}}" },
+          { "label": "Due", "value": "{{nodes.read.output.due_date}}" }
+        ],
+        "editable": "{{nodes.draft.output}}",
+        "remindAfter": { "workingDays": 1 }
+      },
+      {
+        "id": "send",
+        "type": "action",
+        "name": "Send the reminder to the customer",
+        "action": "send_email",
+        "params": {
+          "to": "{{nodes.confirm.output.value.to}}",
+          "cc": "{{requester.email}}",
+          "subject": "{{nodes.confirm.output.value.subject}}",
+          "body": "{{nodes.confirm.output.value.body}}",
+          "attachments": [{ "type": "received" }]
+        },
+        "outputFields": ["sent", "to", "attached"]
+      }
+    ],
+    "edges": [
+      { "from": "read", "to": "history" },
+      { "from": "history", "to": "draft" },
+      { "from": "draft", "to": "confirm" },
+      { "from": "confirm", "to": "send", "when": "approved" }
+    ]
+  }
+}

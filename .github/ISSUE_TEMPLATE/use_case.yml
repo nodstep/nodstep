@@ -1,0 +1,35 @@
+name: Share a use case
+description: Describe a business process you would like to run with Nodstep.
+labels: [use case]
+body:
+  - type: markdown
+    attributes:
+      value: Use fictional or anonymised examples. Do not include real names, documents or company data.
+  - type: textarea
+    id: trigger
+    attributes:
+      label: What starts the task
+      description: For example an email from a colleague, a document from a customer, or a date.
+    validations:
+      required: true
+  - type: textarea
+    id: systems
+    attributes:
+      label: Systems and documents involved
+  - type: textarea
+    id: people
+    attributes:
+      label: People involved
+      description: Who asks for the work, who approves it, and who receives the result.
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions
+      description: Which decisions need a person's approval, and which can run automatically.
+  - type: textarea
+    id: outcome
+    attributes:
+      label: A successful result
+      description: What a good outcome looks like, including how exceptions are handled.
+    validations:
+      required: true

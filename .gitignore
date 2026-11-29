@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+# Hosted companies and their secrets.
+tenants.json
+# The encryption key and setup code the program keeps for itself.
+/data/
+*.log
+.DS_Store
+coverage/
+.claude/

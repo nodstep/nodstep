@@ -1,0 +1,100 @@
+{
+  "name": "Expense claim",
+  "description": "A member of staff emails an expense claim with photos or PDFs of the receipts attached. The AI reads the receipts, a business manager approves or declines, and the staff member is told.",
+  "triggerExamples": [
+    "Expense claim: taxi to the client meeting, receipt attached.",
+    "Please reimburse the team lunch on Friday. Receipt photo attached.",
+    "Claiming USD 40 for printer ink, see the attached PDF."
+  ],
+  "definition": {
+    "schemaVersion": 1,
+    "start": "read",
+    "nodes": [
+      {
+        "id": "read",
+        "type": "ai",
+        "name": "Read the claim and the receipts",
+        "instruction": "Read this expense claim and the attached receipts (photos or PDFs). Take the amount, currency, merchant and date from the receipts themselves, not from the message. Add up several receipts into one total. Say whether at least one receipt is attached and readable. Use null for anything you cannot read.",
+        "input": { "subject": "{{trigger.subject}}", "message": "{{trigger.text}}" },
+        "includeAttachments": true,
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "has_receipt": { "type": "boolean" },
+            "amount": { "anyOf": [{ "type": "number" }, { "type": "null" }] },
+            "currency": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "merchant": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "date": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "purpose": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["has_receipt", "amount", "currency", "merchant", "date", "purpose"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "has_receipt",
+        "type": "condition",
+        "name": "Is a receipt attached?",
+        "expression": { "==": [{ "var": "nodes.read.output.has_receipt" }, true] }
+      },
+      {
+        "id": "no_receipt",
+        "type": "action",
+        "name": "Ask for the receipt",
+        "action": "tell_people",
+        "params": {
+          "to": { "requester": true },
+          "subject": "Your expense claim needs a receipt",
+          "message": "Your expense claim could not be checked because no readable receipt was attached. Please send the claim again with a photo or PDF of each receipt."
+        },
+        "outputFields": ["told"]
+      },
+      {
+        "id": "approve",
+        "type": "approval",
+        "name": "Manager approval",
+        "approver": { "role": "business_manager" },
+        "mode": "approve",
+        "title": "{{requester.name}} claims {{nodes.read.output.currency}} {{nodes.read.output.amount}}",
+        "show": [
+          { "label": "Claim", "value": "{{trigger.text}}" },
+          { "label": "Merchant", "value": "{{nodes.read.output.merchant}}" },
+          { "label": "Date", "value": "{{nodes.read.output.date}}" },
+          { "label": "Purpose", "value": "{{nodes.read.output.purpose}}" }
+        ],
+        "remindAfter": { "workingDays": 2 }
+      },
+      {
+        "id": "tell_approved",
+        "type": "action",
+        "name": "Tell the staff member: approved",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "Your expense claim is approved",
+          "body": "Your claim for {{nodes.read.output.currency}} {{nodes.read.output.amount}} ({{nodes.read.output.merchant}}) was approved by {{nodes.approve.output.decidedBy.name}}.\n\nComment: {{nodes.approve.output.comment}}"
+        },
+        "outputFields": ["sent"]
+      },
+      {
+        "id": "tell_declined",
+        "type": "action",
+        "name": "Tell the staff member: declined",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "Your expense claim was declined",
+          "body": "Your claim for {{nodes.read.output.currency}} {{nodes.read.output.amount}} ({{nodes.read.output.merchant}}) was declined by {{nodes.approve.output.decidedBy.name}}.\n\nComment: {{nodes.approve.output.comment}}"
+        },
+        "outputFields": ["sent"]
+      }
+    ],
+    "edges": [
+      { "from": "read", "to": "has_receipt" },
+      { "from": "has_receipt", "to": "approve", "when": "true" },
+      { "from": "has_receipt", "to": "no_receipt", "when": "false" },
+      { "from": "approve", "to": "tell_approved", "when": "approved" },
+      { "from": "approve", "to": "tell_declined", "when": "rejected" }
+    ]
+  }
+}
