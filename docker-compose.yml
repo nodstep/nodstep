@@ -1,0 +1,94 @@
+# `docker compose up` brings up a working instance at http://localhost:3000.
+# No .env file is needed: a system admin sets everything up in the web UI.
+# A .env file next to this one can still preset values; see .env.example.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: nodstep
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nodstep}
+      POSTGRES_DB: nodstep
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nodstep -d nodstep"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # A local mail catcher so sign-in works out of the box: read mail at
+  # http://localhost:8025. It holds sign-in and password links, so it is
+  # reachable from this computer only. For real use, set SMTP_URL to your
+  # mail server and remove this service.
+  mailpit:
+    image: axllent/mailpit:v1.34
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+
+  app:
+    build: .
+    image: nodstep
+    environment: &app-env
+      DATABASE_URL: postgres://nodstep:${POSTGRES_PASSWORD:-nodstep}@postgres:5432/nodstep
+      APP_URL: ${APP_URL:-http://localhost:${PORT:-3000}}
+      SMTP_URL: ${SMTP_URL:-smtp://mailpit:1025}
+      # Tells the app that mail sent there is caught, not delivered, and where to read it.
+      MAIL_CATCHER_SMTP: smtp://mailpit:1025
+      MAIL_CATCHER_URL: http://localhost:${MAILPIT_PORT:-8025}
+      MAIL_FROM: ${MAIL_FROM:-Nodstep <ai@localhost>}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-anthropic}
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ALLOCATOR_MODEL: ${ALLOCATOR_MODEL:-}
+      MODEL_TIERS: ${MODEL_TIERS:-}
+      TIMEZONE: ${TIMEZONE:-UTC}
+      COMPANY_EMAIL_DOMAINS: ${COMPANY_EMAIL_DOMAINS:-}
+      COMPANY_EMAIL_ADDRESSES: ${COMPANY_EMAIL_ADDRESSES:-}
+      OUTSIDE_EMAIL: ${OUTSIDE_EMAIL:-off}
+      TRUSTED_AUTHSERV_ID: ${TRUSTED_AUTHSERV_ID:-}
+      SENDER_CHECK: ${SENDER_CHECK:-}
+      IMAP_HOST: ${IMAP_HOST:-}
+      IMAP_PORT: ${IMAP_PORT:-993}
+      IMAP_SECURE: ${IMAP_SECURE:-true}
+      IMAP_USER: ${IMAP_USER:-}
+      IMAP_PASSWORD: ${IMAP_PASSWORD:-}
+      IMAP_MAILBOX: ${IMAP_MAILBOX:-INBOX}
+      IMAP_POLL_SECONDS: ${IMAP_POLL_SECONDS:-30}
+      ALLOCATOR_CONFIDENCE: ${ALLOCATOR_CONFIDENCE:-0.7}
+      CONNECTOR_SECRET_KEY: ${CONNECTOR_SECRET_KEY:-}
+      # Hosting several companies: see docs/technical-guide.md.
+      TENANTS_FILE: ${TENANTS_FILE:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      SETUP_CODE: ${SETUP_CODE:-}
+    volumes: &app-data
+      # The encryption key for stored passwords, and the setup code. Kept apart
+      # from the database on purpose. Back this volume up with the database:
+      # without the key, the stored passwords cannot be read.
+      - nodstep-data:/app/data
+    ports:
+      - "${PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  worker:
+    image: nodstep
+    command: ["node", "dist/worker.js"]
+    environment: *app-env
+    volumes: *app-data
+    depends_on:
+      # The app applies database migrations when it starts.
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  nodstep-data:

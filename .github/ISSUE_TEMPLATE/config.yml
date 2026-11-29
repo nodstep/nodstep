@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/nodstep/nodstep/security/advisories/new
+    about: Report security problems privately, never in a public issue.
+  - name: Technical guide
+    url: https://github.com/nodstep/nodstep/blob/main/docs/technical-guide.md
+    about: Installation, configuration and how Nodstep works.

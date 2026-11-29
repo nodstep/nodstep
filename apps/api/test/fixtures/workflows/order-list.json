@@ -1,0 +1,178 @@
+{
+  "name": "Order from a file",
+  "description": "A member of staff forwards a customer's order sent as a spreadsheet (.xlsx or .csv), a Word document (.docx) or a text file. The AI reads the file and lists the order lines, the staff member checks them, and the checked order is emailed to them as a spreadsheet, ready to enter.",
+  "triggerExamples": [
+    "Fwd: New order. Please check the attached order list.",
+    "Customer order attached as Excel, can you read it?",
+    "Here is the order file from our client, please list the items."
+  ],
+  "definition": {
+    "schemaVersion": 1,
+    "start": "find",
+    "nodes": [
+      {
+        "id": "find",
+        "type": "ai",
+        "name": "Find the order file",
+        "instruction": "A member of staff forwarded a customer's order. From the list of attached files, choose the one that holds the order. Say whether it is a spreadsheet (.xlsx or .csv), a document (a Word .docx file, or .txt, .json, .html and other plain text) or that no attached file holds the order. Give the file name exactly as listed. Also give the customer's name if the email says it.",
+        "input": { "subject": "{{trigger.subject}}", "message": "{{trigger.text}}", "forwarded_email": "{{trigger.quoted}}", "attached_files": "{{trigger.attachments}}" },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "kind": { "type": "string", "enum": ["spreadsheet", "text", "none"] },
+            "filename": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "customer": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["kind", "filename", "customer"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "is_spreadsheet",
+        "type": "condition",
+        "name": "Is the order a spreadsheet?",
+        "expression": { "==": [{ "var": "nodes.find.output.kind" }, "spreadsheet"] }
+      },
+      {
+        "id": "is_text",
+        "type": "condition",
+        "name": "Is the order a text file?",
+        "expression": { "==": [{ "var": "nodes.find.output.kind" }, "text"] }
+      },
+      {
+        "id": "read_sheet",
+        "type": "action",
+        "name": "Read the spreadsheet",
+        "action": "spreadsheet_to_text",
+        "params": { "filename": "{{nodes.find.output.filename}}" },
+        "outputFields": ["filename", "sheets"]
+      },
+      {
+        "id": "read_text",
+        "type": "action",
+        "name": "Read the Word document or text file",
+        "action": "read_attachment",
+        "params": { "filename": "{{nodes.find.output.filename}}" },
+        "outputFields": ["filename", "text"]
+      },
+      {
+        "id": "no_file",
+        "type": "action",
+        "name": "Say no order file was found",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "No order file found",
+          "body": "No attached file held the order. Forward the order again with the spreadsheet (.xlsx or .csv), Word document (.docx) or text file attached. PDFs and photos are not read by this workflow."
+        },
+        "outputFields": ["sent"]
+      },
+      {
+        "id": "lines",
+        "type": "ai",
+        "name": "List the order lines",
+        "instruction": "Turn the customer's order file into order lines: product code if given, description, quantity, unit, and the unit price and line total if the file gives them. Write them as a plain text list, one line per item. List separately anything unclear, such as a missing quantity or a product named two ways.",
+        "input": {
+          "message": "{{trigger.text}}",
+          "customer": "{{nodes.find.output.customer}}",
+          "order_file": "{{nodes.read_sheet.output.sheets ?? nodes.read_text.output.text}}"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "item_count": { "type": "integer" },
+            "lines": { "type": "string" },
+            "unclear": { "type": "string" }
+          },
+          "required": ["item_count", "lines", "unclear"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "check",
+        "type": "approval",
+        "name": "Check the order lines",
+        "approver": { "requester": true },
+        "mode": "approve",
+        "title": "Are these {{nodes.lines.output.item_count}} order lines right?",
+        "show": [
+          { "label": "Customer", "value": "{{nodes.find.output.customer}}" },
+          { "label": "File", "value": "{{nodes.find.output.filename}}" },
+          { "label": "Unclear", "value": "{{nodes.lines.output.unclear}}" }
+        ],
+        "editable": "{{nodes.lines.output}}",
+        "remindAfter": { "workingDays": 1 }
+      },
+      {
+        "id": "rows",
+        "type": "ai",
+        "name": "Turn the checked lines into rows",
+        "instruction": "Turn these checked order lines into rows of a spreadsheet, one row per line, in the same order. Keep each line exactly as checked: do not add, drop or change items. Use an empty string for a product code or unit that is not given, and null for a price or line total that is not given.",
+        "input": { "checked_lines": "{{nodes.check.output.value.lines}}" },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": { "type": "string" },
+                  "description": { "type": "string" },
+                  "quantity": { "anyOf": [{ "type": "number" }, { "type": "null" }] },
+                  "unit": { "type": "string" },
+                  "unit_price": { "anyOf": [{ "type": "number" }, { "type": "null" }] },
+                  "line_total": { "anyOf": [{ "type": "number" }, { "type": "null" }] }
+                },
+                "required": ["code", "description", "quantity", "unit", "unit_price", "line_total"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["items"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "send_lines",
+        "type": "action",
+        "name": "Email the checked order to the staff member",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "Checked order: {{nodes.find.output.customer ?? nodes.find.output.filename}}",
+          "body": "Here is the checked order from {{nodes.find.output.filename}}, ready to enter. The same lines are in the attached spreadsheet.\n\n{{nodes.check.output.value.lines}}",
+          "attachments": [
+            {
+              "type": "spreadsheet",
+              "filename": "checked-order.xlsx",
+              "sheet": "Order",
+              "rows": "{{nodes.rows.output.items}}",
+              "columns": [
+                { "field": "code", "title": "Product code" },
+                { "field": "description", "title": "Description" },
+                { "field": "quantity", "title": "Quantity" },
+                { "field": "unit", "title": "Unit" },
+                { "field": "unit_price", "title": "Unit price" },
+                { "field": "line_total", "title": "Line total" }
+              ]
+            }
+          ]
+        },
+        "outputFields": ["sent", "attached"]
+      }
+    ],
+    "edges": [
+      { "from": "find", "to": "is_spreadsheet" },
+      { "from": "is_spreadsheet", "to": "read_sheet", "when": "true" },
+      { "from": "is_spreadsheet", "to": "is_text", "when": "false" },
+      { "from": "is_text", "to": "read_text", "when": "true" },
+      { "from": "is_text", "to": "no_file", "when": "false" },
+      { "from": "read_sheet", "to": "lines" },
+      { "from": "read_text", "to": "lines" },
+      { "from": "lines", "to": "check" },
+      { "from": "check", "to": "rows", "when": "approved" },
+      { "from": "rows", "to": "send_lines" }
+    ]
+  }
+}

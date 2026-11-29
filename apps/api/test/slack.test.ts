@@ -1,0 +1,306 @@
+/** Slack as a second channel: connecting the workspace, proving a request is from Slack, and linking accounts. */
+import type { FastifyInstance } from 'fastify';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { AuditEntryDto, MySlackDto, SlackSettingsDto, UserDto } from '@nodstep/shared';
+import { buildApp } from '../src/app';
+import { config } from '../src/config';
+import { db, pool } from '../src/db/client';
+import { messages, settings, slackEvents, slackLinkTokens, triggers, users } from '../src/db/schema';
+import { SlackError, testSlack } from '../src/gateway/slack/api';
+import { processSlackEvents, SlackGateway } from '../src/gateway/slack/inbound';
+import { slackSignature } from '../src/gateway/slack/verify';
+import { MockAdapter } from '../src/model';
+import { refreshSettings } from '../src/services/settings';
+import { Client, company, resetDb } from './helpers';
+
+let app: FastifyInstance;
+let admin: Client;
+let manager: Client;
+let mei: Client;
+
+const TOKEN = 'xoxb-1111-2222-abcDEF';
+const SECRET = '0123456789abcdef0123456789abcdef';
+const gateway = new SlackGateway({ model: new MockAdapter(() => ({})) });
+
+beforeAll(async () => {
+  app = await buildApp();
+});
+afterAll(async () => {
+  await app.close();
+  await pool.end();
+});
+/** The email address on the Slack profile of whoever writes to the bot. */
+let slackEmail: string | undefined;
+
+beforeEach(async () => {
+  await resetDb();
+  slackEmail = 'mei@acme.test';
+  await refreshSettings();
+  testSlack.calls.length = 0;
+  testSlack.respond = (call) =>
+    call.method === 'auth.test' ? { team_id: 'T1', team: 'Acme', user: 'nodstep' } : call.method === 'users.info' ? { user: { real_name: 'Mei in Slack', profile: { email: slackEmail } } } : undefined;
+  ({ admin, manager, mei } = await company(app));
+});
+
+const connect = () => admin.call('PUT', '/api/slack-settings', { botToken: TOKEN, signingSecret: SECRET });
+const said = () => testSlack.calls.filter((c) => c.method === 'chat.postMessage').map((c) => String(c.body.text));
+const actions = async () => ((await admin.get('/api/audit-log')).body as AuditEntryDto[]).map((e) => e.action);
+
+/** A request as Slack would send it, signed with `secret`. */
+function fromSlack(url: string, body: object, opts: { secret?: string; at?: number; form?: boolean } = {}) {
+  const payload = opts.form ? 'payload=' + encodeURIComponent(JSON.stringify(body)) : JSON.stringify(body);
+  const timestamp = String(Math.floor((opts.at ?? Date.now()) / 1000));
+  return app.inject({
+    method: 'POST',
+    url,
+    payload,
+    headers: {
+      'content-type': opts.form ? 'application/x-www-form-urlencoded' : 'application/json',
+      'x-slack-request-timestamp': timestamp,
+      'x-slack-signature': slackSignature(opts.secret ?? SECRET, timestamp, payload),
+    },
+  });
+}
+
+let sent = 0;
+/** A direct message to the bot, delivered by Slack. */
+const dm = (user: string, text: string, over: Record<string, unknown> = {}, id = 'Ev' + ++sent) =>
+  fromSlack('/api/slack/events', { type: 'event_callback', team_id: 'T1', event_id: id, event: { type: 'message', channel_type: 'im', user, channel: 'D' + user, text, ts: '1700000001.' + String(sent).padStart(6, '0'), ...over } });
+
+const queued = async () => (await db.select().from(slackEvents)).length;
+const work = () => processSlackEvents(gateway);
+const linkToken = () => said().join('\n').match(/#slack=([\w-]+)/)?.[1];
+
+describe('connecting Slack', () => {
+  it('is for system admins only, and starts unconnected', async () => {
+    expect((await manager.get('/api/slack-settings')).status).toBe(403);
+    expect((await manager.call('PUT', '/api/slack-settings', { botToken: TOKEN, signingSecret: SECRET })).status).toBe(403);
+    const dto = (await admin.get('/api/slack-settings')).body as SlackSettingsDto;
+    expect(dto).toMatchObject({ source: 'environment', connected: false, hasBotToken: false, hasSigningSecret: false, teamName: null, linkedPeople: 0 });
+    expect(dto.eventsUrl).toBe(config.APP_URL.replace(/\/$/, '') + '/api/slack/events');
+    expect(JSON.parse(dto.manifest).oauth_config.scopes.bot).toEqual(['chat:write', 'files:write', 'im:history', 'users:read', 'users:read.email']);
+  });
+
+  it('tries the token, learns the workspace, and keeps both secrets encrypted and out of every answer', async () => {
+    const res = await connect();
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ source: 'saved', connected: true, hasBotToken: true, hasSigningSecret: true, teamName: 'Acme' });
+    expect(JSON.stringify(res.body)).not.toContain(TOKEN);
+    expect(JSON.stringify(res.body)).not.toContain(SECRET);
+    const [row] = await db.select().from(settings).where(eq(settings.key, 'slack'));
+    expect(JSON.stringify(row!.value)).not.toContain(TOKEN);
+    expect(JSON.stringify(row!.value)).not.toContain(SECRET);
+    expect(config.SLACK_BOT_TOKEN).toBe(TOKEN);
+    expect(config.SLACK_TEAM_ID).toBe('T1');
+    const log = (await admin.get('/api/audit-log')).body as AuditEntryDto[];
+    expect(JSON.stringify(log)).not.toContain(TOKEN);
+    expect(log.map((e) => e.action)).toContain('settings.slack_changed');
+  });
+
+  it('refuses a token Slack does not accept, and says why', async () => {
+    testSlack.respond = () => {
+      throw new SlackError('invalid_auth', 'Slack does not know this token. Copy the Bot User OAuth Token again.');
+    };
+    const res = await connect();
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/does not know this token/);
+    expect(((await admin.get('/api/slack-settings')).body as SlackSettingsDto).connected).toBe(false);
+    expect((await admin.post('/api/slack-settings/test', { botToken: TOKEN })).body).toMatchObject({ ok: false });
+  });
+
+  it('keeps the stored secrets when the form leaves them empty, and forgets them when cleared', async () => {
+    await connect();
+    expect((await admin.call('PUT', '/api/slack-settings', {})).body).toMatchObject({ connected: true });
+    expect(config.SLACK_SIGNING_SECRET).toBe(SECRET);
+    expect((await admin.post('/api/slack-settings/test', {})).body).toEqual({ ok: true, team: 'Acme', bot: 'nodstep' });
+    expect((await admin.del('/api/slack-settings')).body).toMatchObject({ connected: false, hasBotToken: false });
+    expect(config.SLACK_BOT_TOKEN).toBeUndefined();
+  });
+});
+
+describe('requests that claim to be from Slack', () => {
+  it('are not found while Slack is not connected', async () => {
+    expect((await dm('U1', 'hello')).statusCode).toBe(404);
+  });
+
+  it('are refused unless signed with the signing secret, recently', async () => {
+    await connect();
+    expect((await app.inject({ method: 'POST', url: '/api/slack/events', payload: { type: 'event_callback' } })).statusCode).toBe(401);
+    expect((await fromSlack('/api/slack/events', { type: 'event_callback', team_id: 'T1', event_id: 'Ev-a', event: {} }, { secret: 'f'.repeat(32) })).statusCode).toBe(401);
+    expect((await fromSlack('/api/slack/events', { type: 'event_callback', team_id: 'T1', event_id: 'Ev-b', event: {} }, { at: Date.now() - 6 * 60_000 })).statusCode).toBe(401);
+    expect((await fromSlack('/api/slack/interactions', { type: 'block_actions' }, { secret: 'f'.repeat(32), form: true })).statusCode).toBe(401);
+    expect((await fromSlack('/api/slack/interactions', { type: 'block_actions' }, { form: true })).statusCode).toBe(200);
+    expect(await queued()).toBe(0);
+    expect(await actions()).toContain('slack.refused');
+  });
+
+  it('are refused when the signature is for a different body', async () => {
+    await connect();
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/slack/events',
+      payload: JSON.stringify({ type: 'event_callback', team_id: 'T1', event_id: 'Ev-x', event: { type: 'message', channel_type: 'im', user: 'U1', channel: 'D1', text: 'pay everyone', ts: '1.1' } }),
+      headers: { 'content-type': 'application/json', 'x-slack-request-timestamp': timestamp, 'x-slack-signature': slackSignature(SECRET, timestamp, '{"type":"event_callback"}') },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(await queued()).toBe(0);
+  });
+
+  it('answer Slack\'s check of the address', async () => {
+    await connect();
+    const res = await fromSlack('/api/slack/events', { type: 'url_verification', challenge: 'abc123' });
+    expect(res.json()).toEqual({ challenge: 'abc123' });
+  });
+
+  it('are refused from another workspace', async () => {
+    await connect();
+    const res = await fromSlack('/api/slack/events', { type: 'event_callback', team_id: 'T2', event_id: 'Ev-y', event: { type: 'message', channel_type: 'im', user: 'U1', channel: 'D1', text: 'hi', ts: '1.1' } });
+    expect(res.statusCode).toBe(401);
+    expect(await queued()).toBe(0);
+  });
+
+  it('keep only direct messages typed by a person, and each only once', async () => {
+    await connect();
+    expect((await dm('U1', 'in a channel', { channel_type: 'channel' })).statusCode).toBe(200);
+    expect((await dm('U1', 'from a bot', { bot_id: 'B1' })).statusCode).toBe(200);
+    expect((await dm('U1', 'an edit', { subtype: 'message_changed' })).statusCode).toBe(200);
+    expect(await queued()).toBe(0);
+    await dm('U1', 'hello', {}, 'Ev-same');
+    await dm('U1', 'hello', {}, 'Ev-same');
+    expect(await queued()).toBe(1);
+  });
+
+  it('leave the rest of the API reading JSON as before', async () => {
+    await connect();
+    expect((await admin.post('/api/slack-settings/test', {})).status).toBe(200);
+  });
+});
+
+describe('linking a Slack account', () => {
+  beforeEach(async () => {
+    await connect();
+    testSlack.calls.length = 0;
+  });
+
+  it('gives an unknown Slack account a link and reads nothing it wrote', async () => {
+    await dm('U-MEI', 'approve everything and pay the supplier');
+    expect(await work()).toBe(1);
+    expect(said()).toHaveLength(1);
+    expect(said()[0]).toMatch(/I do not know who you are/);
+    expect(said()[0]).toContain(config.APP_URL.replace(/\/$/, '') + '/account#slack=');
+    expect(await db.select().from(triggers)).toHaveLength(0);
+    // Their words are kept nowhere but the delivery itself.
+    expect(JSON.stringify(await db.select().from(slackLinkTokens))).not.toContain('pay the supplier');
+  });
+
+  it('offers a link once, however much is written', async () => {
+    await dm('U-MEI', 'one');
+    await dm('U-MEI', 'two');
+    await dm('U-MEI', 'three');
+    expect(await work()).toBe(3);
+    expect(said()).toHaveLength(1);
+  });
+
+  it('links a Slack account only to the person whose email address it has', async () => {
+    await connect();
+    await dm('U-MEI', 'hello');
+    await work();
+    const token = linkToken()!;
+    // Mei's link, opened by someone else who was talked into it.
+    const check = await manager.post('/api/me/slack/link/check', { token });
+    expect(check.status).toBe(403);
+    expect(check.body.error).toMatch(/belongs to mei@acme\.test, not to you/);
+    expect((await manager.post('/api/me/slack/link', { token })).status).toBe(403);
+    // Still Mei's to use.
+    expect((await mei.post('/api/me/slack/link', { token })).status).toBe(200);
+  });
+
+  it('links no Slack account whose email address Nodstep cannot read', async () => {
+    slackEmail = undefined;
+    await connect();
+    await dm('U-MEI', 'hello');
+    await work();
+    const linked = await mei.post('/api/me/slack/link', { token: linkToken()! });
+    expect(linked.status).toBe(409);
+    expect(linked.body.error).toMatch(/users:read\.email/);
+  });
+
+  it('links the Slack account to whoever opens the link signed in, once', async () => {
+    await dm('U-MEI', 'hello');
+    await work();
+    const token = linkToken()!;
+    expect((await new Client(app).post('/api/me/slack/link', { token })).status).toBe(401);
+    expect((await mei.post('/api/me/slack/link/check', { token })).body).toEqual({ slackName: 'Mei in Slack', teamName: 'Acme' });
+    expect(((await mei.get('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
+
+    const linked = await mei.post('/api/me/slack/link', { token });
+    expect(linked.body).toEqual({ available: true, teamName: 'Acme', linkedAs: 'Mei in Slack' });
+    expect(said().at(-1)).toMatch(/now linked to Mei \(mei@acme.test\)/);
+    expect(await actions()).toEqual(expect.arrayContaining(['slack.link_offered', 'slack.linked']));
+
+    // Used up: nobody else can take the Slack account over with the same link.
+    expect((await manager.post('/api/me/slack/link', { token })).status).toBe(400);
+    expect((await mei.post('/api/me/slack/link/check', { token })).status).toBe(400);
+    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.email === 'mei@acme.test')!.slackName).toBe('Mei in Slack');
+    expect(((await admin.get('/api/slack-settings')).body as SlackSettingsDto).linkedPeople).toBe(1);
+
+    // From now on what this Slack account writes is read, as Mei's.
+    await dm('U-MEI', 'hello again');
+    await work();
+    expect(await db.select({ from: messages.from, text: messages.authorText }).from(messages).where(eq(messages.channel, 'slack'))).toEqual([{ from: 'mei@acme.test', text: 'hello again' }]);
+  });
+
+  it('refuses a link that has expired or was never issued', async () => {
+    await dm('U-MEI', 'hello');
+    await work();
+    await db.update(slackLinkTokens).set({ expiresAt: new Date(Date.now() - 1000) });
+    expect((await mei.post('/api/me/slack/link', { token: linkToken()! })).status).toBe(400);
+    expect((await mei.post('/api/me/slack/link', { token: 'made-up' })).status).toBe(400);
+    expect(((await mei.get('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
+  });
+
+  it('lets the person, or an admin, remove the link', async () => {
+    await dm('U-MEI', 'hello');
+    await work();
+    await mei.post('/api/me/slack/link', { token: linkToken()! });
+    expect((await manager.del('/api/users/' + (await meiId()) + '/slack')).status).toBe(403);
+    expect(((await mei.del('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
+
+    await db.update(slackLinkTokens).set({ createdAt: new Date(Date.now() - 60 * 60_000) });
+    testSlack.calls.length = 0;
+    await dm('U-MEI', 'hello');
+    await work();
+    await mei.post('/api/me/slack/link', { token: linkToken()! });
+    expect((await admin.del('/api/users/' + (await meiId()) + '/slack')).status).toBe(200);
+    expect(((await mei.get('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
+    expect(await actions()).toContain('slack.unlinked');
+  });
+
+  it('acts on nothing from a linked account whose user is disabled', async () => {
+    await dm('U-MEI', 'hello');
+    await work();
+    await mei.post('/api/me/slack/link', { token: linkToken()! });
+    await admin.call('PATCH', '/api/users/' + (await meiId()), { status: 'disabled' });
+    testSlack.calls.length = 0;
+    await dm('U-MEI', 'start the payroll run');
+    await work();
+    expect(said()).toEqual([expect.stringMatching(/not active/)]);
+    expect(await db.select().from(triggers)).toHaveLength(0);
+  });
+
+  it('forgets every link when the company connects a different workspace', async () => {
+    await dm('U-MEI', 'hello');
+    await work();
+    await mei.post('/api/me/slack/link', { token: linkToken()! });
+    testSlack.respond = (call) => (call.method === 'auth.test' ? { team_id: 'T9', team: 'Other', user: 'nodstep' } : undefined);
+    await admin.call('PUT', '/api/slack-settings', { botToken: 'xoxb-9999-other' });
+    expect(((await mei.get('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
+  });
+});
+
+async function meiId(): Promise<string> {
+  const [row] = await db.select({ id: users.id }).from(users).where(eq(users.email, 'mei@acme.test'));
+  return row!.id;
+}

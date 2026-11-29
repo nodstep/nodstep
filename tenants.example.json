@@ -1,0 +1,31 @@
+{
+  "tenants": [
+    {
+      "id": "acme",
+      "name": "Acme Trading",
+      "settings": {
+        "DATABASE_URL": "postgres://nodstep:change-me@postgres:5432/nodstep_acme",
+        "APP_URL": "https://acme.nodstep.example.com",
+        "MAIL_FROM": "Acme AI <ai@acme.example>",
+        "COMPANY_EMAIL_DOMAINS": "acme.example",
+        "TRUSTED_AUTHSERV_ID": "mx.google.com",
+        "IMAP_HOST": "imap.gmail.com",
+        "IMAP_USER": "ai@acme.example",
+        "IMAP_PASSWORD": "change-me",
+        "TIMEZONE": "Europe/London"
+      }
+    },
+    {
+      "id": "bolt",
+      "name": "Bolt Supplies",
+      "hosts": ["nodstep.bolt.example"],
+      "settings": {
+        "DATABASE_URL": "postgres://nodstep:change-me@postgres:5432/nodstep_bolt",
+        "APP_URL": "https://bolt.nodstep.example.com",
+        "MAIL_FROM": "Bolt AI <ai@bolt.example>",
+        "COMPANY_EMAIL_DOMAINS": "bolt.example",
+        "ANTHROPIC_API_KEY": "the company's own key, if it has one"
+      }
+    }
+  ]
+}

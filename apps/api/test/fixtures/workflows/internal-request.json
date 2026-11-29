@@ -1,0 +1,204 @@
+{
+  "name": "Internal request",
+  "description": "A purchase, expense or leave request from a member of staff. A manager approves it; a request above the manager's limit goes to a senior approver.",
+  "triggerExamples": [
+    "Please can I buy two label printers for the warehouse? Quote attached, USD 450.",
+    "I'd like to claim my taxi fare to the client meeting, USD 30.",
+    "Can I take leave from 3 to 7 March?"
+  ],
+  "definition": {
+    "schemaVersion": 1,
+    "start": "extract",
+    "nodes": [
+      {
+        "id": "extract",
+        "type": "ai",
+        "name": "Read the request",
+        "instruction": "Extract the details of this internal request from the employee's message and any attached quote or receipt. Use null for anything that is not stated. Do not guess an amount.",
+        "input": { "subject": "{{trigger.subject}}", "request": "{{trigger.text}}", "quoted": "{{trigger.quoted}}" },
+        "includeAttachments": true,
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "request_type": { "type": "string", "enum": ["purchase", "expense", "leave"] },
+            "amount": { "anyOf": [{ "type": "number" }, { "type": "null" }] },
+            "currency": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "purpose": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "dates": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "supplier": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["request_type", "amount", "currency", "purpose", "dates", "supplier"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "has_amount",
+        "type": "condition",
+        "name": "Is anything missing?",
+        "expression": {
+          "or": [
+            { "==": [{ "var": "nodes.extract.output.request_type" }, "leave"] },
+            { "!=": [{ "var": "nodes.extract.output.amount" }, null] }
+          ]
+        }
+      },
+      {
+        "id": "ask_amount",
+        "type": "approval",
+        "name": "Ask the requester for the amount",
+        "approver": { "requester": true },
+        "mode": "provide_input",
+        "title": "What is the amount of your request?",
+        "show": [{ "label": "Your request", "value": "{{trigger.text}}" }],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "amount": { "type": "number", "title": "Amount" },
+            "currency": { "type": "string", "title": "Currency" }
+          },
+          "required": ["amount"],
+          "additionalProperties": false
+        },
+        "remindAfter": { "workingDays": 2 }
+      },
+      {
+        "id": "check",
+        "type": "ai",
+        "name": "Check against policy",
+        "instruction": "Check this internal request against the company's policy rules and recommend whether to approve it. List the rules you applied. If no rule covers this kind of request, ask a person instead of deciding.",
+        "input": {
+          "request": "{{trigger.text}}",
+          "details": "{{nodes.extract.output}}",
+          "amount": "{{nodes.ask_amount.output.value.amount ?? nodes.extract.output.amount}}",
+          "currency": "{{nodes.ask_amount.output.value.currency ?? nodes.extract.output.currency}}"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "recommendation": { "type": "string", "enum": ["approve", "reject"] },
+            "reasons": { "type": "string" },
+            "rules_applied": { "type": "array", "items": { "type": "string" } }
+          },
+          "required": ["recommendation", "reasons", "rules_applied"],
+          "additionalProperties": false
+        },
+        "escalateTo": { "role": "business_manager" }
+      },
+      {
+        "id": "over_limit",
+        "type": "condition",
+        "name": "Is it above the manager's limit?",
+        "expression": {
+          ">": [
+            {
+              "if": [
+                { "!=": [{ "var": "nodes.ask_amount.output.value.amount" }, null] },
+                { "var": "nodes.ask_amount.output.value.amount" },
+                { "var": "nodes.extract.output.amount" }
+              ]
+            },
+            { "var": "rules.manager_limit" }
+          ]
+        }
+      },
+      {
+        "id": "manager_approval",
+        "type": "approval",
+        "name": "Manager approval",
+        "approver": { "role": "business_manager" },
+        "mode": "approve",
+        "title": "{{requester.name}} asks: {{nodes.extract.output.request_type}} request",
+        "show": [
+          { "label": "Request", "value": "{{trigger.text}}" },
+          { "label": "Amount", "value": "{{nodes.ask_amount.output.value.amount ?? nodes.extract.output.amount}}" },
+          { "label": "Currency", "value": "{{nodes.ask_amount.output.value.currency ?? nodes.extract.output.currency}}" },
+          { "label": "AI recommendation", "value": "{{nodes.check.output.recommendation}}" },
+          { "label": "Reasons", "value": "{{nodes.check.output.reasons}}" }
+        ],
+        "remindAfter": { "workingDays": 2 }
+      },
+      {
+        "id": "senior_approval",
+        "type": "approval",
+        "name": "Senior approval",
+        "approver": { "role": "senior_approver" },
+        "mode": "approve",
+        "title": "Above the manager's limit: {{requester.name}} asks: {{nodes.extract.output.request_type}} request",
+        "show": [
+          { "label": "Request", "value": "{{trigger.text}}" },
+          { "label": "Amount", "value": "{{nodes.ask_amount.output.value.amount ?? nodes.extract.output.amount}}" },
+          { "label": "Currency", "value": "{{nodes.ask_amount.output.value.currency ?? nodes.extract.output.currency}}" },
+          { "label": "Manager's limit", "value": "{{rules.manager_limit}}" },
+          { "label": "AI recommendation", "value": "{{nodes.check.output.recommendation}}" },
+          { "label": "Reasons", "value": "{{nodes.check.output.reasons}}" }
+        ],
+        "remindAfter": { "workingDays": 2 }
+      },
+      {
+        "id": "tell_approved",
+        "type": "action",
+        "name": "Send the outcome: approved",
+        "action": "notify_internal",
+        "params": {
+          "to": ["{{requester.email}}", "{{rules.accounts_email}}"],
+          "subject": "Request approved",
+          "body": "The {{nodes.extract.output.request_type}} request from {{requester.name}} was approved by {{nodes.manager_approval.output.decidedBy.name ?? nodes.senior_approval.output.decidedBy.name}}.\n\nRequest: {{trigger.text}}\nAmount: {{nodes.ask_amount.output.value.amount ?? nodes.extract.output.amount}} {{nodes.ask_amount.output.value.currency ?? nodes.extract.output.currency}}\nComment: {{nodes.manager_approval.output.comment ?? nodes.senior_approval.output.comment}}"
+        },
+        "outputFields": ["sent", "to"]
+      },
+      {
+        "id": "tell_rejected",
+        "type": "action",
+        "name": "Send the outcome: not approved",
+        "action": "notify_internal",
+        "params": {
+          "to": ["{{requester.email}}", "{{rules.accounts_email}}"],
+          "subject": "Request not approved",
+          "body": "The {{nodes.extract.output.request_type}} request from {{requester.name}} was not approved by {{nodes.manager_approval.output.decidedBy.name ?? nodes.senior_approval.output.decidedBy.name}}.\n\nRequest: {{trigger.text}}\nComment: {{nodes.manager_approval.output.comment ?? nodes.senior_approval.output.comment}}"
+        },
+        "outputFields": ["sent", "to"]
+      },
+      {
+        "id": "is_purchase",
+        "type": "condition",
+        "name": "Is a receipt expected?",
+        "expression": { "==": [{ "var": "nodes.extract.output.request_type" }, "purchase"] }
+      },
+      {
+        "id": "wait_receipt",
+        "type": "wait",
+        "name": "Wait for the receipt",
+        "event": "reply",
+        "timeoutAfter": { "days": 14 }
+      },
+      {
+        "id": "remind_receipt",
+        "type": "action",
+        "name": "Remind the requester to send the receipt",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "Please send the receipt for your purchase",
+          "body": "Your purchase was approved two weeks ago and we have not received the receipt yet. Please reply with it attached."
+        },
+        "outputFields": ["sent"]
+      }
+    ],
+    "edges": [
+      { "from": "extract", "to": "has_amount" },
+      { "from": "has_amount", "to": "check", "when": "true" },
+      { "from": "has_amount", "to": "ask_amount", "when": "false" },
+      { "from": "ask_amount", "to": "check" },
+      { "from": "check", "to": "over_limit" },
+      { "from": "over_limit", "to": "senior_approval", "when": "true" },
+      { "from": "over_limit", "to": "manager_approval", "when": "false" },
+      { "from": "manager_approval", "to": "tell_approved", "when": "approved" },
+      { "from": "manager_approval", "to": "tell_rejected", "when": "rejected" },
+      { "from": "senior_approval", "to": "tell_approved", "when": "approved" },
+      { "from": "senior_approval", "to": "tell_rejected", "when": "rejected" },
+      { "from": "tell_approved", "to": "is_purchase" },
+      { "from": "is_purchase", "to": "wait_receipt", "when": "true" },
+      { "from": "wait_receipt", "to": "remind_receipt", "when": "timeout" }
+    ]
+  }
+}

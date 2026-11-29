@@ -1,0 +1,160 @@
+/**
+ * Connectors: adapters that expose the actions
+ * of an external system, such as an ERP. Two kinds can be configured:
+ *
+ * - `mcp`: any MCP server, reached over HTTP. Its actions are imported.
+ * - `http`: a REST API, with each action described in the configuration.
+ */
+import { z } from 'zod';
+
+const Slug = z.string().regex(/^[a-z][a-z0-9_]*$/, 'Use lower-case letters, digits and underscores.');
+
+export const McpSettingsSchema = z
+  .object({
+    /** The MCP server's address (streamable HTTP), for example https://erp.example.com/mcp. */
+    url: z.string().url(),
+  })
+  .strict();
+
+export const HttpActionSchema = z
+  .object({
+    name: Slug,
+    description: z.string().default(''),
+    method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+    /** Path under the base URL. "{name}" is filled from the parameter of that name. */
+    path: z.string().regex(/^\//, 'Start the path with "/".'),
+    /** JSON Schema of the parameters. */
+    paramSchema: z.record(z.string(), z.unknown()).default({ type: 'object', properties: {} }),
+  })
+  .strict();
+
+export const HttpSettingsSchema = z
+  .object({
+    /** For example https://erp.example.com/api. */
+    baseUrl: z.string().url(),
+    actions: z.array(HttpActionSchema).min(1),
+  })
+  .strict();
+
+/** Credentials. Sent as request headers, stored encrypted, and never shown again. */
+export const ConnectorSecretsSchema = z
+  .object({ headers: z.record(z.string().regex(/^[A-Za-z0-9-]+$/, 'Not a valid header name.'), z.string().min(1)) })
+  .strict();
+export type ConnectorSecrets = z.infer<typeof ConnectorSecretsSchema>;
+
+/**
+ * An application registered by hand at an MCP server's sign-in service, for
+ * the services that do not let Nodstep register itself, such as Google,
+ * Microsoft and Salesforce. The secret is stored encrypted and never shown again.
+ */
+export const OAuthClientSchema = z
+  .object({
+    clientId: z.string().trim().min(1, 'Give the client ID.').max(500),
+    /** Left out: keep the stored secret, where the client ID stays the same. */
+    clientSecret: z.string().trim().min(1).max(2000).optional(),
+  })
+  .strict();
+export type OAuthClient = z.infer<typeof OAuthClientSchema>;
+
+export const CreateConnectorSchema = z.discriminatedUnion('type', [
+  z
+    .object({ type: z.literal('mcp'), name: Slug, settings: McpSettingsSchema, secrets: ConnectorSecretsSchema.optional(), oauthClient: OAuthClientSchema.optional() })
+    .strict(),
+  z.object({ type: z.literal('http'), name: Slug, settings: HttpSettingsSchema, secrets: ConnectorSecretsSchema.optional() }).strict(),
+]);
+
+/**
+ * A host "Download a file" may fetch from for a connector: a name such as
+ * files.example.com, or *.example.com for every name under it, with a port
+ * when it is not the usual one.
+ */
+export const DownloadHostSchema = z
+  .object({
+    host: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(253)
+      .regex(/^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/, 'Give a host name only, such as files.example.com or *.example.com, without https:// or a path.'),
+    /** Allow plain http for this host, for a system inside the company network without a certificate. */
+    allowHttp: z.boolean().default(false),
+  })
+  .strict()
+  .refine((h) => !(h.allowHttp && h.host.startsWith('*.')), { message: 'Plain http can be allowed for one named host only, not for *.', path: ['allowHttp'] });
+export type DownloadHost = z.infer<typeof DownloadHostSchema>;
+
+export const UpdateConnectorSchema = z
+  .object({
+    settings: z.unknown().optional(),
+    /** Replaces the stored credential headers, and ends a sign-in. */
+    secrets: ConnectorSecretsSchema.optional(),
+    /** An MCP connector's application registered by hand at the sign-in service; null removes it. A change ends the sign-in. */
+    oauthClient: OAuthClientSchema.nullable().optional(),
+    status: z.enum(['active', 'disabled']).optional(),
+    /** Files this system returns may be emailed to people outside the company. */
+    filesMayLeave: z.boolean().optional(),
+    /** Replaces the other hosts files may be downloaded from. */
+    downloadHosts: z.array(DownloadHostSchema).max(20, 'List at most 20 hosts.').optional(),
+  })
+  .strict();
+
+export interface ConnectorActionDto {
+  id: string;
+  /** "<connector>.<action>": the name workflows use. */
+  name: string;
+  description: string;
+  paramSchema: Record<string, unknown>;
+  /** Null until an administrator has classified the action. */
+  class: 'read' | 'write' | null;
+  /** What the connector says the action is. A hint only. */
+  hint: 'read' | 'write' | null;
+  /** False once the connector no longer offers the action. */
+  active: boolean;
+  /** Parameters a system admin marked as taking a file of the job. */
+  fileParams: string[];
+}
+
+/** A connector action that workflows can use, as shown to the people who build workflows. */
+export interface ConnectorActionSummaryDto {
+  /** "<connector>.<action>": the name workflows use. */
+  name: string;
+  description: string;
+  class: 'read' | 'write';
+}
+
+/** What the AI did with a connector's unclassified actions: the names it marked read or write, and those it left for a person. */
+export interface AiClassificationDto {
+  read: string[];
+  write: string[];
+  unsure: string[];
+}
+
+export interface ConnectorDto {
+  id: string;
+  type: 'mcp' | 'http';
+  name: string;
+  status: 'active' | 'disabled';
+  settings: Record<string, unknown>;
+  /** The names of the stored credential headers. Their values are never returned. */
+  secretHeaders: string[];
+  /**
+   * Set when a system admin signed in at the server's own sign-in page: who, when, and
+   * whether Nodstep can renew the sign-in by itself. The tokens are never returned.
+   */
+  signIn: { by: string | null; at: string | null; renewsItself: boolean } | null;
+  /** The application registered by hand at the sign-in service, if one is given. Its secret is never returned. */
+  oauthClient: { clientId: string; hasSecret: boolean } | null;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+  /** Files this system returns may be emailed to people outside the company. Off until a system admin turns it on. */
+  filesMayLeave: boolean;
+  /** Other hosts "Download a file" may fetch from for this system. Its own host is always allowed. */
+  downloadHosts: DownloadHost[];
+  /**
+   * What still needs the connector's actions: the names of the workflows in use, or
+   * waiting for approval, that call one, and the numbers of the unfinished jobs that do.
+   * While either list has an entry the connector cannot be deleted.
+   */
+  usedBy: { workflows: string[]; jobs: number[] };
+  actions: ConnectorActionDto[];
+}

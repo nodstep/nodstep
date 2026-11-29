@@ -1,0 +1,130 @@
+{
+  "name": "Purchase request",
+  "description": "A member of staff asks to buy something, with any quote attached. Up to the purchase approval limit it is approved at once; above it, a business manager decides. Both amounts are rules that code enforces: even an approved purchase above the company maximum is stopped.",
+  "triggerExamples": [
+    "Can I buy two label printers? Quote attached, USD 450.",
+    "Please approve a new office chair, about 900.",
+    "I need to order printer toner from Brother Direct, quote attached."
+  ],
+  "definition": {
+    "schemaVersion": 1,
+    "start": "read",
+    "nodes": [
+      {
+        "id": "read",
+        "type": "ai",
+        "name": "Read the purchase request",
+        "instruction": "Read this purchase request and any attached quote. Give what is to be bought, written as it would read in the middle of a sentence (for example \"an office chair\" or \"two label printers\"), the supplier, the total amount and currency, and why it is needed. Take the amount from the quote when there is one. Use null for anything that is not stated. Do not guess an amount.",
+        "input": { "subject": "{{trigger.subject}}", "request": "{{trigger.text}}" },
+        "includeAttachments": true,
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "item": { "type": "string" },
+            "supplier": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "amount": { "anyOf": [{ "type": "number" }, { "type": "null" }] },
+            "currency": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "reason": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["item", "supplier", "amount", "currency", "reason"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "has_amount",
+        "type": "condition",
+        "name": "Is the amount given?",
+        "expression": { "!=": [{ "var": "nodes.read.output.amount" }, null] }
+      },
+      {
+        "id": "ask_amount",
+        "type": "approval",
+        "name": "Ask the requester for the amount",
+        "approver": { "requester": true },
+        "mode": "provide_input",
+        "title": "How much will {{nodes.read.output.item}} cost?",
+        "show": [{ "label": "Your request", "value": "{{trigger.text}}" }],
+        "inputSchema": {
+          "type": "object",
+          "properties": { "amount": { "type": "number", "title": "Total amount" } },
+          "required": ["amount"],
+          "additionalProperties": false
+        },
+        "remindAfter": { "workingDays": 1 }
+      },
+      {
+        "id": "within_limit",
+        "type": "condition",
+        "name": "Is it within the purchase approval limit?",
+        "expression": {
+          "<=": [
+            { "if": [{ "!=": [{ "var": "nodes.ask_amount.output.value.amount" }, null] }, { "var": "nodes.ask_amount.output.value.amount" }, { "var": "nodes.read.output.amount" }] },
+            { "var": "rules.purchase_approval_limit" }
+          ]
+        }
+      },
+      {
+        "id": "tell_auto",
+        "type": "action",
+        "name": "Tell the requester: approved within the limit",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "Your purchase is approved",
+          "body": "Your purchase of {{nodes.read.output.item}} for {{nodes.read.output.currency}} {{nodes.ask_amount.output.value.amount ?? nodes.read.output.amount}} is approved. It is within the purchase approval limit of {{rules.purchase_approval_limit}}, so nobody else needs to approve it."
+        },
+        "outputFields": ["sent"]
+      },
+      {
+        "id": "manager_approval",
+        "type": "approval",
+        "name": "Manager approval",
+        "approver": { "role": "business_manager" },
+        "mode": "approve",
+        "title": "{{requester.name}} asks to buy {{nodes.read.output.item}} for {{nodes.read.output.currency}} {{nodes.ask_amount.output.value.amount ?? nodes.read.output.amount}}",
+        "show": [
+          { "label": "Request", "value": "{{trigger.text}}" },
+          { "label": "Supplier", "value": "{{nodes.read.output.supplier}}" },
+          { "label": "Reason", "value": "{{nodes.read.output.reason}}" },
+          { "label": "Above the limit of", "value": "{{rules.purchase_approval_limit}}" },
+          { "label": "Company maximum", "value": "{{rules.purchase_maximum}}" }
+        ],
+        "remindAfter": { "workingDays": 1 }
+      },
+      {
+        "id": "tell_approved",
+        "type": "action",
+        "name": "Tell the requester: approved",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "Your purchase is approved",
+          "body": "Your purchase of {{nodes.read.output.item}} for {{nodes.read.output.currency}} {{nodes.ask_amount.output.value.amount ?? nodes.read.output.amount}} was approved by {{nodes.manager_approval.output.decidedBy.name}}.\n\nComment: {{nodes.manager_approval.output.comment}}"
+        },
+        "outputFields": ["sent"]
+      },
+      {
+        "id": "tell_declined",
+        "type": "action",
+        "name": "Tell the requester: declined",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "Your purchase was declined",
+          "body": "Your purchase of {{nodes.read.output.item}} for {{nodes.read.output.currency}} {{nodes.ask_amount.output.value.amount ?? nodes.read.output.amount}} was declined by {{nodes.manager_approval.output.decidedBy.name}}.\n\nComment: {{nodes.manager_approval.output.comment}}"
+        },
+        "outputFields": ["sent"]
+      }
+    ],
+    "edges": [
+      { "from": "read", "to": "has_amount" },
+      { "from": "has_amount", "to": "within_limit", "when": "true" },
+      { "from": "has_amount", "to": "ask_amount", "when": "false" },
+      { "from": "ask_amount", "to": "within_limit" },
+      { "from": "within_limit", "to": "tell_auto", "when": "true" },
+      { "from": "within_limit", "to": "manager_approval", "when": "false" },
+      { "from": "manager_approval", "to": "tell_approved", "when": "approved" },
+      { "from": "manager_approval", "to": "tell_declined", "when": "rejected" }
+    ]
+  }
+}

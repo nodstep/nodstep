@@ -1,0 +1,98 @@
+{
+  "name": "Reply drafting",
+  "description": "A member of staff forwards an email from a customer or supplier. The AI drafts a reply, the staff member checks or edits it, and Nodstep emails the finished reply to the staff member to send from their own mailbox.",
+  "triggerExamples": [
+    "Fwd: Enquiry about bulk pricing. Please draft a reply.",
+    "Can you answer this customer? See below.",
+    "Reply to this supplier and confirm we received the samples."
+  ],
+  "definition": {
+    "schemaVersion": 1,
+    "start": "classify",
+    "nodes": [
+      {
+        "id": "classify",
+        "type": "ai",
+        "name": "Read the forwarded email",
+        "instruction": "The employee has forwarded an email from a customer or supplier. Classify that email and extract what its sender is asking for. Give the sender's email address exactly as written in the forwarded email.",
+        "input": { "subject": "{{trigger.subject}}", "employee_note": "{{trigger.text}}", "forwarded_email": "{{trigger.quoted}}" },
+        "includeAttachments": true,
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "kind": { "type": "string", "enum": ["enquiry", "order", "complaint", "other"] },
+            "correspondent_email": { "type": "string" },
+            "correspondent_name": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "asks": { "type": "string" }
+          },
+          "required": ["kind", "correspondent_email", "correspondent_name", "asks"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "history",
+        "type": "action",
+        "name": "Look up earlier jobs with this correspondent",
+        "action": "search_job_history",
+        "params": { "query": "{{nodes.classify.output.correspondent_email}}", "limit": 5 },
+        "outputFields": ["jobs"]
+      },
+      {
+        "id": "draft",
+        "type": "ai",
+        "name": "Draft the reply",
+        "instruction": "Draft a reply to the forwarded email on behalf of the employee, following the employee's note and the company's rules. Address it to the correspondent. Be courteous and brief. Do not commit to a price, a date or a refund unless a rule or the employee's note covers it: if the reply would need such a commitment, ask a person instead of drafting. Sign it with the employee's name, not a placeholder.",
+        "input": {
+          "employee_note": "{{trigger.text}}",
+          "employee_name": "{{requester.name}}",
+          "forwarded_email": "{{trigger.quoted}}",
+          "classification": "{{nodes.classify.output}}",
+          "earlier_jobs": "{{nodes.history.output.jobs}}"
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "to": { "type": "string" },
+            "subject": { "type": "string" },
+            "body": { "type": "string" }
+          },
+          "required": ["to", "subject", "body"],
+          "additionalProperties": false
+        },
+        "escalateTo": { "role": "business_manager" }
+      },
+      {
+        "id": "confirm",
+        "type": "approval",
+        "name": "Confirm the draft",
+        "approver": { "requester": true },
+        "mode": "approve",
+        "title": "Is this reply to {{nodes.draft.output.to}} ready?",
+        "show": [
+          { "label": "They asked", "value": "{{nodes.classify.output.asks}}" },
+          { "label": "Original email", "value": "{{trigger.quoted}}" }
+        ],
+        "editable": "{{nodes.draft.output}}",
+        "remindAfter": { "workingDays": 1 }
+      },
+      {
+        "id": "send",
+        "type": "action",
+        "name": "Email the reply to the staff member",
+        "action": "notify_internal",
+        "params": {
+          "to": "{{requester.email}}",
+          "subject": "Reply ready to send: {{nodes.confirm.output.value.subject}}",
+          "body": "Here is your reply, ready to send from your own mailbox. Copy it into a reply to the original email.\n\nTo: {{nodes.confirm.output.value.to}}\nSubject: {{nodes.confirm.output.value.subject}}\n\n{{nodes.confirm.output.value.body}}"
+        },
+        "outputFields": ["sent", "to"]
+      }
+    ],
+    "edges": [
+      { "from": "classify", "to": "history" },
+      { "from": "history", "to": "draft" },
+      { "from": "draft", "to": "confirm" },
+      { "from": "confirm", "to": "send", "when": "approved" }
+    ]
+  }
+}
