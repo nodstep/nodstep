@@ -9,6 +9,7 @@ import {
   type ModelFile,
 } from './adapter';
 import { noteKeyRefused, noteKeyWorks } from './key-check';
+import { listingFailure, type Listing } from './listing';
 import { parseStructured } from './validate';
 
 export interface OpenAIAdapterOptions {
@@ -158,4 +159,32 @@ function toModelError(err: unknown): ModelError {
   }
   const message = err instanceof Error ? err.message : String(err);
   return new ModelError('provider', `Model call failed: ${message}`, false, { cause: err });
+}
+
+/* ---------- The models offered ---------- */
+
+/** Kinds of OpenAI model an AI step cannot use, or dated copies of one that can. */
+const OPENAI_SKIP = /(audio|realtime|transcribe|tts|image|dall-e|embedding|search|moderation|instruct|computer-use|codex|deep-research|-\d{4}-\d{2}-\d{2}$|-\d{4}$|preview|chat-latest)/;
+
+/** "gpt-6.2-astra" as "GPT-6.2 Astra", "o3-pro" as "o3 Pro". */
+function openaiLabel(id: string): string {
+  const [first, ...rest] = id.split('-');
+  const name = /^\d/.test(rest[0] ?? '') ? first!.toUpperCase() + '-' + rest.shift() : first!.replace(/^gpt$/, 'GPT');
+  return [name, ...rest.map((w) => w.charAt(0).toUpperCase() + w.slice(1))].join(' ');
+}
+
+/** GPT and o-series models for text. The list also has every other kind of OpenAI model, which are left out. */
+export async function listOpenAIModels(apiKey: string, fetchFn: typeof fetch): Promise<Listing> {
+  const res = await fetchFn('https://api.openai.com/v1/models', { headers: { authorization: 'Bearer ' + apiKey }, signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(await listingFailure(res));
+  const body = (await res.json()) as { data?: { id: string; created?: number }[] };
+  const data = body.data ?? [];
+  const models = data.flatMap((m) => {
+    if (OPENAI_SKIP.test(m.id)) return [];
+    // gpt-6.2-astra: family "gpt astra". o3-pro: family "o pro". gpt-5.5: family "gpt".
+    const match = /^(gpt|o)-?(\d+(?:\.\d+)?)(?:-(.+))?$/.exec(m.id);
+    if (!match) return [];
+    return [{ id: m.id, label: openaiLabel(m.id), provider: 'openai' as const, family: match[1] + ' ' + (match[3] ?? ''), created: m.created ?? 0 }];
+  });
+  return { models, offered: data.map((m) => m.id) };
 }

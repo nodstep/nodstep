@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, useNavigate, useParams } from 'react-router-dom';
-import { bestModel, DEFAULT_MODELS, MODEL_PROVIDERS, MODELS, providerOfModel, type FetchedModels, type ModelProvider, type ModelTestResults, type SettingsDto, type UpdateStatusDto, UPDATE_GUIDE_URL } from '@nodstep/shared';
+import { bestModel, DEFAULT_MODELS, MODEL_PROVIDERS, MODELS, perProvider, PROVIDERS, providerOfModel, type FetchedModels, type ModelProvider, type ModelTestResults, type SettingsDto, type UpdateStatusDto, UPDATE_GUIDE_URL } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
 import { EmailSettingsPage } from './EmailSettingsPage';
@@ -513,24 +513,7 @@ function ClearButton({ what, loses, disabled, onClear }: { what: string; loses: 
 
 export { MODELS };
 
-export const PROVIDERS: Record<ModelProvider, { name: string; label: string; keyPlaceholder: string; keyHelp: string; modelPlaceholder: string }> = {
-  anthropic: {
-    name: 'Anthropic',
-    label: 'Anthropic (Claude)',
-    keyPlaceholder: 'sk-ant-…',
-    keyHelp: 'Create a key in your Anthropic account at console.anthropic.com, under API keys, and paste it here.',
-    modelPlaceholder: 'claude-…',
-  },
-  openai: {
-    name: 'OpenAI',
-    label: 'OpenAI (GPT)',
-    keyPlaceholder: 'sk-…',
-    keyHelp: 'Create a key in your OpenAI account at platform.openai.com, under API keys, and paste it here.',
-    modelPlaceholder: 'gpt-…',
-  },
-};
-
-const NO_KEYS: Record<ModelProvider, string> = { anthropic: '', openai: '' };
+const NO_KEYS: Record<ModelProvider, string> = perProvider(() => '');
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = false }: SectionProps & { checkOnOpen?: boolean }) {
