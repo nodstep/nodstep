@@ -1,9 +1,9 @@
 /** Choosing models: each request goes to its model's provider, and the allocator uses its own model. */
-import { bestModel, providerOfModel, tierOf } from '@nodstep/shared';
+import { bestModel, MODEL_PROVIDERS, MODELS, PROVIDERS, providerOfModel, tierOf } from '@nodstep/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { config } from '../src/config';
 import { allocate } from '../src/gateway/allocator';
-import { MockAdapter, ModelError, ProviderRouter, type ModelAdapter } from '../src/model';
+import { MockAdapter, ModelError, PROVIDER_BACKENDS, ProviderRouter, type ModelAdapter } from '../src/model';
 import { fetchModels } from '../src/model/catalog';
 
 const SCHEMA = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false };
@@ -25,6 +25,20 @@ function router() {
   const route = new ProviderRouter('anthropic', (p) => (built.push(p), adapters[p] as ModelAdapter));
   return { route, adapters, built };
 }
+
+describe('each provider', () => {
+  it.each(MODEL_PROVIDERS)('%s is described in full', (p) => {
+    const info = PROVIDERS[p];
+    expect(PROVIDER_BACKENDS[p]).toBeDefined();
+    // Its default and built-in models are known as its own.
+    expect(info.models.map((m) => m.id)).toContain(info.defaultModel);
+    for (const m of info.models) expect(providerOfModel(m.id)).toBe(p);
+    expect(info.models[0]!.id.startsWith(info.modelPrefix)).toBe(true);
+    expect(MODELS.filter((m) => m.provider === p)).toHaveLength(info.models.length);
+    // Its key is a setting of its own.
+    expect(MODEL_PROVIDERS.filter((q) => PROVIDERS[q].keySetting === info.keySetting)).toEqual([p]);
+  });
+});
 
 describe('the provider of a model', () => {
   it('is known from its name', () => {

@@ -1,0 +1,38 @@
+/**
+ * How the API calls each AI provider: its adapter, and how its list of
+ * models is fetched. What people see about a provider (its name, where its
+ * key is kept, its default model) is in packages/shared/src/providers.ts.
+ *
+ * To add a provider: write its adapter and model lister in a file of its
+ * own here, add it to PROVIDERS in the shared package, and add it below.
+ */
+import type { ModelProvider } from '@nodstep/shared';
+import type { ModelAdapter } from './adapter';
+import { AnthropicAdapter, listAnthropicModels } from './anthropic';
+import type { Listing } from './listing';
+import { listOpenAIModels, OpenAIAdapter } from './openai';
+
+export interface AdapterOptions {
+  apiKey?: string;
+  /** The model used when a request names none. */
+  defaultModel: string;
+  /** Re-run on a fallback model when a safety classifier declines a request. Anthropic only. */
+  refusalFallback: boolean;
+}
+
+export interface ProviderBackend {
+  createAdapter(options: AdapterOptions): ModelAdapter;
+  /** The models the provider offers, asked for with the key given. */
+  listModels(apiKey: string, fetchFn: typeof fetch): Promise<Listing>;
+}
+
+export const PROVIDER_BACKENDS: Record<ModelProvider, ProviderBackend> = {
+  anthropic: {
+    createAdapter: (options) => new AnthropicAdapter(options),
+    listModels: listAnthropicModels,
+  },
+  openai: {
+    createAdapter: ({ apiKey, defaultModel }) => new OpenAIAdapter({ apiKey, defaultModel }),
+    listModels: listOpenAIModels,
+  },
+};

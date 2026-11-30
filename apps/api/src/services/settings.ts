@@ -5,12 +5,17 @@
  */
 import {
   DEFAULT_MODELS,
+  DEFAULT_PROVIDER,
   FileSettingsSchema,
   GeneralSettingsSchema,
   ModelSettingsSchema,
   UpdateSettingsSchema,
+  isModelProvider,
   MODEL_PROVIDERS,
   MODELS,
+  modelNameHint,
+  perProvider,
+  PROVIDERS,
   providerOfModel,
   WorkflowSettingsSchema,
   type FetchedModels,
@@ -42,7 +47,7 @@ interface StoredGeneral {
   timezone: string;
 }
 interface StoredModel {
-  /** "mock" was demo mode, which is gone: such a row now means Anthropic. */
+  /** "mock" was demo mode, which is gone: such a row now means the default provider, Anthropic. */
   provider: ModelProvider | 'mock';
   defaultModel: string;
   refusalFallback: boolean;
@@ -60,12 +65,11 @@ interface StoredModel {
 }
 
 const secretOf = (stored: string | null | undefined): string => (stored ? (decryptSecrets<{ value: string }>(stored)?.value ?? '') : '');
-const providerOf = (v: StoredModel): ModelProvider => (v.provider === 'openai' ? 'openai' : 'anthropic');
+const providerOf = (v: StoredModel): ModelProvider => (isModelProvider(v.provider) ? v.provider : DEFAULT_PROVIDER);
 /** The keys saved, whichever way they were stored. */
 const secretsOf = (v: StoredModel): Partial<Record<ModelProvider, string>> => v.secrets ?? (v.secret ? { [providerOf(v)]: v.secret } : {});
-const KEY_SETTING = { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY' } as const;
 /** The key in force for a provider: the one saved here, else the environment's. */
-const configuredKey = (provider: ModelProvider): string | undefined => config[KEY_SETTING[provider]] || undefined;
+const configuredKey = (provider: ModelProvider): string | undefined => config[PROVIDERS[provider].keySetting] || undefined;
 
 registerSection<StoredGeneral>('general', (v) => ({ APP_URL: v.appUrl, TIMEZONE: v.timezone }));
 registerSection<StoredModel>('model', (v) => {
@@ -81,7 +85,7 @@ registerSection<StoredModel>('model', (v) => {
     // one: an empty string turns it off, where leaving it out would fall back
     // to the environment. Another provider without a saved key keeps the environment's.
     ...Object.fromEntries(
-      MODEL_PROVIDERS.filter((p) => secrets[p] || p === provider).map((p) => [KEY_SETTING[p], secretOf(secrets[p])]),
+      MODEL_PROVIDERS.filter((p) => secrets[p] || p === provider).map((p) => [PROVIDERS[p].keySetting, secretOf(secrets[p])]),
     ),
   };
 });
@@ -121,9 +125,9 @@ export async function getSettings(): Promise<SettingsDto> {
   const storedModel = await readSection<StoredModel>('model');
   const list = await readModelList();
   const provider = config.MODEL_PROVIDER;
-  const keys = Object.fromEntries(MODEL_PROVIDERS.map((p) => [p, Boolean(configuredKey(p))])) as Record<ModelProvider, boolean>;
-  const hasKey = keys[provider === 'openai' ? 'openai' : 'anthropic'];
-  const refusedKeys = Object.fromEntries(MODEL_PROVIDERS.map((p) => [p, keys[p] && keyRefused(configuredKey(p)!)])) as Record<ModelProvider, boolean>;
+  const keys = perProvider((p) => Boolean(configuredKey(p)));
+  const hasKey = keys[needsKey(provider) ? provider : DEFAULT_PROVIDER];
+  const refusedKeys = perProvider((p) => keys[p] && keyRefused(configuredKey(p)!));
   // A key the provider refused is as good as none. Another provider (the mock one used for development) uses no key, so none is refused.
   const refused = needsKey(provider) && hasKey && keyRefused(currentModelKey());
 
@@ -218,7 +222,7 @@ export async function currentModelList(): Promise<ModelOption[]> {
   return modelList(await readModelList(), await readSection<StoredModel>('model'));
 }
 
-const PROVIDER_NAMES: Record<ModelProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI' };
+const nameOf = (provider: ModelProvider): string => PROVIDERS[provider].name;
 
 /** Each provider's key to use: the one just typed, else the one already in force. */
 function keysOf(input: { apiKeys: Partial<Record<ModelProvider, string>> }): Partial<Record<ModelProvider, string>> {
@@ -231,7 +235,7 @@ function keysOf(input: { apiKeys: Partial<Record<ModelProvider, string>> }): Par
 /** The provider of the default model: the one in use. */
 function providerOfDefault(model: string): ModelProvider {
   const provider = providerOfModel(model);
-  if (!provider) throw new HttpError(400, 'Default model for AI steps: "' + model + '" is not a model of a provider Nodstep knows. Its name starts with claude- or gpt-.');
+  if (!provider) throw new HttpError(400, 'Default model for AI steps: "' + model + '" is not a model of a provider Nodstep knows. Its name starts with ' + modelNameHint().replaceAll('…', '') + '.');
   return provider;
 }
 
@@ -247,7 +251,7 @@ export async function saveModel(actor: Actor, body: unknown): Promise<void> {
   ];
   for (const [what, model] of chosen) {
     const p = model ? (providerOfModel(model) ?? provider) : provider;
-    if (!keys[p]) throw new HttpError(400, what + ': ' + (model || input.defaultModel) + ' is a model of ' + PROVIDER_NAMES[p] + '. Give the ' + PROVIDER_NAMES[p] + ' API key first.');
+    if (!keys[p]) throw new HttpError(400, what + ': ' + (model || input.defaultModel) + ' is a model of ' + nameOf(p) + '. Give the ' + nameOf(p) + ' API key first.');
   }
   const stored = await readSection<StoredModel>('model');
   // Every provider's key is kept, so that switching back needs none typed again.
@@ -282,7 +286,7 @@ export async function testModel(body: unknown): Promise<ModelTestResults> {
   const input = ModelSettingsSchema.parse(body);
   const provider = providerOfDefault(input.defaultModel);
   const keys = keysOf(input);
-  if (!keys[provider]) throw new HttpError(400, 'Give the ' + PROVIDER_NAMES[provider] + ' API key: the default model is one of its models.');
+  if (!keys[provider]) throw new HttpError(400, 'Give the ' + nameOf(provider) + ' API key: the default model is one of its models.');
   const results: ModelTestResults = {};
   await Promise.all(
     MODEL_PROVIDERS.filter((p) => keys[p]).map(async (p) => {

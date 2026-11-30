@@ -1,29 +1,36 @@
-import { DEFAULT_MODELS, MODEL_PROVIDERS, MODEL_TIERS, providerOfModel, tierOf, type ModelProvider } from '@nodstep/shared';
+import { DEFAULT_MODELS, isModelProvider, MODEL_PROVIDERS, MODEL_TIERS, PROVIDERS, providerOfModel, tierOf, type ModelProvider } from '@nodstep/shared';
 import { config } from '../config';
 import { HttpError } from '../errors';
 import { tenantKey } from '../tenancy';
 import type { CompleteRequest, CompleteResult, ModelAdapter } from './adapter';
 import { AI_KEY_REFUSED, ModelError, NO_AI_MODEL } from './adapter';
-import { AnthropicAdapter } from './anthropic';
 import { keyRefused } from './key-check';
 import { MockAdapter } from './mock';
-import { OpenAIAdapter } from './openai';
+import { PROVIDER_BACKENDS, type AdapterOptions } from './providers';
 
 export * from './adapter';
 export { AnthropicAdapter } from './anthropic';
 export { MockAdapter } from './mock';
 export { OpenAIAdapter } from './openai';
 export { keyRefused } from './key-check';
+export { PROVIDER_BACKENDS, type AdapterOptions, type ProviderBackend } from './providers';
 
 /**
  * What an adapter was built from. When the model settings change, in the
  * environment or in the web UI, the key changes and a new adapter is built.
  */
 export const modelSettingsKey = (): string =>
-  [tenantKey(), config.MODEL_PROVIDER, config.DEFAULT_MODEL ?? '', config.MODEL_TIERS ?? '', config.ANTHROPIC_REFUSAL_FALLBACK, config.ANTHROPIC_API_KEY ?? '', config.OPENAI_API_KEY ?? ''].join('\n');
+  [
+    tenantKey(),
+    config.MODEL_PROVIDER,
+    config.DEFAULT_MODEL ?? '',
+    config.MODEL_TIERS ?? '',
+    config.ANTHROPIC_REFUSAL_FALLBACK,
+    ...MODEL_PROVIDERS.map((p) => config[PROVIDERS[p].keySetting] ?? ''),
+  ].join('\n');
 
 /** Whether the provider is a real one, called with an API key (the mock one used for tests is not). */
-export const needsKey = (provider: string): provider is ModelProvider => provider === 'anthropic' || provider === 'openai';
+export const needsKey = (provider: string): provider is ModelProvider => isModelProvider(provider);
 
 /** The model in force: the one named in the settings, else the provider's default. */
 export const currentDefaultModel = (): string =>
@@ -44,12 +51,9 @@ export function resolveModel(model: string | undefined): string | undefined {
 
 /** The key configured for a provider: the one in the settings, else the environment's. */
 export function keyFor(provider: ModelProvider): string | undefined {
-  return provider === 'openai'
-    ? config.OPENAI_API_KEY || process.env.OPENAI_API_KEY || undefined
-    : config.ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY || undefined;
+  const setting = PROVIDERS[provider].keySetting;
+  return config[setting] || process.env[setting] || undefined;
 }
-
-const PROVIDER_NAMES: Record<ModelProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI' };
 
 /** The providers whose models can be called: a key is given, and the provider has not refused it. */
 export function availableProviders(): ModelProvider[] {
@@ -79,7 +83,7 @@ export class ProviderRouter implements ModelAdapter {
     const request: CompleteRequest = model ? { ...rest, model } : rest;
     const wanted = (request.model && providerOfModel(request.model)) || this.provider;
     if (wanted !== this.provider && !keyFor(wanted)) {
-      const name = PROVIDER_NAMES[wanted];
+      const name = PROVIDERS[wanted].name;
       throw new ModelError(
         'provider',
         `The AI model ${request.model} is from ${name}, but no ${name} API key is saved. A system admin adds one under Settings, in AI model, or the step is changed to another model.`,
@@ -151,17 +155,9 @@ export function requireAiModel(): void {
   if (!aiModelConnected()) throw new HttpError(409, currentModelKey() ? AI_KEY_REFUSED : NO_AI_MODEL);
 }
 
-/** An adapter for one provider, key and model. Add new providers here. */
-export function adapterFor(
-  provider: ModelProvider,
-  options: { apiKey?: string; defaultModel: string; refusalFallback: boolean },
-): ModelAdapter {
-  switch (provider) {
-    case 'anthropic':
-      return new AnthropicAdapter(options);
-    case 'openai':
-      return new OpenAIAdapter({ apiKey: options.apiKey, defaultModel: options.defaultModel });
-  }
+/** An adapter for one provider, key and model. Providers are added in providers.ts. */
+export function adapterFor(provider: ModelProvider, options: AdapterOptions): ModelAdapter {
+  return PROVIDER_BACKENDS[provider].createAdapter(options);
 }
 
 /** The model adapter selected by configuration. */
@@ -172,7 +168,7 @@ export function createModelAdapter(): ModelAdapter {
   const defaultModel = currentDefaultModel();
   return new ProviderRouter(active, (provider) =>
     adapterFor(provider, {
-      apiKey: provider === 'openai' ? config.OPENAI_API_KEY : config.ANTHROPIC_API_KEY,
+      apiKey: config[PROVIDERS[provider].keySetting],
       // Only reached when a request names no model, which then goes to the provider in use.
       defaultModel: provider === active ? defaultModel : DEFAULT_MODELS[provider],
       refusalFallback: config.ANTHROPIC_REFUSAL_FALLBACK === 'on',
