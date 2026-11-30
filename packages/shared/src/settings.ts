@@ -5,6 +5,9 @@
  */
 import { z } from 'zod';
 import type { EmailSettingsDto } from './email-settings';
+import { MODEL_PROVIDERS, PROVIDERS, perProvider, type ModelProvider } from './providers';
+
+export * from './providers';
 
 const webAddress = z
   .string()
@@ -44,15 +47,8 @@ export const GeneralSettingsSchema = z
   })
   .strict();
 
-/** The AI providers an admin can choose in the web UI. */
-export const MODEL_PROVIDERS = ['anthropic', 'openai'] as const;
-export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
-
 /** The model used when none is named: each provider's most capable one. */
-export const DEFAULT_MODELS: Record<ModelProvider, string> = {
-  anthropic: 'claude-opus-5-5',
-  openai: 'gpt-6.2-astra',
-};
+export const DEFAULT_MODELS: Record<ModelProvider, string> = perProvider((p) => PROVIDERS[p].defaultModel);
 
 /** A model offered in pickers. */
 export interface ModelOption {
@@ -62,24 +58,10 @@ export interface ModelOption {
 }
 
 /** The models offered in pickers until the list is fetched from the providers. Any other model name can be typed in. */
-export const MODELS: ModelOption[] = [
-  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (most capable)', provider: 'anthropic' },
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (faster, costs less)', provider: 'anthropic' },
-  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (fastest, costs least)', provider: 'anthropic' },
-  { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra (most capable)', provider: 'openai' },
-  { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol (faster, costs less)', provider: 'openai' },
-  { id: 'gpt-6-luna', label: 'GPT-6 Luna (fastest, costs least)', provider: 'openai' },
-];
+export const MODELS: ModelOption[] = MODEL_PROVIDERS.flatMap((provider) => PROVIDERS[provider].models.map((m) => ({ ...m, provider })));
 
-/**
- * The families of each provider's models, most capable first. The lists of
- * models the providers give do not say which is most capable, so this is how
- * one is chosen as the default: the newest model of the first family offered.
- */
-export const MODEL_FAMILIES: Record<ModelProvider, string[]> = {
-  anthropic: ['opus', 'sonnet', 'haiku'],
-  openai: ['astra', 'sol', 'terra', 'luna'],
-};
+/** The families of each provider's models, most capable first. See ProviderInfo.families. */
+export const MODEL_FAMILIES: Record<ModelProvider, readonly string[]> = perProvider((p) => PROVIDERS[p].families);
 
 /** The model to suggest as a provider's default: the newest of its most capable family. `models` is newest first. */
 export function bestModel(models: ModelOption[], provider: ModelProvider): string | undefined {
@@ -94,13 +76,11 @@ export function bestModel(models: ModelOption[], provider: ModelProvider): strin
 /** Whether a provider still offers a model: by its exact name, or as a dated version of it (claude-sonnet-4-5 as claude-sonnet-4-5-20250929). */
 export const isOffered = (model: string, offered: string[]): boolean => offered.some((id) => id === model || id.startsWith(model + '-'));
 
-/** Which provider a model belongs to, from its name. Null for a name neither uses. */
+/** Which provider a model belongs to, from its name. Null for a name no provider uses. */
 export function providerOfModel(model: string): ModelProvider | null {
   const known = MODELS.find((m) => m.id === model);
   if (known) return known.provider;
-  if (/^claude/i.test(model)) return 'anthropic';
-  if (/^(gpt|chatgpt|o\d)/i.test(model)) return 'openai';
-  return null;
+  return MODEL_PROVIDERS.find((p) => PROVIDERS[p].ownsModel.test(model)) ?? null;
 }
 
 /** How many model tiers a workflow step can choose from. */
@@ -126,6 +106,7 @@ const modelName = z
   .max(100)
   .regex(/^[A-Za-z0-9._:-]+$/, 'A model name has letters, digits, dots and hyphens only.');
 const modelOrDefault = z.union([z.literal(''), modelName]);
+const apiKey = z.string().trim().min(8).max(500).optional();
 
 export const ModelSettingsSchema = z
   .object({
@@ -136,7 +117,7 @@ export const ModelSettingsSchema = z
     /** The model of each tier, 1 to 5. Empty: the default model. */
     tierModels: z.array(modelOrDefault).length(MODEL_TIER_COUNT).default(['', '', '', '', '']),
     /** A key typed for a provider. Leave a provider out to keep its key already stored. */
-    apiKeys: z.object({ anthropic: z.string().trim().min(8).max(500).optional(), openai: z.string().trim().min(8).max(500).optional() }).strict().default({}),
+    apiKeys: z.object(perProvider(() => apiKey)).strict().default({}),
     /** Run a request again on a fallback model when a safety check declines it. Anthropic only. */
     refusalFallback: z.boolean().default(true),
   })

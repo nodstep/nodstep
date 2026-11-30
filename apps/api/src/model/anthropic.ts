@@ -8,6 +8,7 @@ import {
   type ModelAdapter,
 } from './adapter';
 import { noteKeyRefused, noteKeyWorks } from './key-check';
+import { listingFailure, type Listing } from './listing';
 import { parseStructured } from './validate';
 
 export interface AnthropicAdapterOptions {
@@ -118,4 +119,25 @@ function toModelError(err: unknown): ModelError {
   }
   const message = err instanceof Error ? err.message : String(err);
   return new ModelError('provider', `Model call failed: ${message}`, false, { cause: err });
+}
+
+/* ---------- The models offered ---------- */
+
+const ANTHROPIC_FAMILY = /^claude-(?:[\d-]*?-)?([a-z]+)(?:-|$)/;
+
+/** Claude models: the list names each one for people. */
+export async function listAnthropicModels(apiKey: string, fetchFn: typeof fetch): Promise<Listing> {
+  const res = await fetchFn('https://api.anthropic.com/v1/models?limit=1000', {
+    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(await listingFailure(res));
+  const body = (await res.json()) as { data?: { id: string; display_name?: string; created_at?: string }[] };
+  const data = body.data ?? [];
+  const models = data.flatMap((m) => {
+    const family = ANTHROPIC_FAMILY.exec(m.id)?.[1];
+    if (!family) return [];
+    return [{ id: m.id, label: m.display_name || m.id, provider: 'anthropic' as const, family, created: Date.parse(m.created_at ?? '') / 1000 || 0 }];
+  });
+  return { models, offered: data.map((m) => m.id) };
 }
