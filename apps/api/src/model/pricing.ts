@@ -10,6 +10,15 @@ const PRICES: Record<string, [number, number]> = {
   'gpt-6.1-terra': [1, 5],
   'gpt-6-luna': [0.1, 0.5],
   'gpt-5.5': [5, 30],
+  // From Google's pricing page, 30 November 2026: the prices from 1 December.
+  'gemini-4-carbon': [4, 20],
+  'gemini-4-argon': [4, 20],
+  'gemini-4-neon': [3, 15],
+  'gemini-4-hydrogen': [1.5, 7.5],
+  // Until 1 January 2027, when both go up to [1.5, 7.5].
+  'gemini-3.8-flash': [0.75, 3.75],
+  'gemini-3.6-flash': [0.75, 3.75],
+  'gemini-3.5-flash-lite': [0.3, 2.5],
 };
 
 /** Cost in US dollars, or null when the model's price is not known. */
