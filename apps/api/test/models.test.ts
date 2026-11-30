@@ -1,5 +1,5 @@
 /** Choosing models: each request goes to its model's provider, and the allocator uses its own model. */
-import { bestModel, MODEL_PROVIDERS, MODELS, PROVIDERS, providerOfModel, tierOf } from '@nodstep/shared';
+import { bestModel, MODEL_PROVIDERS, MODELS, PROVIDERS, providerOfModel, tierOf, type ProviderInfo } from '@nodstep/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { config } from '../src/config';
 import { allocate } from '../src/gateway/allocator';
@@ -20,7 +20,7 @@ afterEach(() => {
 
 /** A router over two mock adapters, one per provider, recording which was asked. */
 function router() {
-  const adapters = { anthropic: new MockAdapter(), openai: new MockAdapter(), gemini: new MockAdapter() };
+  const adapters = { anthropic: new MockAdapter(), openai: new MockAdapter(), gemini: new MockAdapter(), compatible: new MockAdapter() };
   const built: string[] = [];
   const route = new ProviderRouter('anthropic', (p) => (built.push(p), adapters[p] as ModelAdapter));
   return { route, adapters, built };
@@ -28,13 +28,19 @@ function router() {
 
 describe('each provider', () => {
   it.each(MODEL_PROVIDERS)('%s is described in full', (p) => {
-    const info = PROVIDERS[p];
+    const info: ProviderInfo = PROVIDERS[p];
     expect(PROVIDER_BACKENDS[p]).toBeDefined();
-    // Its default and built-in models are known as its own.
-    expect(info.models.map((m) => m.id)).toContain(info.defaultModel);
-    for (const m of info.models) expect(providerOfModel(m.id)).toBe(p);
-    expect(info.models[0]!.id.startsWith(info.modelPrefix)).toBe(true);
+    expect(providerOfModel(info.modelPrefix + 'x')).toBe(p);
     expect(MODELS.filter((m) => m.provider === p)).toHaveLength(info.models.length);
+    if (info.server) {
+      // A server: no model is known before it is asked, and its address can be chosen from presets.
+      expect(info.defaultModel).toBe('');
+      expect(info.server.presets.length).toBeGreaterThan(0);
+    } else {
+      // Its default and built-in models are known as its own.
+      expect(info.models.map((m) => m.id)).toContain(info.defaultModel);
+      for (const m of info.models) expect(providerOfModel(m.id)).toBe(p);
+    }
     // Its key is a setting of its own.
     expect(MODEL_PROVIDERS.filter((q) => PROVIDERS[q].keySetting === info.keySetting)).toEqual([p]);
   });
@@ -73,7 +79,7 @@ describe('routing each request to its provider', () => {
     const { route, adapters } = router();
     const err = await route.complete(ask('gpt-6-luna')).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ModelError);
-    expect((err as ModelError).message).toContain('no OpenAI API key is saved');
+    expect((err as ModelError).message).toContain('the OpenAI API key is not saved');
     expect(adapters.openai.calls).toHaveLength(0);
   });
 });
@@ -114,7 +120,7 @@ describe('fetching the models of the providers', () => {
       }
       return reply({ error: { message: 'Incorrect API key provided' } }, 401);
     }) as typeof fetch;
-    const result = await fetchModels({ anthropic: 'sk-ant-test', openai: 'sk-bad' }, fake);
+    const result = await fetchModels({ anthropic: { apiKey: 'sk-ant-test' }, openai: { apiKey: 'sk-bad' } }, fake);
     expect(result.models).toEqual([
       { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'anthropic' },
       { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', provider: 'anthropic' },
@@ -134,7 +140,7 @@ describe('fetching the models of the providers', () => {
           at('whisper-1', 1), at('gpt-6-mini-tts', 400),
         ],
       })) as unknown as typeof fetch;
-    const result = await fetchModels({ openai: 'sk-test' }, fake);
+    const result = await fetchModels({ openai: { apiKey: 'sk-test' } }, fake);
     expect(result.models.map((m) => m.id)).toEqual(['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.5', 'o3-pro']);
     expect(result.models[0]!.label).toBe('GPT-6.2 Astra');
     expect(result.models.at(-1)!.label).toBe('o3 Pro');
@@ -164,7 +170,7 @@ describe('the Gemini models listed', () => {
       }
       return reply({ models: [model('gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite'), model('gemini-embedding-2', 'Embedding', ['embedContent']), model('gemini-flash-latest', 'Latest')] });
     }) as typeof fetch;
-    const result = await fetchModels({ gemini: 'AIza-test' }, fake);
+    const result = await fetchModels({ gemini: { apiKey: 'AIza-test' } }, fake);
     expect(result.models).toEqual([
       { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', provider: 'gemini' },
       { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'gemini' },
@@ -180,7 +186,7 @@ describe('the Gemini models listed', () => {
   it('says plainly that Gemini refused the key', async () => {
     const fake = (async () =>
       reply({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }, 400)) as unknown as typeof fetch;
-    const result = await fetchModels({ gemini: 'AIza-bad' }, fake);
+    const result = await fetchModels({ gemini: { apiKey: 'AIza-bad' } }, fake);
     expect(result.errors).toEqual([{ provider: 'gemini', error: 'The provider refused the API key.' }]);
   });
 });

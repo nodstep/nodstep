@@ -11,24 +11,29 @@ import {
   ModelSettingsSchema,
   UpdateSettingsSchema,
   isModelProvider,
+  isServerProvider,
   MODEL_PROVIDERS,
   MODELS,
   modelNameHint,
   perProvider,
   PROVIDERS,
   providerOfModel,
+  providerReady,
+  SERVER_PROVIDERS,
+  whatToGive,
   WorkflowSettingsSchema,
   type FetchedModels,
   type ModelOption,
   type ModelProvider,
   type ModelTestResults,
+  type ServerProvider,
   type SettingsDto,
 } from '@nodstep/shared';
 import { audit, type Actor } from '../audit';
 import { config } from '../config';
 import { db } from '../db/client';
 import { HttpError } from '../errors';
-import { adapterFor, currentDefaultModel, currentModelKey, KEY_CHECK_REQUEST, keyRefused, ModelError, needsKey, tierModels } from '../model';
+import { adapterFor, currentDefaultModel, currentModelKey, KEY_CHECK_REQUEST, keyRefused, ModelError, needsKey, PROVIDER_BACKENDS, tierModels, type Connection } from '../model';
 import { readModelList, refreshModelList, retiredModels, type StoredModelList } from './model-list';
 import { isMultiTenant } from '../tenancy';
 import { getEmailSettings } from './email-settings';
@@ -62,6 +67,8 @@ interface StoredModel {
   secrets?: Partial<Record<ModelProvider, string>>;
   /** Saved before each provider kept its own key: the key of `provider`. */
   secret?: string | null;
+  /** The address of each server, such as Ollama. Not a secret. */
+  addresses?: Partial<Record<ServerProvider, string>>;
 }
 
 const secretOf = (stored: string | null | undefined): string => (stored ? (decryptSecrets<{ value: string }>(stored)?.value ?? '') : '');
@@ -70,6 +77,9 @@ const providerOf = (v: StoredModel): ModelProvider => (isModelProvider(v.provide
 const secretsOf = (v: StoredModel): Partial<Record<ModelProvider, string>> => v.secrets ?? (v.secret ? { [providerOf(v)]: v.secret } : {});
 /** The key in force for a provider: the one saved here, else the environment's. */
 const configuredKey = (provider: ModelProvider): string | undefined => config[PROVIDERS[provider].keySetting] || undefined;
+/** The address in force for a server: the one saved here, else the environment's. */
+const configuredAddress = (provider: ModelProvider): string | undefined =>
+  isServerProvider(provider) ? config[PROVIDERS[provider].server.setting] || undefined : undefined;
 
 registerSection<StoredGeneral>('general', (v) => ({ APP_URL: v.appUrl, TIMEZONE: v.timezone }));
 registerSection<StoredModel>('model', (v) => {
@@ -86,6 +96,10 @@ registerSection<StoredModel>('model', (v) => {
     // to the environment. Another provider without a saved key keeps the environment's.
     ...Object.fromEntries(
       MODEL_PROVIDERS.filter((p) => secrets[p] || p === provider).map((p) => [PROVIDERS[p].keySetting, secretOf(secrets[p])]),
+    ),
+    // The same for a server's address.
+    ...Object.fromEntries(
+      SERVER_PROVIDERS.filter((p) => v.addresses?.[p] !== undefined || p === provider).map((p) => [PROVIDERS[p].server.setting, v.addresses?.[p] ?? '']),
     ),
   };
 });
@@ -126,7 +140,8 @@ export async function getSettings(): Promise<SettingsDto> {
   const list = await readModelList();
   const provider = config.MODEL_PROVIDER;
   const keys = perProvider((p) => Boolean(configuredKey(p)));
-  const hasKey = keys[needsKey(provider) ? provider : DEFAULT_PROVIDER];
+  const ready = perProvider((p) => providerReady(p, { key: keys[p], address: Boolean(configuredAddress(p)) }));
+  const hasKey = ready[needsKey(provider) ? provider : DEFAULT_PROVIDER];
   const refusedKeys = perProvider((p) => keys[p] && keyRefused(configuredKey(p)!));
   // A key the provider refused is as good as none. Another provider (the mock one used for development) uses no key, so none is refused.
   const refused = needsKey(provider) && hasKey && keyRefused(currentModelKey());
@@ -144,6 +159,8 @@ export async function getSettings(): Promise<SettingsDto> {
       defaultModel: currentDefaultModel(),
       hasKey,
       keys,
+      ready,
+      addresses: Object.fromEntries(SERVER_PROVIDERS.flatMap((p) => (configuredAddress(p) ? [[p, configuredAddress(p)!]] : []))),
       keyRefused: refused,
       refused: refusedKeys,
       refusalFallback: config.ANTHROPIC_REFUSAL_FALLBACK === 'on',
@@ -224,12 +241,22 @@ export async function currentModelList(): Promise<ModelOption[]> {
 
 const nameOf = (provider: ModelProvider): string => PROVIDERS[provider].name;
 
-/** Each provider's key to use: the one just typed, else the one already in force. */
-function keysOf(input: { apiKeys: Partial<Record<ModelProvider, string>> }): Partial<Record<ModelProvider, string>> {
-  return Object.fromEntries(MODEL_PROVIDERS.flatMap((p) => {
-    const key = input.apiKeys[p] ?? configuredKey(p);
-    return key ? [[p, key]] : [];
-  }));
+type Typed = { apiKeys: Partial<Record<ModelProvider, string>>; addresses: Partial<Record<ServerProvider, string>> };
+
+/**
+ * What each provider is called with: the key and address just typed, else
+ * those already in force. Only the providers that have what they need.
+ */
+function connectionsOf(input: Typed): Partial<Record<ModelProvider, Connection>> {
+  return Object.fromEntries(
+    MODEL_PROVIDERS.flatMap((p) => {
+      const apiKey = input.apiKeys[p] ?? configuredKey(p);
+      // An address typed empty removes the one in force.
+      const typedAddress = isServerProvider(p) ? input.addresses[p] : undefined;
+      const baseUrl = typedAddress !== undefined ? typedAddress || undefined : configuredAddress(p);
+      return providerReady(p, { key: Boolean(apiKey), address: Boolean(baseUrl) }) ? [[p, { apiKey, baseUrl }]] : [];
+    }),
+  );
 }
 
 /** The provider of the default model: the one in use. */
@@ -239,27 +266,37 @@ function providerOfDefault(model: string): ModelProvider {
   return provider;
 }
 
+/** The models chosen, each with what it is chosen for. */
+const chosenModels = (input: { defaultModel: string; allocatorModel: string; tierModels: string[] }): [string, string][] => [
+  ['Default model for AI steps', input.defaultModel],
+  ['Allocator model', input.allocatorModel],
+  ...input.tierModels.map((m, i): [string, string] => ['Tier ' + (i + 1) + ' model', m]),
+];
+
 export async function saveModel(actor: Actor, body: unknown): Promise<void> {
   const input = ModelSettingsSchema.parse(body);
   const provider = providerOfDefault(input.defaultModel);
-  const keys = keysOf(input);
-  // Every model chosen needs a key for its provider. One of no known provider goes to the provider in use.
-  const chosen: [string, string][] = [
-    ['Default model for AI steps', input.defaultModel],
-    ['Allocator model', input.allocatorModel],
-    ...input.tierModels.map((m, i): [string, string] => ['Tier ' + (i + 1) + ' model', m]),
-  ];
-  for (const [what, model] of chosen) {
+  const connections = connectionsOf(input);
+  // Every model chosen needs its provider set up. One of no known provider goes to the provider in use.
+  for (const [what, model] of chosenModels(input)) {
     const p = model ? (providerOfModel(model) ?? provider) : provider;
-    if (!keys[p]) throw new HttpError(400, what + ': ' + (model || input.defaultModel) + ' is a model of ' + nameOf(p) + '. Give the ' + nameOf(p) + ' API key first.');
+    if (!connections[p]) throw new HttpError(400, what + ': ' + (model || input.defaultModel) + ' is a model of ' + nameOf(p) + '. Give ' + whatToGive(p) + ' first.');
   }
   const stored = await readSection<StoredModel>('model');
   // Every provider's key is kept, so that switching back needs none typed again.
   const secrets = { ...(stored ? secretsOf(stored) : {}) };
   for (const p of MODEL_PROVIDERS) {
     const typed = input.apiKeys[p];
+    const key = connections[p]?.apiKey;
     // A key from the environment is stored too once the provider is in use, since the saved settings then win.
-    if (typed || (!secrets[p] && keys[p] && p === provider)) secrets[p] = encryptSecrets({ value: keys[p]! });
+    if (typed || (!secrets[p] && key && p === provider)) secrets[p] = encryptSecrets({ value: (typed ?? key)! });
+  }
+  // The same for a server's address. One typed empty is kept empty, so that the environment's does not come back.
+  const addresses = { ...stored?.addresses };
+  for (const p of SERVER_PROVIDERS) {
+    const typed = input.addresses[p];
+    if (typed !== undefined) addresses[p] = typed;
+    else if (addresses[p] === undefined && p === provider && connections[p]?.baseUrl) addresses[p] = connections[p]!.baseUrl!;
   }
   const value: StoredModel = {
     provider,
@@ -268,6 +305,7 @@ export async function saveModel(actor: Actor, body: unknown): Promise<void> {
     tierModels: input.tierModels,
     refusalFallback: input.refusalFallback,
     secrets,
+    ...(Object.keys(addresses).length ? { addresses } : {}),
     // Kept so that the version before this one can still read it.
     ...(stored?.models ? { models: stored.models, ...(stored.modelsFetchedAt ? { modelsFetchedAt: stored.modelsFetchedAt } : {}) } : {}),
   };
@@ -278,39 +316,57 @@ export async function saveModel(actor: Actor, body: unknown): Promise<void> {
     tierModels: input.tierModels,
     refusalFallback: input.refusalFallback,
     keysChanged: MODEL_PROVIDERS.filter((p) => input.apiKeys[p]),
+    // Addresses are not secret, so the new ones are recorded.
+    ...(Object.keys(input.addresses).length ? { addresses: input.addresses } : {}),
   });
 }
 
-/** Ask each provider that has a key, typed or saved, one small question, before saving. */
+/**
+ * The model to try a provider with: the default model for the provider in
+ * use; for another, a model chosen for it here, else its own default; for a
+ * server, which has none, the first model it lists.
+ */
+async function modelToTry(p: ModelProvider, provider: ModelProvider, input: { defaultModel: string; allocatorModel: string; tierModels: string[] }, connection: Connection): Promise<string> {
+  if (p === provider) return input.defaultModel;
+  const chosen = chosenModels(input).find(([, m]) => m && providerOfModel(m) === p)?.[1];
+  if (chosen) return chosen;
+  if (DEFAULT_MODELS[p]) return DEFAULT_MODELS[p];
+  const listed = (await PROVIDER_BACKENDS[p].listModels(connection, fetch)).models[0]?.id;
+  if (!listed) throw new ModelError('provider', 'The server lists no models to try.');
+  return listed;
+}
+
+/** Ask each provider that is set up, with what was typed or saved, one small question, before saving. */
 export async function testModel(body: unknown): Promise<ModelTestResults> {
   const input = ModelSettingsSchema.parse(body);
   const provider = providerOfDefault(input.defaultModel);
-  const keys = keysOf(input);
-  if (!keys[provider]) throw new HttpError(400, 'Give the ' + nameOf(provider) + ' API key: the default model is one of its models.');
+  const connections = connectionsOf(input);
+  if (!connections[provider]) throw new HttpError(400, 'Give ' + whatToGive(provider) + ': the default model is one of its models.');
   const results: ModelTestResults = {};
   await Promise.all(
-    MODEL_PROVIDERS.filter((p) => keys[p]).map(async (p) => {
-      const key = keys[p]!;
-      // The default model for its own provider; another provider's most used one (the tiers' or the allocator's) is not known, so its default.
-      const model = p === provider ? input.defaultModel : undefined;
-      const adapter = adapterFor(p, { apiKey: key, defaultModel: model ?? DEFAULT_MODELS[p], refusalFallback: false });
+    MODEL_PROVIDERS.filter((p) => connections[p]).map(async (p) => {
+      const connection = connections[p]!;
       try {
+        const model = await modelToTry(p, provider, input, connection);
+        const adapter = adapterFor(p, { ...connection, defaultModel: model, refusalFallback: false });
         const res = await adapter.complete<{ ok: boolean }>(KEY_CHECK_REQUEST);
         results[p] = { ok: true, model: res.model };
       } catch (err) {
-        results[p] = { ok: false, error: err instanceof ModelError ? err.message : String(err), keyRefused: keyRefused(key) };
+        results[p] = { ok: false, error: err instanceof Error ? err.message : String(err), keyRefused: keyRefused(connection.apiKey) };
       }
     }),
   );
   return results;
 }
 
-/** Ask the providers for their latest main models, with the keys typed or saved, and keep the list. No setting changes. */
+/** Ask the providers for their latest main models, with the keys and addresses typed or saved, and keep the list. No setting changes. */
 export async function fetchModelList(body: unknown): Promise<FetchedModels> {
-  const typed = ModelSettingsSchema.shape.apiKeys.parse((body as { apiKeys?: unknown } | null)?.apiKeys ?? {});
-  const keys = keysOf({ apiKeys: typed });
-  if (!Object.keys(keys).length) throw new HttpError(400, 'Give an API key first: the list of models is asked for with it.');
-  return refreshModelList(keys);
+  const given = (body ?? {}) as { apiKeys?: unknown; addresses?: unknown };
+  const apiKeys = ModelSettingsSchema.shape.apiKeys.parse(given.apiKeys ?? {});
+  const addresses = ModelSettingsSchema.shape.addresses.parse(given.addresses ?? {});
+  const connections = connectionsOf({ apiKeys, addresses });
+  if (!Object.keys(connections).length) throw new HttpError(400, "Give an API key, or a server's address, first: the list of models is asked for with it.");
+  return refreshModelList(connections);
 }
 
 /** Forget what was saved for a group and use the server's environment again. */

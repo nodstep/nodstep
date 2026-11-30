@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import type { EmailSettingsDto } from './email-settings';
-import { MODEL_PROVIDERS, PROVIDERS, perProvider, type ModelProvider } from './providers';
+import { MODEL_PROVIDERS, PROVIDERS, perProvider, SERVER_PROVIDERS, type ModelProvider, type ServerProvider } from './providers';
 
 export * from './providers';
 
@@ -104,9 +104,21 @@ const modelName = z
   .trim()
   .min(1)
   .max(100)
-  .regex(/^[A-Za-z0-9._:-]+$/, 'A model name has letters, digits, dots and hyphens only.');
+  // Slashes: an OpenAI-compatible server's models (compatible/…), and OpenRouter's, such as compatible/mistralai/mistral-large.
+  .regex(/^[A-Za-z0-9._:/-]+$/, 'A model name has letters, digits, dots, hyphens, colons and slashes only.');
 const modelOrDefault = z.union([z.literal(''), modelName]);
 const apiKey = z.string().trim().min(8).max(500).optional();
+/** A server's address, such as http://localhost:11434/v1. Empty: no server. */
+const serverAddress = z.union([
+  z.literal(''),
+  z
+    .string()
+    .trim()
+    .max(300)
+    .url('The address of the server starts with http:// or https://, for example http://localhost:11434/v1.')
+    .refine((a) => /^https?:\/\//i.test(a), 'The address of the server starts with http:// or https://, for example http://localhost:11434/v1.')
+    .transform((a) => a.replace(/\/+$/, '')),
+]);
 
 export const ModelSettingsSchema = z
   .object({
@@ -118,6 +130,8 @@ export const ModelSettingsSchema = z
     tierModels: z.array(modelOrDefault).length(MODEL_TIER_COUNT).default(['', '', '', '', '']),
     /** A key typed for a provider. Leave a provider out to keep its key already stored. */
     apiKeys: z.object(perProvider(() => apiKey)).strict().default({}),
+    /** The address of a server, such as Ollama, for the providers that are one. Leave one out to keep the address saved; empty removes it. */
+    addresses: z.object(Object.fromEntries(SERVER_PROVIDERS.map((p) => [p, serverAddress.optional()])) as Record<ServerProvider, z.ZodOptional<typeof serverAddress>>).strict().default({}),
     /** Run a request again on a fallback model when a safety check declines it. Anthropic only. */
     refusalFallback: z.boolean().default(true),
   })
@@ -138,10 +152,14 @@ export interface SettingsDto {
     source: SettingsSource;
     provider: ModelProvider | 'mock';
     defaultModel: string;
-    /** A key is in force for this provider. */
+    /** The provider in use has what it needs: its key, or for a server, its address. */
     hasKey: boolean;
     /** Which providers have a key in force, saved here or in the environment: those can be switched to without typing one. */
     keys: Record<ModelProvider, boolean>;
+    /** Which providers have what they need to be called: their key, or for a server, its address. */
+    ready: Record<ModelProvider, boolean>;
+    /** The address in force of each server, such as Ollama, saved here or in the environment. Not a secret. */
+    addresses: Partial<Record<ServerProvider, string>>;
     /** The provider refused the key in force the last time it was used: the AI is off until a working key is given. */
     keyRefused: boolean;
     /** For each provider, whether it refused its key the last time it was used. */

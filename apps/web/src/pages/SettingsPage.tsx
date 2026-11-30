@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, useNavigate, useParams } from 'react-router-dom';
-import { bestModel, DEFAULT_MODELS, MODEL_PROVIDERS, MODELS, perProvider, PROVIDERS, providerOfModel, type FetchedModels, type ModelProvider, type ModelTestResults, type SettingsDto, type UpdateStatusDto, UPDATE_GUIDE_URL } from '@nodstep/shared';
+import { bestModel, DEFAULT_MODELS, isServerProvider, MODEL_PROVIDERS, MODELS, perProvider, PROVIDERS, providerOfModel, SERVER_PROVIDERS, type ServerProvider, type FetchedModels, type ModelProvider, type ModelTestResults, type SettingsDto, type UpdateStatusDto, UPDATE_GUIDE_URL } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
 import { EmailSettingsPage } from './EmailSettingsPage';
@@ -520,6 +520,20 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
   const m = settings.model;
   // Keys typed now, per provider. Empty: keep the key already saved.
   const [keys, setKeys] = useState(NO_KEYS);
+  // The address of each server, such as Ollama: not a secret, so the saved one is shown and edited. Empty: not used.
+  const savedAddress = (p: ServerProvider) => m.addresses[p] ?? '';
+  const [addresses, setAddresses] = useState(() => Object.fromEntries(SERVER_PROVIDERS.map((p) => [p, savedAddress(p)])) as Record<ServerProvider, string>);
+  // The server chosen from the list: the one at the address saved, else "another server".
+  const [servers, setServers] = useState(
+    () =>
+      Object.fromEntries(
+        SERVER_PROVIDERS.map((p) => {
+          const presets = PROVIDERS[p].server.presets;
+          const address = savedAddress(p);
+          return [p, address ? (presets.find((x) => x.address === address) ?? presets.find((x) => !x.address))?.name ?? '' : ''];
+        }),
+      ) as Record<ServerProvider, string>,
+  );
   const [defaultModel, setDefaultModel] = useState(m.defaultModel);
   const [allocatorModel, setAllocatorModel] = useState(m.allocatorModel);
   const [tierModels, setTierModels] = useState(m.tierModels);
@@ -527,7 +541,7 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
   // The models offered: the list last fetched from the providers, else the built-in one.
   const [models, setModels] = useState(m.models);
   const [fetchedAt, setFetchedAt] = useState(m.modelsFetchedAt);
-  // The keys the list was last fetched with, so that leaving a key field does not fetch it again.
+  // The keys and addresses the list was last fetched with, so that leaving a field does not fetch it again.
   const fetchedWith = useRef<Record<ModelProvider, string>>({ ...NO_KEYS });
   // In the setup, the default model is suggested from the list fetched, until the admin chooses one.
   const [defaultChosen, setDefaultChosen] = useState(m.defaultModelSet || !checkOnOpen);
@@ -536,9 +550,14 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
   // Whether the result shown is the check made when the step opened, not one the admin asked for.
   const [onOpen, setOnOpen] = useState(false);
   const { busy, error, note, run } = useAction();
-  const typed = MODEL_PROVIDERS.filter((p) => keys[p] !== '');
-  // The providers whose models can be chosen: those with a key, saved or typed now.
-  const keyed = MODEL_PROVIDERS.filter((p) => m.keys[p] || keys[p] !== '');
+  const addressTyped = (p: ModelProvider) => isServerProvider(p) && addresses[p] !== savedAddress(p);
+  // The providers with a key typed now, or a server's address changed.
+  const typed = MODEL_PROVIDERS.filter((p) => keys[p] !== '' || addressTyped(p));
+  // Whether a provider's models can be chosen: it has its key, saved or typed now; a server, its address.
+  const ready = (p: ModelProvider) => (isServerProvider(p) ? addresses[p] !== '' : m.ready[p] || keys[p] !== '');
+  const keyed = MODEL_PROVIDERS.filter(ready);
+  /** What the models were last fetched with for a provider, to know whether it changed. */
+  const given = (p: ModelProvider) => keys[p] + '\n' + (isServerProvider(p) ? addresses[p] : '');
   const providers = keyed.length ? keyed : [...MODEL_PROVIDERS];
   const changed =
     typed.length > 0 ||
@@ -546,8 +565,9 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
     allocatorModel !== m.allocatorModel ||
     !sameList(tierModels, m.tierModels) ||
     refusalFallback !== m.refusalFallback;
-  const apiKeys = () => Object.fromEntries(typed.map((p) => [p, keys[p]]));
-  const body = (model = defaultModel) => ({ defaultModel: model, allocatorModel, tierModels, refusalFallback, apiKeys: apiKeys() });
+  const apiKeys = () => Object.fromEntries(MODEL_PROVIDERS.filter((p) => keys[p] !== '').map((p) => [p, keys[p]]));
+  const typedAddresses = () => Object.fromEntries(SERVER_PROVIDERS.filter(addressTyped).map((p) => [p, addresses[p]]));
+  const body = (model = defaultModel) => ({ defaultModel: model, allocatorModel, tierModels, refusalFallback, apiKeys: apiKeys(), addresses: typedAddresses() });
   // Without what follows in brackets, such as "(most capable)".
   const nameOf = (id: string) => models.find((x) => x.id === id)?.label.replace(/ \(.*\)$/, '') ?? id;
 
@@ -566,8 +586,10 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
       setOnOpen(true);
       void run(async () => {
         // The latest models first, so the default suggested is one the provider still offers. If they cannot be fetched, the key test says why.
-        const loaded = await loadModels({}).catch(() => undefined);
-        await test(loaded?.model);
+        const loaded = await loadModels({ apiKeys: {}, addresses: {} }).catch(() => undefined);
+        // A server's model is chosen by the admin: until one is, there is nothing to try.
+        const model = loaded ? loaded.model : m.defaultModel;
+        if (model) await test(model);
       }, '');
     }
     // Only when the step opens.
@@ -581,7 +603,32 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
     // The first key given: its provider's most capable model becomes the default, if the one shown cannot be called.
     const current = providerOfModel(defaultModel);
     // Until the models are fetched, when the key field is left.
-    if (value && (!current || (!m.keys[current] && keys[current] === ''))) setDefaultModel(bestModel(models, p) ?? DEFAULT_MODELS[p]);
+    // A server's models are whatever it runs, some perhaps not on this network (Ollama's cloud ones): the admin chooses one.
+    const suggested = isServerProvider(p) ? '' : (bestModel(models, p) ?? DEFAULT_MODELS[p]);
+    if (value && suggested && (!current || !ready(current))) setDefaultModel(suggested);
+  };
+  const typeAddress = (p: ServerProvider, value: string) => {
+    setAddresses((a) => ({ ...a, [p]: value }));
+    setTested(null);
+    setOnOpen(false);
+  };
+  // A server just chosen from the list: its models are fetched once its address is in place.
+  const chosenServer = useRef<ServerProvider | null>(null);
+  useEffect(() => {
+    const p = chosenServer.current;
+    chosenServer.current = null;
+    if (p && addresses[p]) keyEntered(p);
+    // Only when an address changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addresses]);
+  /** Choosing a server from the list fills in its address, and fetches its models; "another server" keeps an address typed before. */
+  const chooseServer = (p: ServerProvider, name: string) => {
+    chosenServer.current = p;
+    const presets = PROVIDERS[p].server.presets;
+    const preset = presets.find((x) => x.name === name);
+    setServers((s) => ({ ...s, [p]: name }));
+    const typedBefore = presets.some((x) => x.address && x.address === addresses[p]) ? '' : addresses[p];
+    typeAddress(p, preset ? preset.address || typedBefore : '');
   };
 
   /**
@@ -590,9 +637,9 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
    * the most capable model offered becomes the default. Returns the default
    * model to use now, and which providers could not be asked, and why.
    */
-  const loadModels = async (typedKeys: Partial<Record<ModelProvider, string>>): Promise<{ model: string; problems: string }> => {
-    const result = await api<FetchedModels>('POST', '/api/settings/model/fetch', { apiKeys: typedKeys });
-    fetchedWith.current = { ...NO_KEYS, ...typedKeys };
+  const loadModels = async (typedNow: { apiKeys: Partial<Record<ModelProvider, string>>; addresses: Partial<Record<ServerProvider, string>> }): Promise<{ model: string; problems: string }> => {
+    const result = await api<FetchedModels>('POST', '/api/settings/model/fetch', typedNow);
+    fetchedWith.current = perProvider(given);
     const problems = result.errors.map((e) => PROVIDERS[e.provider].name + ': ' + e.error).join(' ');
     if (!result.models.length) throw new Error('No models could be fetched. ' + problems);
     const failed = result.errors.map((e) => e.provider);
@@ -602,23 +649,25 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
     setFetchedAt(new Date().toISOString());
     setRound((r) => r + 1);
     let next = defaultModel;
-    const keyFor = (p: ModelProvider | null) => p !== null && (m.keys[p] || Boolean(typedKeys[p]));
+    const keyFor = (p: ModelProvider | null) => p !== null && ready(p);
     const current = providerOfModel(defaultModel);
     if (!defaultChosen || !keyFor(current)) {
       const provider = keyFor(current) ? current! : MODEL_PROVIDERS.find((p) => keyFor(p) && list.some((x) => x.provider === p));
-      next = (provider && bestModel(list, provider)) || defaultModel;
+      // A server's models are whatever it runs, some perhaps not on this network (Ollama's cloud ones): the admin chooses one.
+      if (provider && isServerProvider(provider)) next = keyFor(current) ? defaultModel : '';
+      else next = (provider && bestModel(list, provider)) || defaultModel;
       setDefaultModel(next);
     }
     return { model: next, problems };
   };
   const fetchAndSay = async () => {
-    const { problems } = await loadModels(apiKeys());
+    const { problems } = await loadModels({ apiKeys: apiKeys(), addresses: typedAddresses() });
     if (problems) throw new Error('Not every provider could be asked for its models. ' + problems);
   };
   const fetchModels = () => run(fetchAndSay, 'Fetched the latest models.');
-  /** Leaving a key field: fetch the models it gives, once for each key typed. */
+  /** Leaving a key or address field: fetch the models it gives, once for each key or address typed. */
   const keyEntered = (p: ModelProvider) => {
-    if (!keys[p] || fetchedWith.current[p] === keys[p]) return;
+    if (!(keys[p] || (addressTyped(p) && ready(p))) || fetchedWith.current[p] === given(p)) return;
     void run(fetchAndSay, '');
   };
 
@@ -627,7 +676,10 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
     if (t && !t.ok) {
       if (onOpen) {
         return (
-          (m.source === 'saved' ? 'The ' + PROVIDERS[p].name + ' key saved here' : 'The ' + PROVIDERS[p].name + " key in the server's configuration file") +
+          'The ' +
+          PROVIDERS[p].name +
+          (isServerProvider(p) ? '' : ' key') +
+          (m.source === 'saved' ? ' saved here' : " in the server's configuration file") +
           ' was tried when this step opened' +
           (t.keyRefused ? ', and ' + PROVIDERS[p].name + ' refused it. Paste a working key and press Save.' : ', but the test failed: ' + t.error)
         );
@@ -643,7 +695,7 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
       <h2 className="section-title">AI model</h2>
       <p className="muted">
         The AI steps of a workflow are done by a model from an AI provider, paid for with your company's own account there. Give a key for each
-        provider you want to use.{fromFile(m.source, m.hasKey)}
+        provider you want to use, or the address of an AI server of your own, such as Ollama.{fromFile(m.source, m.hasKey)}
       </p>
       <form
         className="panel"
@@ -682,28 +734,83 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
               </ul>
             </div>
           )}
-          {MODEL_PROVIDERS.map((p) => (
-            <div key={p}>
-              <label>
-                {PROVIDERS[p].name} API key
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={keys[p]}
-                  onChange={(e) => typeKey(p, e.target.value.trim())}
-                  onBlur={() => keyEntered(p)}
-                  placeholder={m.keys[p] ? 'A key is saved. Leave empty to keep it' : PROVIDERS[p].keyPlaceholder + ' (optional)'}
-                />
-              </label>
-              <p className="muted small">{PROVIDERS[p].keyHelp}</p>
-              {tested?.[p]?.ok && (
-                <p className="callout note">
-                  {PROVIDERS[p].name}: {onOpen ? 'the key already set was tried, and it works.' : 'it works.'} {tested[p]!.model} answered.
-                </p>
-              )}
-              {keyProblem(p) && <p className="error">{keyProblem(p)}</p>}
-            </div>
-          ))}
+          {MODEL_PROVIDERS.map((p) =>
+            isServerProvider(p) ? (
+              <div key={p}>
+                <label>
+                  {PROVIDERS[p].name}
+                  <select value={servers[p]} onChange={(e) => chooseServer(p, e.target.value)}>
+                    <option value="">Not used</option>
+                    {PROVIDERS[p].server.presets.map((x) => (
+                      <option key={x.name} value={x.name}>
+                        {x.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {servers[p] !== '' && (
+                  <>
+                    <p className="muted small">{PROVIDERS[p].server.presets.find((x) => x.name === servers[p])?.help}</p>
+                    <label>
+                      Address of the server
+                      <input
+                        value={addresses[p]}
+                        onChange={(e) => typeAddress(p, e.target.value.trim())}
+                        onBlur={() => keyEntered(p)}
+                        placeholder="http://…/v1"
+                        required
+                      />
+                    </label>
+                    <label>
+                      API key
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={keys[p]}
+                        onChange={(e) => typeKey(p, e.target.value.trim())}
+                        onBlur={() => keyEntered(p)}
+                        placeholder={
+                          m.keys[p]
+                            ? 'A key is saved. Leave empty to keep it'
+                            : PROVIDERS[p].server.presets.find((x) => x.name === servers[p])?.needsKey
+                              ? 'Paste the key'
+                              : 'Not needed for ' + servers[p]
+                        }
+                      />
+                    </label>
+                    <p className="muted small">{PROVIDERS[p].keyHelp}</p>
+                  </>
+                )}
+                {tested?.[p]?.ok && (
+                  <p className="callout note">
+                    {PROVIDERS[p].name}: {onOpen ? 'the server already set was tried, and it works.' : 'it works.'} {tested[p]!.model} answered.
+                  </p>
+                )}
+                {keyProblem(p) && <p className="error">{keyProblem(p)}</p>}
+              </div>
+            ) : (
+              <div key={p}>
+                <label>
+                  {PROVIDERS[p].name} API key
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={keys[p]}
+                    onChange={(e) => typeKey(p, e.target.value.trim())}
+                    onBlur={() => keyEntered(p)}
+                    placeholder={m.keys[p] ? 'A key is saved. Leave empty to keep it' : PROVIDERS[p].keyPlaceholder + ' (optional)'}
+                  />
+                </label>
+                <p className="muted small">{PROVIDERS[p].keyHelp}</p>
+                {tested?.[p]?.ok && (
+                  <p className="callout note">
+                    {PROVIDERS[p].name}: {onOpen ? 'the key already set was tried, and it works.' : 'it works.'} {tested[p]!.model} answered.
+                  </p>
+                )}
+                {keyProblem(p) && <p className="error">{keyProblem(p)}</p>}
+              </div>
+            ),
+          )}
           <ModelPicker
             key={'default' + round}
             label="Default model for AI steps"

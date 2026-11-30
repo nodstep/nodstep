@@ -30,6 +30,24 @@ export interface ProviderInfo {
   keyPlaceholder: string;
   /** Where to get a key. */
   keyHelp: string;
+  /**
+   * For a server run by whoever chooses it, at an address they give, such as
+   * Ollama: the setting that holds the address, and addresses to start from.
+   * Such a provider needs its address; the key is optional, as some servers
+   * take none. Without this, the provider needs a key.
+   */
+  server?: { setting: `${string}_BASE_URL`; presets: readonly ServerPreset[] };
+}
+
+/** A known server that speaks OpenAI's API, offered to fill in its address. */
+export interface ServerPreset {
+  name: string;
+  /** Empty: the admin types the address. */
+  address: string;
+  /** Whether the server wants a key. */
+  needsKey: boolean;
+  /** Shown under the address when this server is chosen. */
+  help: string;
 }
 
 export const PROVIDERS = {
@@ -82,11 +100,52 @@ export const PROVIDERS = {
     keyHelp:
       'Create a key in Google AI Studio at aistudio.google.com, under Get API key, and paste it here. Use a project with billing set up: on the free tier, Google may use what is sent to improve its products.',
   },
+  compatible: {
+    name: 'OpenAI-compatible server',
+    label: 'OpenAI-compatible server',
+    keySetting: 'OPENAI_COMPATIBLE_API_KEY',
+    // Whatever the server offers: no model is known before it is asked.
+    defaultModel: '',
+    models: [],
+    families: [],
+    // The server's models are named like this in Nodstep, so that a step can name one beside the other providers' models.
+    modelPrefix: 'compatible/',
+    ownsModel: /^compatible\//,
+    keyPlaceholder: 'The key, if the server needs one',
+    keyHelp: 'Ollama and LM Studio on your own computers need no key. A service such as OpenRouter gives you one in your account there.',
+    server: {
+      setting: 'OPENAI_COMPATIBLE_BASE_URL',
+      presets: [
+        {
+          name: 'Ollama',
+          address: 'http://localhost:11434/v1',
+          needsKey: false,
+          help:
+            "Models run on your own computer, so nothing leaves your network, except Ollama's cloud models, whose names end in :cloud. If Nodstep runs in Docker on the same computer as Ollama, use http://host.docker.internal:11434/v1.",
+        },
+        {
+          name: 'LM Studio',
+          address: 'http://localhost:1234/v1',
+          needsKey: false,
+          help: 'Models run on your own computer, so nothing leaves your network. If Nodstep runs in Docker on the same computer, use http://host.docker.internal:1234/v1.',
+        },
+        { name: 'OpenRouter', address: 'https://openrouter.ai/api/v1', needsKey: true, help: "Many companies' models behind one key, billed by OpenRouter." },
+        { name: 'DeepSeek', address: 'https://api.deepseek.com', needsKey: true, help: "DeepSeek's own models, billed by DeepSeek." },
+        { name: 'Mistral', address: 'https://api.mistral.ai/v1', needsKey: true, help: "Mistral's models, billed by Mistral." },
+        { name: 'Groq', address: 'https://api.groq.com/openai/v1', needsKey: true, help: 'Open models run fast on Groq, billed by Groq.' },
+        { name: 'Another server', address: '', needsKey: false, help: 'Any server that speaks OpenAI\'s Chat Completions API, such as vLLM or LiteLLM: give its address, ending in /v1 for most.' },
+      ],
+    },
+  },
 } as const satisfies Record<string, ProviderInfo>;
 
 export type ModelProvider = keyof typeof PROVIDERS;
 /** The setting that holds a provider's API key, such as ANTHROPIC_API_KEY. */
 export type ProviderKeySetting = (typeof PROVIDERS)[ModelProvider]['keySetting'];
+/** The providers that are a server at an address of the admin's choosing. */
+export type ServerProvider = { [P in ModelProvider]: (typeof PROVIDERS)[P] extends { server: object } ? P : never }[ModelProvider];
+/** The setting that holds such a server's address, such as OPENAI_COMPATIBLE_BASE_URL. */
+export type ProviderAddressSetting = (typeof PROVIDERS)[ServerProvider]['server']['setting'];
 
 /** The AI providers an admin can choose in the web UI. */
 export const MODEL_PROVIDERS = Object.keys(PROVIDERS) as [ModelProvider, ...ModelProvider[]];
@@ -96,6 +155,19 @@ export const DEFAULT_PROVIDER: ModelProvider = 'anthropic';
 
 /** Whether a name is that of a provider Nodstep can call (the mock one used for tests is not). */
 export const isModelProvider = (name: unknown): name is ModelProvider => typeof name === 'string' && Object.hasOwn(PROVIDERS, name);
+
+/** The providers that are a server at an address of the admin's choosing. */
+export const SERVER_PROVIDERS = MODEL_PROVIDERS.filter((p) => 'server' in PROVIDERS[p]) as ServerProvider[];
+export const isServerProvider = (p: ModelProvider): p is ServerProvider => 'server' in PROVIDERS[p];
+
+/**
+ * Whether a provider has what it needs to be called: its key, or for a
+ * server, its address (the key being optional there).
+ */
+export const providerReady = (p: ModelProvider, given: { key: boolean; address: boolean }): boolean => (isServerProvider(p) ? given.address : given.key);
+
+/** What to give before a provider's models can be used, for messages: "the Anthropic API key". */
+export const whatToGive = (p: ModelProvider): string => (isServerProvider(p) ? 'the address of the ' + PROVIDERS[p].name : 'the ' + PROVIDERS[p].name + ' API key');
 
 /** One value for each provider. */
 export const perProvider = <T>(value: (provider: ModelProvider) => T): Record<ModelProvider, T> =>

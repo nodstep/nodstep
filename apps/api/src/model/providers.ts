@@ -9,12 +9,18 @@
 import type { ModelProvider } from '@nodstep/shared';
 import type { ModelAdapter } from './adapter';
 import { AnthropicAdapter, listAnthropicModels } from './anthropic';
+import { CompatibleAdapter, listCompatibleModels } from './compatible';
 import { GeminiAdapter, listGeminiModels } from './gemini';
 import type { Listing } from './listing';
 import { listOpenAIModels, OpenAIAdapter } from './openai';
 
-export interface AdapterOptions {
+/** What a provider is called with: its key, and for a server such as Ollama, its address. */
+export interface Connection {
   apiKey?: string;
+  baseUrl?: string;
+}
+
+export interface AdapterOptions extends Connection {
   /** The model used when a request names none. */
   defaultModel: string;
   /** Re-run on a fallback model when a safety classifier declines a request. Anthropic only. */
@@ -23,21 +29,25 @@ export interface AdapterOptions {
 
 export interface ProviderBackend {
   createAdapter(options: AdapterOptions): ModelAdapter;
-  /** The models the provider offers, asked for with the key given. */
-  listModels(apiKey: string, fetchFn: typeof fetch): Promise<Listing>;
+  /** The models the provider offers, asked for with the connection given. */
+  listModels(connection: Connection, fetchFn: typeof fetch): Promise<Listing>;
 }
 
 export const PROVIDER_BACKENDS: Record<ModelProvider, ProviderBackend> = {
   anthropic: {
     createAdapter: (options) => new AnthropicAdapter(options),
-    listModels: listAnthropicModels,
+    listModels: ({ apiKey }, fetchFn) => listAnthropicModels(apiKey ?? '', fetchFn),
   },
   openai: {
     createAdapter: ({ apiKey, defaultModel }) => new OpenAIAdapter({ apiKey, defaultModel }),
-    listModels: listOpenAIModels,
+    listModels: ({ apiKey }, fetchFn) => listOpenAIModels(apiKey ?? '', fetchFn),
   },
   gemini: {
     createAdapter: ({ apiKey, defaultModel }) => new GeminiAdapter({ apiKey, defaultModel }),
-    listModels: listGeminiModels,
+    listModels: ({ apiKey }, fetchFn) => listGeminiModels(apiKey ?? '', fetchFn),
+  },
+  compatible: {
+    createAdapter: ({ apiKey, baseUrl, defaultModel }) => new CompatibleAdapter({ apiKey, baseUrl, defaultModel }),
+    listModels: listCompatibleModels,
   },
 };

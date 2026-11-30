@@ -1,4 +1,17 @@
-import { DEFAULT_MODELS, isModelProvider, MODEL_PROVIDERS, MODEL_TIERS, PROVIDERS, providerOfModel, tierOf, type ModelProvider } from '@nodstep/shared';
+import {
+  DEFAULT_MODELS,
+  isModelProvider,
+  isServerProvider,
+  MODEL_PROVIDERS,
+  MODEL_TIERS,
+  PROVIDERS,
+  providerOfModel,
+  providerReady,
+  SERVER_PROVIDERS,
+  tierOf,
+  whatToGive,
+  type ModelProvider,
+} from '@nodstep/shared';
 import { config } from '../config';
 import { HttpError } from '../errors';
 import { tenantKey } from '../tenancy';
@@ -6,7 +19,7 @@ import type { CompleteRequest, CompleteResult, ModelAdapter } from './adapter';
 import { AI_KEY_REFUSED, ModelError, NO_AI_MODEL } from './adapter';
 import { keyRefused } from './key-check';
 import { MockAdapter } from './mock';
-import { PROVIDER_BACKENDS, type AdapterOptions } from './providers';
+import { PROVIDER_BACKENDS, type AdapterOptions, type Connection } from './providers';
 
 export * from './adapter';
 export { AnthropicAdapter } from './anthropic';
@@ -14,7 +27,8 @@ export { GeminiAdapter } from './gemini';
 export { MockAdapter } from './mock';
 export { OpenAIAdapter } from './openai';
 export { keyRefused } from './key-check';
-export { PROVIDER_BACKENDS, type AdapterOptions, type ProviderBackend } from './providers';
+export { PROVIDER_BACKENDS, type AdapterOptions, type Connection, type ProviderBackend } from './providers';
+export { CompatibleAdapter } from './compatible';
 
 /**
  * What an adapter was built from. When the model settings change, in the
@@ -28,6 +42,7 @@ export const modelSettingsKey = (): string =>
     config.MODEL_TIERS ?? '',
     config.ANTHROPIC_REFUSAL_FALLBACK,
     ...MODEL_PROVIDERS.map((p) => config[PROVIDERS[p].keySetting] ?? ''),
+    ...SERVER_PROVIDERS.map((p) => config[PROVIDERS[p].server.setting] ?? ''),
   ].join('\n');
 
 /** Whether the provider is a real one, called with an API key (the mock one used for tests is not). */
@@ -56,11 +71,25 @@ export function keyFor(provider: ModelProvider): string | undefined {
   return config[setting] || process.env[setting] || undefined;
 }
 
-/** The providers whose models can be called: a key is given, and the provider has not refused it. */
+/** The address configured for a server, such as Ollama: the one in the settings, else the environment's. */
+export function addressFor(provider: ModelProvider): string | undefined {
+  if (!isServerProvider(provider)) return undefined;
+  const setting = PROVIDERS[provider].server.setting;
+  return (config[setting] || process.env[setting] || undefined)?.replace(/\/+$/, '');
+}
+
+/** What a provider is called with, if it has what it needs: its key, or for a server, its address. */
+export function connectionFor(provider: ModelProvider): Connection | undefined {
+  const apiKey = keyFor(provider);
+  const baseUrl = addressFor(provider);
+  return providerReady(provider, { key: Boolean(apiKey), address: Boolean(baseUrl) }) ? { apiKey, baseUrl } : undefined;
+}
+
+/** The providers whose models can be called: they have what they need, and have not refused the key. */
 export function availableProviders(): ModelProvider[] {
   return MODEL_PROVIDERS.filter((p) => {
-    const key = keyFor(p);
-    return Boolean(key) && !keyRefused(key);
+    const connection = connectionFor(p);
+    return Boolean(connection) && !keyRefused(connection!.apiKey);
   });
 }
 
@@ -83,11 +112,10 @@ export class ProviderRouter implements ModelAdapter {
     const { model: _named, ...rest } = original;
     const request: CompleteRequest = model ? { ...rest, model } : rest;
     const wanted = (request.model && providerOfModel(request.model)) || this.provider;
-    if (wanted !== this.provider && !keyFor(wanted)) {
-      const name = PROVIDERS[wanted].name;
+    if (wanted !== this.provider && !connectionFor(wanted)) {
       throw new ModelError(
         'provider',
-        `The AI model ${request.model} is from ${name}, but no ${name} API key is saved. A system admin adds one under Settings, in AI model, or the step is changed to another model.`,
+        `The AI model ${request.model} is from ${PROVIDERS[wanted].name}, but ${whatToGive(wanted)} is not saved. A system admin gives it under Settings, in AI model, or the step is changed to another model.`,
       );
     }
     let adapter = this.adapters.get(wanted);
@@ -121,14 +149,15 @@ export function useModel(model: ModelAdapter | null): void {
 export const currentModelKey = (): string | undefined => (needsKey(config.MODEL_PROVIDER) ? keyFor(config.MODEL_PROVIDER) : undefined);
 
 /**
- * Whether an AI model can be called: a key is given, and the provider has not
- * refused it. Tests that give a model of their own always can.
+ * Whether an AI model can be called: the provider in use has what it needs
+ * (a key, or a server's address), and has not refused the key. Tests that
+ * give a model of their own always can.
  */
 export function aiModelConnected(): boolean {
   if (replaced.has(tenantKey())) return true;
   if (!needsKey(config.MODEL_PROVIDER)) return true;
-  const key = currentModelKey();
-  return Boolean(key) && !keyRefused(key);
+  const connection = connectionFor(config.MODEL_PROVIDER);
+  return Boolean(connection) && !keyRefused(connection!.apiKey);
 }
 
 /** The smallest request that shows a key works: used by "Test the key" and when the server starts. */
@@ -145,7 +174,8 @@ export const KEY_CHECK_REQUEST = {
  * only remembered in memory, so this runs each time the server starts.
  */
 export async function checkModelKey(): Promise<void> {
-  if (!needsKey(config.MODEL_PROVIDER) || !currentModelKey() || replaced.has(tenantKey())) return;
+  // Only a key can be refused: a server used without one, such as Ollama, is not asked.
+  if (!needsKey(config.MODEL_PROVIDER) || !connectionFor(config.MODEL_PROVIDER)?.apiKey || replaced.has(tenantKey())) return;
   await sharedModel()
     .complete(KEY_CHECK_REQUEST)
     .catch(() => undefined);
@@ -170,6 +200,7 @@ export function createModelAdapter(): ModelAdapter {
   return new ProviderRouter(active, (provider) =>
     adapterFor(provider, {
       apiKey: config[PROVIDERS[provider].keySetting],
+      baseUrl: addressFor(provider),
       // Only reached when a request names no model, which then goes to the provider in use.
       defaultModel: provider === active ? defaultModel : DEFAULT_MODELS[provider],
       refusalFallback: config.ANTHROPIC_REFUSAL_FALLBACK === 'on',
