@@ -66,10 +66,11 @@ export function refreshSettings(): Promise<void> {
 }
 
 /**
- * Make sure the saved settings are in memory and no older than `maxAgeMs`.
+ * Make sure the saved settings are in memory and younger than `maxAgeMs`
+ * (so 0 always reloads, even within the same millisecond as the last load).
  * If another caller is loading them right now, wait for that to finish.
  */
 export async function ensureSettings(maxAgeMs = 15_000): Promise<void> {
-  if (Date.now() - (loadedAt.get(tenantKey()) ?? 0) > maxAgeMs) await refreshSettings();
+  if (Date.now() - (loadedAt.get(tenantKey()) ?? 0) >= maxAgeMs) await refreshSettings();
   else await loading.get(tenantKey());
 }
