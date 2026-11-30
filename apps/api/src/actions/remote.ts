@@ -10,6 +10,7 @@ import { config } from '../config';
 import { StepError } from '../engine/types';
 import { guardedFetch } from '../services/guarded-fetch';
 import { RETURNED_FILES, type Answer, type RawFile } from '../services/job-files';
+import { CURRENT_VERSION } from '../version';
 
 export interface RemoteAction {
   name: string;
@@ -188,7 +189,7 @@ function mcpConnector(settings: unknown, secrets: ConnectorSecrets | null): Remo
 
   // One connection per operation: simple, and nothing to keep alive between jobs that may be days apart.
   async function withClient<T>(run: (client: Client) => Promise<T>): Promise<T> {
-    const client = new Client({ name: 'nodstep', version: '0.1.0' });
+    const client = new Client({ name: 'nodstep', version: CURRENT_VERSION });
     const transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: secrets?.headers ?? {} }, fetch: guardedFetch });
     try {
       await client.connect(transport, { timeout: TIMEOUT_MS });
