@@ -5,6 +5,31 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## 0.2.0 (2026-11-30)
+
+- **Google Gemini** can be used as the AI provider. Save a Gemini key under
+  Admin → Settings → AI model, then choose Gemini models for the default
+  model, the allocator and the model tiers, alongside other providers' models
+  in the same workflow.
+- **OpenAI-compatible servers** can be used as an AI provider: Ollama or
+  LM Studio on the company's own computers, or a service such as OpenRouter,
+  DeepSeek, Mistral or Groq. Enter the server's address under Admin →
+  Settings → AI model; a key is optional. Every answer is checked against the
+  expected format, and PDF attachments are not sent to these servers. With
+  Docker, a server on the same computer can be reached at
+  `http://host.docker.internal`, on Linux as well.
+- MCP servers are told the version of Nodstep in use, instead of a fixed
+  number.
+
+### Upgrading
+
+- Nodstep now requires **Node.js 22.19 or later**. Docker installations
+  already meet this; installations without Docker must update Node.js before
+  upgrading.
+- `docker-compose.yml` has new optional settings: `GEMINI_API_KEY`,
+  `OPENAI_COMPATIBLE_BASE_URL` and `OPENAI_COMPATIBLE_API_KEY`. They are
+  usually set in the web interface instead.
+
 ## 0.1.0 (2026-11-29)
 
 The first public release.
