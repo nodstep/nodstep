@@ -167,6 +167,8 @@ form { display: grid; gap: 14px; }
 /* A heading inside a form already has the form's gap below it. */
 form > h3 { margin: 10px 0 0; }
 form > h3 + table, form > h3 + p { margin-top: 0; }
+/* A line between two groups of fields, with room on each side beyond the form's gap. */
+hr.divider { width: 100%; border: 0; border-top: 1px solid var(--line); margin: var(--space-3) 0; }
 /* Rows keep their own height, so a note under one field does not push its neighbours in a grid down. */
 label { display: grid; gap: var(--space-1); font-weight: 500; align-content: start; }
 label > .note { font-weight: 400; }
