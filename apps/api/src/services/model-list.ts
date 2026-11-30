@@ -8,12 +8,12 @@
  * Kept in its own row of the settings table, apart from the AI model
  * settings: it is what the providers say, not a choice anyone made.
  */
-import { MODEL_PROVIDERS, PROVIDERS, isOffered, providerOfModel, tierOf, type FetchedModels, type ModelOption, type ModelProvider, type RetiredModel, type WorkflowDefinition } from '@nodstep/shared';
+import { MODEL_PROVIDERS, isOffered, providerOfModel, tierOf, type FetchedModels, type ModelOption, type ModelProvider, type RetiredModel, type WorkflowDefinition } from '@nodstep/shared';
 import { and, eq } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import { settings, workflows, workflowVersions } from '../db/schema';
-import { currentDefaultModel, keyRefused, needsKey, tierModels } from '../model';
+import { connectionFor, currentDefaultModel, keyRefused, needsKey, tierModels, type Connection } from '../model';
 import { fetchModels } from '../model/catalog';
 
 const KEY = 'model_list';
@@ -41,11 +41,11 @@ async function writeModelList(value: StoredModelList): Promise<void> {
 }
 
 /**
- * Ask each provider that has a key for its models, and keep what they say.
- * A provider that does not answer keeps the models listed for it before.
+ * Ask each provider given for its models, and keep what they say. A
+ * provider that does not answer keeps the models listed for it before.
  */
-export async function refreshModelList(keys: Partial<Record<ModelProvider, string>>, now = new Date(), fetchFn?: typeof fetch): Promise<FetchedModels> {
-  const result = await fetchModels(keys, fetchFn);
+export async function refreshModelList(connections: Partial<Record<ModelProvider, Connection>>, now = new Date(), fetchFn?: typeof fetch): Promise<FetchedModels> {
+  const result = await fetchModels(connections, fetchFn);
   const before = await readModelList();
   const answered = MODEL_PROVIDERS.filter((p) => result.offered[p]);
   const kept = (before?.models ?? []).filter((m) => !answered.includes(m.provider));
@@ -58,12 +58,12 @@ export async function refreshModelList(keys: Partial<Record<ModelProvider, strin
   return result;
 }
 
-/** The keys in force that the provider has not refused. */
-function workingKeys(): Partial<Record<ModelProvider, string>> {
+/** The providers set up, with a key the provider has not refused. */
+function workingConnections(): Partial<Record<ModelProvider, Connection>> {
   return Object.fromEntries(
     MODEL_PROVIDERS.flatMap((p) => {
-      const key = config[PROVIDERS[p].keySetting];
-      return key && !keyRefused(key) ? [[p, key]] : [];
+      const connection = connectionFor(p);
+      return connection && !keyRefused(connection.apiKey) ? [[p, connection]] : [];
     }),
   );
 }
@@ -71,11 +71,11 @@ function workingKeys(): Partial<Record<ModelProvider, string>> {
 /** Fetch the list again when it is a day old. Run by the worker every minute; does nothing most of the time. */
 export async function refreshModelListIfDue(now = new Date(), fetchFn?: typeof fetch): Promise<boolean> {
   if (!needsKey(config.MODEL_PROVIDER)) return false;
-  const keys = workingKeys();
-  if (!Object.keys(keys).length) return false;
+  const connections = workingConnections();
+  if (!Object.keys(connections).length) return false;
   const list = await readModelList();
   if (list && now.getTime() - Date.parse(list.checkedAt) < REFRESH_MS) return false;
-  await refreshModelList(keys, now, fetchFn);
+  await refreshModelList(connections, now, fetchFn);
   return true;
 }
 

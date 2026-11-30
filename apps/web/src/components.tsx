@@ -375,6 +375,8 @@ export function ModelPicker({
         {label}
         <select
           value={typing ? 'other' : value}
+          // With no empty choice, a model must be chosen.
+          required={emptyLabel === undefined}
           onChange={(e) => {
             const v = e.target.value;
             setTyping(v === 'other');

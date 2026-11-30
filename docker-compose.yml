@@ -41,6 +41,9 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # An OpenAI-compatible server, such as Ollama. Usually set under Admin → Settings → AI model.
+      OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}
+      OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
       ALLOCATOR_MODEL: ${ALLOCATOR_MODEL:-}
       MODEL_TIERS: ${MODEL_TIERS:-}
       TIMEZONE: ${TIMEZONE:-UTC}
@@ -67,6 +70,10 @@ services:
       # from the database on purpose. Back this volume up with the database:
       # without the key, the stored passwords cannot be read.
       - nodstep-data:/app/data
+    extra_hosts: &host-gateway
+      # So that an AI server on the same computer, such as Ollama, can be
+      # reached at http://host.docker.internal:11434/v1, on Linux as well.
+      - "host.docker.internal:host-gateway"
     ports:
       - "${PORT:-3000}:3000"
     depends_on:
@@ -84,6 +91,7 @@ services:
     command: ["node", "dist/worker.js"]
     environment: *app-env
     volumes: *app-data
+    extra_hosts: *host-gateway
     depends_on:
       # The app applies database migrations when it starts.
       app:

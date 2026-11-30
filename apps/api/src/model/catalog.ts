@@ -8,7 +8,7 @@
  */
 import { MODEL_PROVIDERS, type FetchedModels, type ModelOption, type ModelProvider } from '@nodstep/shared';
 import type { Listed } from './listing';
-import { PROVIDER_BACKENDS } from './providers';
+import { PROVIDER_BACKENDS, type Connection } from './providers';
 
 type Fetch = typeof fetch;
 
@@ -22,13 +22,13 @@ function newestOfEachFamily(models: Listed[]): ModelOption[] {
   return [...newest.values()].sort((a, b) => b.created - a.created || a.id.localeCompare(b.id)).map(({ id, label, provider }) => ({ id, label, provider }));
 }
 
-/** Ask each provider that has a key for its models. A provider that cannot be asked is reported, and the others are still listed. */
-export async function fetchModels(keys: Partial<Record<ModelProvider, string>>, fetchFn: Fetch = fetch): Promise<FetchedModels> {
+/** Ask each provider given for its models. A provider that cannot be asked is reported, and the others are still listed. */
+export async function fetchModels(connections: Partial<Record<ModelProvider, Connection>>, fetchFn: Fetch = fetch): Promise<FetchedModels> {
   const result: FetchedModels = { models: [], offered: {}, errors: [] };
-  const providers = MODEL_PROVIDERS.filter((p) => keys[p]);
+  const providers = MODEL_PROVIDERS.filter((p) => connections[p]);
   const lists = await Promise.all(
     providers.map((p) =>
-      PROVIDER_BACKENDS[p].listModels(keys[p]!, fetchFn).then(
+      PROVIDER_BACKENDS[p].listModels(connections[p]!, fetchFn).then(
         (listing) => ({ p, listing }),
         (err: unknown) => ({ p, error: err instanceof Error && err.name !== 'TimeoutError' ? err.message : 'The provider could not be reached.' }),
       ),

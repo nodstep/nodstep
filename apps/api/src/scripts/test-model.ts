@@ -5,7 +5,7 @@
 import { MODEL_PROVIDERS, orList, PROVIDERS } from '@nodstep/shared';
 import { config } from '../config';
 import { closeDatabases } from '../db/client';
-import { createModelAdapter, currentDefaultModel, currentModelKey, ModelError } from '../model';
+import { connectionFor, createModelAdapter, currentDefaultModel, ModelError } from '../model';
 import { refreshSettings } from '../services/settings';
 import { enterTenantFromEnv } from '../tenancy';
 
@@ -55,9 +55,11 @@ try {
 } catch (err) {
   if (err instanceof ModelError) {
     console.error(`FAIL (${err.kind}): ${err.message}`);
-    if (err.kind === 'provider' && !currentModelKey()) {
-      const name = config.MODEL_PROVIDER === 'mock' ? '' : PROVIDERS[config.MODEL_PROVIDER].keySetting;
-      console.error(`No key is saved under Admin → Settings → AI model, and ${name} is not set. Add the key in one of those places and run this again.`);
+    if (err.kind === 'provider' && config.MODEL_PROVIDER !== 'mock' && !connectionFor(config.MODEL_PROVIDER)) {
+      const provider = PROVIDERS[config.MODEL_PROVIDER];
+      const server = 'server' in provider;
+      const name = server ? provider.server.setting : provider.keySetting;
+      console.error(`No ${server ? 'address' : 'key'} is saved under Admin → Settings → AI model, and ${name} is not set. Add it in one of those places and run this again.`);
     }
   } else {
     console.error('FAIL:', err);

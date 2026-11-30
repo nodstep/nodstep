@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { DEFAULT_PROVIDER, MODEL_PROVIDERS, PROVIDERS, type ProviderKeySetting } from '@nodstep/shared';
+import { DEFAULT_PROVIDER, MODEL_PROVIDERS, PROVIDERS, SERVER_PROVIDERS, type ProviderAddressSetting, type ProviderKeySetting } from '@nodstep/shared';
 import { z } from 'zod';
 import { currentTenant, isMultiTenant, setTenants, type Tenant } from './tenancy';
 
@@ -75,6 +75,11 @@ const apiKeySettings = Object.fromEntries(MODEL_PROVIDERS.map((p) => [PROVIDERS[
   ProviderKeySetting,
   ReturnType<typeof optional<z.ZodString>>
 >;
+/** The address of each provider that is a server of the admin's choosing, such as OPENAI_COMPATIBLE_BASE_URL. */
+const addressSettings = Object.fromEntries(SERVER_PROVIDERS.map((p) => [PROVIDERS[p].server.setting, optional(z.string())])) as Record<
+  ProviderAddressSetting,
+  ReturnType<typeof optional<z.ZodString>>
+>;
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -99,6 +104,7 @@ const EnvSchema = z.object({
   /** Unset: the provider's most capable model (claude-opus-5-5, gpt-6.2-astra, gemini-4-carbon). */
   DEFAULT_MODEL: optional(z.string()),
   ...apiKeySettings,
+  ...addressSettings,
   /** The model that reads requests and picks the workflow. Unset: DEFAULT_MODEL. */
   ALLOCATOR_MODEL: optional(z.string()),
   /** The models of tiers 1 to 5 that AI steps can choose, separated by commas, for example "claude-opus-5-5,claude-sonnet-5-5". An empty or missing one: DEFAULT_MODEL. */

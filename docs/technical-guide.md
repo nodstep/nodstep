@@ -271,7 +271,7 @@ triggers reject `UPDATE`, `DELETE` and `TRUNCATE`.
 | --- | --- |
 | Docker with Docker Compose | For the supported installation. To [install without Docker](#install-without-docker), Node.js 22.19 or later and PostgreSQL 16 or later instead. |
 | Git | To obtain the source. |
-| An Anthropic, OpenAI or Google Gemini API key | Needed for AI features. Usage is billed by the provider. |
+| An Anthropic, OpenAI or Google Gemini API key, or an OpenAI-compatible server such as Ollama | Needed for AI features. Usage is billed by the provider. |
 | Memory and disk | Modest: one Node.js process for the API server, one for the worker, and PostgreSQL. Files are stored in the database, so plan disk space for attachments. |
 
 ### Quick start with Docker Compose
@@ -694,10 +694,12 @@ overrides a variable; a dash means environment only.
 
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
-| `MODEL_PROVIDER` | `anthropic` | AI model | `anthropic`, `openai` or `gemini`. `mock` gives fixed sample answers, for automated tests; it is not offered in the web UI. |
+| `MODEL_PROVIDER` | `anthropic` | AI model | `anthropic`, `openai`, `gemini` or `compatible`. `mock` gives fixed sample answers, for automated tests; it is not offered in the web UI. |
 | `ANTHROPIC_API_KEY` | unset | AI model | Anthropic API key. |
 | `OPENAI_API_KEY` | unset | AI model | OpenAI API key. |
 | `GEMINI_API_KEY` | unset | AI model | Google Gemini API key, from Google AI Studio. |
+| `OPENAI_COMPATIBLE_BASE_URL` | unset | AI model | Address of an OpenAI-compatible server, such as `http://host.docker.internal:11434/v1` for Ollama. See [OpenAI-compatible servers](#openai-compatible-servers). |
+| `OPENAI_COMPATIBLE_API_KEY` | unset | AI model | That server's API key, if it needs one. |
 | `DEFAULT_MODEL` | provider's most capable model | AI model | Model used when a step names none. |
 | `ALLOCATOR_MODEL` | `DEFAULT_MODEL` | AI model | Model that reads requests and chooses the workflow. |
 | `MODEL_TIERS` | unset | AI model | Models of tiers 1 to 5, comma-separated. An empty or missing entry means the default model. |
@@ -1411,7 +1413,8 @@ process.
 ### Providers and selection
 
 Nodstep calls Anthropic (Claude), OpenAI (GPT) or Google (Gemini) through their
-official SDKs.
+official SDKs, and any server that speaks OpenAI's Chat Completions API through
+OpenAI's SDK.
 The provider, keys and models are set under **Admin → Settings → AI model**,
 where a key can be tested and the providers' model lists fetched. Each
 provider keeps its own saved key, so switching back needs no key typed again.
@@ -1421,7 +1424,7 @@ the key is checked each time the server starts.
 | Setting | Meaning |
 | --- | --- |
 | Provider | The provider in use. |
-| Default model | Used when a step names none. Unset: the provider's most capable model (`claude-opus-5-5`, `gpt-6.2-astra` or `gemini-4-carbon`). |
+| Default model | Used when a step names none. Unset: the provider's most capable model (`claude-opus-5-5`, `gpt-6.2-astra` or `gemini-4-carbon`; an OpenAI-compatible server has none, so one of its models is chosen). |
 | Allocator model | The model that reads requests and chooses the workflow. Unset: the default model. |
 | Tiers 1 to 5 | Models that AI steps select with `"model": "tier-<n>"`. Changing a tier's model changes every step on that tier without editing workflows. An empty tier means the default model. |
 | Refusal fallback | Anthropic only: re-run a declined request on a fallback model. |
@@ -1430,6 +1433,48 @@ A step that names a model by name is sent to that model's provider, so one
 workflow can use several providers; each one's key must then be saved.
 The worker fetches the providers' model lists once a day and warns about
 retired models in use.
+
+### OpenAI-compatible servers
+
+One server that speaks OpenAI's Chat Completions API can be used beside the
+other providers: Ollama or LM Studio on the company's own computers, so that
+nothing leaves its network, or a service such as OpenRouter, DeepSeek, Mistral
+or Groq. Choose it under **Admin → Settings → AI model**, which fills in the
+address of each of these; for another server, such as vLLM or LiteLLM, give
+its address, which ends in `/v1` for most. The key is optional, since Ollama
+and LM Studio take none.
+
+| Server | Address |
+| --- | --- |
+| Ollama | `http://localhost:11434/v1`, or `http://host.docker.internal:11434/v1` from Nodstep in Docker |
+| LM Studio | `http://localhost:1234/v1`, or `http://host.docker.internal:1234/v1` from Nodstep in Docker |
+| OpenRouter | `https://openrouter.ai/api/v1` |
+| DeepSeek | `https://api.deepseek.com` |
+| Mistral | `https://api.mistral.ai/v1` |
+| Groq | `https://api.groq.com/openai/v1` |
+
+In Docker, `localhost` is Nodstep's own container, so a server on the same
+computer is reached at `host.docker.internal`; `docker-compose.yml` maps that
+name on Linux too.
+
+In Nodstep the server's models are named `compatible/` followed by the
+server's own name, such as `compatible/llama3.3:70b`, so that a step can name
+one beside Claude, GPT and Gemini models. Nodstep takes the prefix off before
+asking the server. When the server is the provider in use, a step can also
+name a model without it.
+
+Nodstep asks for an answer that matches a JSON schema. A server or model that
+does not accept one, such as DeepSeek's own API, is asked for plain JSON with
+the schema in the instructions instead, and Nodstep remembers that until it
+restarts. Either way every answer is checked against the schema. Small local
+models follow a schema less reliably than the large hosted ones, and an
+answer that does not match fails the step: give such steps a larger model.
+
+These servers are sent text and images, never PDF files: a step that reads
+PDFs needs a Claude, GPT or Gemini model. Costs are not shown for their
+models, since Nodstep does not know their prices. When Nodstep calls the
+server, OpenAI's own key, organization and project are never sent to it, even
+if they are set in the environment.
 
 ### Where the model is used
 

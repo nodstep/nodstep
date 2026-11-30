@@ -40,6 +40,9 @@ beforeEach(async () => {
   config.ANTHROPIC_API_KEY = undefined;
   config.OPENAI_API_KEY = undefined;
   config.GEMINI_API_KEY = undefined;
+  config.OPENAI_COMPATIBLE_API_KEY = undefined;
+  config.OPENAI_COMPATIBLE_BASE_URL = undefined;
+  delete process.env.OPENAI_COMPATIBLE_BASE_URL;
   delete process.env.OPENAI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   await resetDb();
@@ -202,9 +205,11 @@ describe('the Settings page', () => {
       provider: 'anthropic',
       defaultModel: 'claude-sonnet-5-5',
       hasKey: true,
-      keys: { anthropic: true, openai: false, gemini: false },
+      keys: { anthropic: true, openai: false, gemini: false, compatible: false },
+      ready: { anthropic: true, openai: false, gemini: false, compatible: false },
+      addresses: {},
       keyRefused: false,
-      refused: { anthropic: false, openai: false, gemini: false },
+      refused: { anthropic: false, openai: false, gemini: false, compatible: false },
       refusalFallback: false,
       allocatorModel: '',
       tierModels: ['', '', '', '', ''],
@@ -397,7 +402,45 @@ describe('the Settings page', () => {
     expect(JSON.stringify(row)).not.toContain('AIza-test');
 
     const unknown = await admin.call('PUT', '/api/settings/model', { defaultModel: 'llama-4' });
-    expect(errorOf(unknown)).toContain('Its name starts with claude-, gpt- or gemini-.');
+    expect(errorOf(unknown)).toContain('Its name starts with claude-, gpt-, gemini- or compatible/.');
+  });
+
+  it('uses an OpenAI-compatible server, such as Ollama, by its address and with no key', async () => {
+    const ollama = 'http://host.docker.internal:11434/v1';
+    const noAddress = await admin.call('PUT', '/api/settings/model', { defaultModel: 'compatible/llama3.3:70b' });
+    expect(errorOf(noAddress)).toContain('Give the address of the OpenAI-compatible server first');
+    const badAddress = await admin.call('PUT', '/api/settings/model', { defaultModel: 'compatible/llama3.3:70b', addresses: { compatible: 'ftp://ollama' } });
+    expect(badAddress.status).toBe(400);
+
+    const saved = await admin.call('PUT', '/api/settings/model', { defaultModel: 'compatible/llama3.3:70b', addresses: { compatible: ollama + '/' } });
+    expect(saved.status).toBe(200);
+    expect((saved.body as SettingsDto).model).toMatchObject({
+      provider: 'compatible',
+      hasKey: true,
+      keys: { compatible: false },
+      ready: { anthropic: false, compatible: true },
+      addresses: { compatible: ollama },
+    });
+    expect(config.OPENAI_COMPATIBLE_BASE_URL).toBe(ollama);
+    expect(sharedModel().provider).toBe('compatible');
+    expect((await admin.call('GET', '/api/ai-models')).body).toMatchObject({ available: ['compatible'] });
+
+    // Claude for most steps, the server's model for a tier; then the server taken away, which that tier needs.
+    await admin.call('PUT', '/api/settings/model', {
+      defaultModel: 'claude-opus-5-5',
+      tierModels: ['', '', '', '', 'compatible/llama3.3:70b'],
+      apiKeys: { anthropic: 'sk-ant-test-0123456789' },
+    });
+    expect((await get()).model).toMatchObject({ provider: 'anthropic', ready: { anthropic: true, compatible: true }, addresses: { compatible: ollama } });
+    const removed = await admin.call('PUT', '/api/settings/model', {
+      defaultModel: 'claude-opus-5-5',
+      tierModels: ['', '', '', '', 'compatible/llama3.3:70b'],
+      addresses: { compatible: '' },
+    });
+    expect(errorOf(removed)).toContain('Tier 5 model: compatible/llama3.3:70b is a model of OpenAI-compatible server');
+    expect((await admin.call('PUT', '/api/settings/model', { defaultModel: 'claude-opus-5-5', addresses: { compatible: '' } })).status).toBe(200);
+    expect((await get()).model).toMatchObject({ ready: { compatible: false }, addresses: {} });
+    expect(config.OPENAI_COMPATIBLE_BASE_URL).toBe('');
   });
 
   it('reads a key saved before each provider kept its own', async () => {
@@ -412,7 +455,7 @@ describe('the Settings page', () => {
 
     // Adding the other provider's key keeps this one.
     await admin.call('PUT', '/api/settings/model', { defaultModel: 'claude-opus-5-5', apiKeys: { anthropic: 'sk-ant-test-0123456789' } });
-    expect((await get()).model.keys).toEqual({ anthropic: true, openai: true, gemini: false });
+    expect((await get()).model.keys).toEqual({ anthropic: true, openai: true, gemini: false, compatible: false });
     expect(config.OPENAI_API_KEY).toBe('sk-proj-test-0123456789');
   });
 
