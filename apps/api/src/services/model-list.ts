@@ -8,7 +8,7 @@
  * Kept in its own row of the settings table, apart from the AI model
  * settings: it is what the providers say, not a choice anyone made.
  */
-import { MODEL_PROVIDERS, isOffered, providerOfModel, tierOf, type FetchedModels, type ModelOption, type ModelProvider, type RetiredModel, type WorkflowDefinition } from '@nodstep/shared';
+import { MODEL_PROVIDERS, PROVIDERS, isOffered, providerOfModel, tierOf, type FetchedModels, type ModelOption, type ModelProvider, type RetiredModel, type WorkflowDefinition } from '@nodstep/shared';
 import { and, eq } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
@@ -60,8 +60,12 @@ export async function refreshModelList(keys: Partial<Record<ModelProvider, strin
 
 /** The keys in force that the provider has not refused. */
 function workingKeys(): Partial<Record<ModelProvider, string>> {
-  const keys = { anthropic: config.ANTHROPIC_API_KEY, openai: config.OPENAI_API_KEY };
-  return Object.fromEntries(MODEL_PROVIDERS.flatMap((p) => (keys[p] && !keyRefused(keys[p]!) ? [[p, keys[p]!]] : [])));
+  return Object.fromEntries(
+    MODEL_PROVIDERS.flatMap((p) => {
+      const key = config[PROVIDERS[p].keySetting];
+      return key && !keyRefused(key) ? [[p, key]] : [];
+    }),
+  );
 }
 
 /** Fetch the list again when it is a day old. Run by the worker every minute; does nothing most of the time. */

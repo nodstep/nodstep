@@ -2,6 +2,7 @@
  * A quick check: ask the configured model for a structured response and
  * confirm it matches the schema. Run with `pnpm test:model`.
  */
+import { MODEL_PROVIDERS, orList, PROVIDERS } from '@nodstep/shared';
 import { config } from '../config';
 import { closeDatabases } from '../db/client';
 import { createModelAdapter, currentDefaultModel, currentModelKey, ModelError } from '../model';
@@ -33,7 +34,7 @@ Thanks, Mei`;
 
 const adapter = createModelAdapter();
 if (adapter.provider === 'mock') {
-  console.error('MODEL_PROVIDER is "mock". Set it to "anthropic" or "openai" to test a real model.');
+  console.error('MODEL_PROVIDER is "mock". Set it to ' + orList(MODEL_PROVIDERS.map((p) => '"' + p + '"')) + ' to test a real model.');
   process.exit(1);
 }
 
@@ -55,7 +56,7 @@ try {
   if (err instanceof ModelError) {
     console.error(`FAIL (${err.kind}): ${err.message}`);
     if (err.kind === 'provider' && !currentModelKey()) {
-      const name = config.MODEL_PROVIDER === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY';
+      const name = config.MODEL_PROVIDER === 'mock' ? '' : PROVIDERS[config.MODEL_PROVIDER].keySetting;
       console.error(`No key is saved under Admin → Settings → AI model, and ${name} is not set. Add the key in one of those places and run this again.`);
     }
   } else {

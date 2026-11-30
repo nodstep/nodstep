@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { DEFAULT_PROVIDER, MODEL_PROVIDERS, PROVIDERS, type ProviderKeySetting } from '@nodstep/shared';
 import { z } from 'zod';
 import { currentTenant, isMultiTenant, setTenants, type Tenant } from './tenancy';
 
@@ -69,6 +70,12 @@ if (!process.env.CONNECTOR_SECRET_KEY?.trim() && process.env.NODE_ENV !== 'test'
 const emptyToUndefined = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
 const optional = <T extends z.ZodTypeAny>(schema: T) => z.preprocess(emptyToUndefined, schema.optional());
 
+/** Each AI provider's API key, such as ANTHROPIC_API_KEY. The providers are listed in packages/shared/src/providers.ts. */
+const apiKeySettings = Object.fromEntries(MODEL_PROVIDERS.map((p) => [PROVIDERS[p].keySetting, optional(z.string())])) as Record<
+  ProviderKeySetting,
+  ReturnType<typeof optional<z.ZodString>>
+>;
+
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().default(3000),
@@ -87,11 +94,11 @@ const EnvSchema = z.object({
   /** For example smtp://user:pass@mail.example.com:587. Unset: emails are printed to the log. */
   SMTP_URL: optional(z.string()),
   MAIL_FROM: z.string().default('Nodstep <ai@localhost>'),
-  MODEL_PROVIDER: z.enum(['anthropic', 'openai', 'mock']).default('anthropic'),
+  /** "mock" gives fixed sample answers, for the automated tests. */
+  MODEL_PROVIDER: z.enum([...MODEL_PROVIDERS, 'mock']).default(DEFAULT_PROVIDER),
   /** Unset: the provider's most capable model (claude-opus-5-5, gpt-6.2-astra). */
   DEFAULT_MODEL: optional(z.string()),
-  ANTHROPIC_API_KEY: optional(z.string()),
-  OPENAI_API_KEY: optional(z.string()),
+  ...apiKeySettings,
   /** The model that reads requests and picks the workflow. Unset: DEFAULT_MODEL. */
   ALLOCATOR_MODEL: optional(z.string()),
   /** The models of tiers 1 to 5 that AI steps can choose, separated by commas, for example "claude-opus-5-5,claude-sonnet-5-5". An empty or missing one: DEFAULT_MODEL. */

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import { describeLogic, fieldName, MODELS, providerOfModel, type ModelOption, type ModelProvider, MAX_REQUEST_FILE_BYTES, MAX_REQUEST_FILES, readableDate, readsAsAmount, stepDetails, type BuiltinActionDto, type RequestFile, type JobStatus, type StepLine, type StepStatus } from '@nodstep/shared';
+import { describeLogic, fieldName, MODELS, modelNameHint, PROVIDERS, providerOfModel, type ModelOption, type ModelProvider, MAX_REQUEST_FILE_BYTES, MAX_REQUEST_FILES, readableDate, readsAsAmount, stepDetails, type BuiltinActionDto, type RequestFile, type JobStatus, type StepLine, type StepStatus } from '@nodstep/shared';
 
 /** Plain names of the built-in actions, such as "Email people outside the company" for send_email; loaded once. */
 let builtinTitles: Promise<Record<string, string>> | null = null;
@@ -342,8 +342,6 @@ export function FilePicker({ files, onChange, disabled = false }: { files: File[
 export const filesFit = (files: File[]): boolean =>
   files.length <= MAX_REQUEST_FILES && files.reduce((n, f) => n + f.size, 0) <= MAX_REQUEST_FILE_BYTES;
 
-const PROVIDER_LABELS: Record<ModelProvider, string> = { anthropic: 'Anthropic (Claude)', openai: 'OpenAI (GPT)' };
-
 /**
  * Choose an AI model: the listed models of the providers given, or another
  * model typed by name. An empty value means `emptyLabel`, such as the default model.
@@ -385,7 +383,7 @@ export function ModelPicker({
         >
           {emptyLabel !== undefined ? <option value="">{emptyLabel}</option> : value === '' && !typing && <option value="">Choose a model</option>}
           {providers.map((p) => (
-            <optgroup key={p} label={PROVIDER_LABELS[p]}>
+            <optgroup key={p} label={PROVIDERS[p].label}>
               {listed
                 .filter((m) => m.provider === p)
                 .map((m) => (
@@ -401,7 +399,7 @@ export function ModelPicker({
       {typing && (
         <label>
           Model name
-          <input value={value} onChange={(e) => onChange(e.target.value.trim())} placeholder="claude-… or gpt-…" required />
+          <input value={value} onChange={(e) => onChange(e.target.value.trim())} placeholder={modelNameHint()} required />
         </label>
       )}
       {other && <p className="error small">No key is saved for this model's provider, so it cannot be called. A system admin adds one under Settings, in AI model.</p>}
