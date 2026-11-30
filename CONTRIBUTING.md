@@ -82,9 +82,9 @@ For maintainers. Installed servers tell their admins about a new version by
 reading the latest GitHub Release, so a version counts as released once its
 Release is published.
 
-1. Set the new version in `package.json`, `apps/api/package.json` and
-   `apps/web/package.json`. The server reports the one in
-   `apps/api/package.json`.
+1. Set the new version in `package.json`, `apps/api/package.json`,
+   `apps/web/package.json` and `packages/shared/package.json`. The server
+   reports the one in `apps/api/package.json`.
 2. Give the version its own section in `CHANGELOG.md`, with the date, and call
    out anything that needs action when upgrading.
 3. Merge to `main`, then tag and publish the release with that section as its
