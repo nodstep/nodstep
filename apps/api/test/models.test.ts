@@ -20,7 +20,7 @@ afterEach(() => {
 
 /** A router over two mock adapters, one per provider, recording which was asked. */
 function router() {
-  const adapters = { anthropic: new MockAdapter(), openai: new MockAdapter() };
+  const adapters = { anthropic: new MockAdapter(), openai: new MockAdapter(), gemini: new MockAdapter() };
   const built: string[] = [];
   const route = new ProviderRouter('anthropic', (p) => (built.push(p), adapters[p] as ModelAdapter));
   return { route, adapters, built };
@@ -139,6 +139,49 @@ describe('fetching the models of the providers', () => {
     expect(result.models[0]!.label).toBe('GPT-6.2 Astra');
     expect(result.models.at(-1)!.label).toBe('o3 Pro');
     expect(result.errors).toEqual([]);
+  });
+});
+
+describe('the Gemini models listed', () => {
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+  it('are the newest text models of each family, asked for with the key in a header', async () => {
+    const asked: { url: string; headers: unknown }[] = [];
+    const model = (id: string, displayName: string, methods = ['generateContent', 'countTokens']) => ({ name: 'models/' + id, displayName, supportedGenerationMethods: methods });
+    const fake = (async (url: string | URL, init?: RequestInit) => {
+      asked.push({ url: String(url), headers: init?.headers });
+      if (!String(url).includes('pageToken')) {
+        return reply({
+          models: [
+            model('gemini-4-carbon', 'Gemini 4 Carbon'),
+            model('gemini-3.8-flash', 'Gemini 3.8 Flash'),
+            model('gemini-3.6-flash', 'Gemini 3.6 Flash'),
+            model('gemini-3.1-pro-preview', 'Gemini 3.1 Pro Preview'),
+            model('gemini-3.8-flash-tts', 'Gemini 3.8 Flash TTS'),
+          ],
+          nextPageToken: 'next',
+        });
+      }
+      return reply({ models: [model('gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite'), model('gemini-embedding-2', 'Embedding', ['embedContent']), model('gemini-flash-latest', 'Latest')] });
+    }) as typeof fetch;
+    const result = await fetchModels({ gemini: 'AIza-test' }, fake);
+    expect(result.models).toEqual([
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', provider: 'gemini' },
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'gemini' },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', provider: 'gemini' },
+    ]);
+    expect(result.offered.gemini).toContain('gemini-3.1-pro-preview');
+    expect(bestModel(result.models, 'gemini')).toBe('gemini-4-carbon');
+    expect(asked).toHaveLength(2);
+    // The key goes in a header, never in the address, which may be logged.
+    expect(asked.every((a) => !a.url.includes('AIza') && JSON.stringify(a.headers).includes('AIza-test'))).toBe(true);
+  });
+
+  it('says plainly that Gemini refused the key', async () => {
+    const fake = (async () =>
+      reply({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }, 400)) as unknown as typeof fetch;
+    const result = await fetchModels({ gemini: 'AIza-bad' }, fake);
+    expect(result.errors).toEqual([{ provider: 'gemini', error: 'The provider refused the API key.' }]);
   });
 });
 

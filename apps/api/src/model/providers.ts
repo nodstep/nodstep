@@ -9,6 +9,7 @@
 import type { ModelProvider } from '@nodstep/shared';
 import type { ModelAdapter } from './adapter';
 import { AnthropicAdapter, listAnthropicModels } from './anthropic';
+import { GeminiAdapter, listGeminiModels } from './gemini';
 import type { Listing } from './listing';
 import { listOpenAIModels, OpenAIAdapter } from './openai';
 
@@ -34,5 +35,9 @@ export const PROVIDER_BACKENDS: Record<ModelProvider, ProviderBackend> = {
   openai: {
     createAdapter: ({ apiKey, defaultModel }) => new OpenAIAdapter({ apiKey, defaultModel }),
     listModels: listOpenAIModels,
+  },
+  gemini: {
+    createAdapter: ({ apiKey, defaultModel }) => new GeminiAdapter({ apiKey, defaultModel }),
+    listModels: listGeminiModels,
   },
 };

@@ -39,7 +39,9 @@ beforeEach(async () => {
   config.SETUP_CODE = 'off';
   config.ANTHROPIC_API_KEY = undefined;
   config.OPENAI_API_KEY = undefined;
+  config.GEMINI_API_KEY = undefined;
   delete process.env.OPENAI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
   await resetDb();
   await refreshSettings();
 });
@@ -200,9 +202,9 @@ describe('the Settings page', () => {
       provider: 'anthropic',
       defaultModel: 'claude-sonnet-5-5',
       hasKey: true,
-      keys: { anthropic: true, openai: false },
+      keys: { anthropic: true, openai: false, gemini: false },
       keyRefused: false,
-      refused: { anthropic: false, openai: false },
+      refused: { anthropic: false, openai: false, gemini: false },
       refusalFallback: false,
       allocatorModel: '',
       tierModels: ['', '', '', '', ''],
@@ -379,6 +381,25 @@ describe('the Settings page', () => {
     expect((await get()).model.models.map((m) => m.id)).toEqual(model.models.map((m) => m.id));
   });
 
+  it('uses Gemini with its own key, beside the other providers', async () => {
+    await admin.call('PUT', '/api/settings/model', { defaultModel: 'claude-opus-5-5', apiKeys: { anthropic: 'sk-ant-test-0123456789' } });
+    const noKey = await admin.call('PUT', '/api/settings/model', { defaultModel: 'claude-opus-5-5', tierModels: ['gemini-3.8-flash', '', '', '', ''] });
+    expect(noKey.status).toBe(400);
+    expect(errorOf(noKey)).toContain('Give the Google Gemini API key first');
+
+    const saved = await admin.call('PUT', '/api/settings/model', { defaultModel: 'gemini-4-carbon', apiKeys: { gemini: 'AIza-test-0123456789' } });
+    expect(saved.status).toBe(200);
+    expect((saved.body as SettingsDto).model).toMatchObject({ provider: 'gemini', defaultModel: 'gemini-4-carbon', hasKey: true, keys: { anthropic: true, openai: false, gemini: true } });
+    expect(config.MODEL_PROVIDER).toBe('gemini');
+    expect(config.GEMINI_API_KEY).toBe('AIza-test-0123456789');
+    expect(sharedModel().provider).toBe('gemini');
+    const [row] = await db.select().from(settings).where(eq(settings.key, 'model'));
+    expect(JSON.stringify(row)).not.toContain('AIza-test');
+
+    const unknown = await admin.call('PUT', '/api/settings/model', { defaultModel: 'llama-4' });
+    expect(errorOf(unknown)).toContain('Its name starts with claude-, gpt- or gemini-.');
+  });
+
   it('reads a key saved before each provider kept its own', async () => {
     // As saved by the previous version: one key, for the provider in use.
     await admin.call('PUT', '/api/settings/model', { defaultModel: 'gpt-6.2-astra', apiKeys: { openai: 'sk-proj-test-0123456789' } });
@@ -391,7 +412,7 @@ describe('the Settings page', () => {
 
     // Adding the other provider's key keeps this one.
     await admin.call('PUT', '/api/settings/model', { defaultModel: 'claude-opus-5-5', apiKeys: { anthropic: 'sk-ant-test-0123456789' } });
-    expect((await get()).model.keys).toEqual({ anthropic: true, openai: true });
+    expect((await get()).model.keys).toEqual({ anthropic: true, openai: true, gemini: false });
     expect(config.OPENAI_API_KEY).toBe('sk-proj-test-0123456789');
   });
 

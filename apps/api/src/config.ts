@@ -96,7 +96,7 @@ const EnvSchema = z.object({
   MAIL_FROM: z.string().default('Nodstep <ai@localhost>'),
   /** "mock" gives fixed sample answers, for the automated tests. */
   MODEL_PROVIDER: z.enum([...MODEL_PROVIDERS, 'mock']).default(DEFAULT_PROVIDER),
-  /** Unset: the provider's most capable model (claude-opus-5-5, gpt-6.2-astra). */
+  /** Unset: the provider's most capable model (claude-opus-5-5, gpt-6.2-astra, gemini-4-carbon). */
   DEFAULT_MODEL: optional(z.string()),
   ...apiKeySettings,
   /** The model that reads requests and picks the workflow. Unset: DEFAULT_MODEL. */

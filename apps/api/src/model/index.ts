@@ -10,6 +10,7 @@ import { PROVIDER_BACKENDS, type AdapterOptions } from './providers';
 
 export * from './adapter';
 export { AnthropicAdapter } from './anthropic';
+export { GeminiAdapter } from './gemini';
 export { MockAdapter } from './mock';
 export { OpenAIAdapter } from './openai';
 export { keyRefused } from './key-check';

@@ -271,7 +271,7 @@ triggers reject `UPDATE`, `DELETE` and `TRUNCATE`.
 | --- | --- |
 | Docker with Docker Compose | For the supported installation. To [install without Docker](#install-without-docker), Node.js 22.19 or later and PostgreSQL 16 or later instead. |
 | Git | To obtain the source. |
-| An Anthropic or OpenAI API key | Needed for AI features. Usage is billed by the provider. |
+| An Anthropic, OpenAI or Google Gemini API key | Needed for AI features. Usage is billed by the provider. |
 | Memory and disk | Modest: one Node.js process for the API server, one for the worker, and PostgreSQL. Files are stored in the database, so plan disk space for attachments. |
 
 ### Quick start with Docker Compose
@@ -694,9 +694,10 @@ overrides a variable; a dash means environment only.
 
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
-| `MODEL_PROVIDER` | `anthropic` | AI model | `anthropic` or `openai`. `mock` gives fixed sample answers, for automated tests; it is not offered in the web UI. |
+| `MODEL_PROVIDER` | `anthropic` | AI model | `anthropic`, `openai` or `gemini`. `mock` gives fixed sample answers, for automated tests; it is not offered in the web UI. |
 | `ANTHROPIC_API_KEY` | unset | AI model | Anthropic API key. |
 | `OPENAI_API_KEY` | unset | AI model | OpenAI API key. |
+| `GEMINI_API_KEY` | unset | AI model | Google Gemini API key, from Google AI Studio. |
 | `DEFAULT_MODEL` | provider's most capable model | AI model | Model used when a step names none. |
 | `ALLOCATOR_MODEL` | `DEFAULT_MODEL` | AI model | Model that reads requests and chooses the workflow. |
 | `MODEL_TIERS` | unset | AI model | Models of tiers 1 to 5, comma-separated. An empty or missing entry means the default model. |
@@ -1409,7 +1410,8 @@ process.
 
 ### Providers and selection
 
-Nodstep calls Anthropic (Claude) or OpenAI (GPT) through their official SDKs.
+Nodstep calls Anthropic (Claude), OpenAI (GPT) or Google (Gemini) through their
+official SDKs.
 The provider, keys and models are set under **Admin → Settings → AI model**,
 where a key can be tested and the providers' model lists fetched. Each
 provider keeps its own saved key, so switching back needs no key typed again.
@@ -1419,13 +1421,13 @@ the key is checked each time the server starts.
 | Setting | Meaning |
 | --- | --- |
 | Provider | The provider in use. |
-| Default model | Used when a step names none. Unset: the provider's most capable model (`claude-opus-5-5` or `gpt-6.2-astra`). |
+| Default model | Used when a step names none. Unset: the provider's most capable model (`claude-opus-5-5`, `gpt-6.2-astra` or `gemini-4-carbon`). |
 | Allocator model | The model that reads requests and chooses the workflow. Unset: the default model. |
 | Tiers 1 to 5 | Models that AI steps select with `"model": "tier-<n>"`. Changing a tier's model changes every step on that tier without editing workflows. An empty tier means the default model. |
 | Refusal fallback | Anthropic only: re-run a declined request on a fallback model. |
 
 A step that names a model by name is sent to that model's provider, so one
-workflow can use both providers; the other provider's key must then be saved.
+workflow can use several providers; each one's key must then be saved.
 The worker fetches the providers' model lists once a day and warns about
 retired models in use.
 
@@ -1441,7 +1443,10 @@ retired models in use.
 | Action classification | Connector action names, descriptions and parameter names. |
 
 Self-hosting Nodstep does not mean model processing happens locally: data sent
-to the provider is processed under that provider's terms. Every step's full
+to the provider is processed under that provider's terms. With Google Gemini,
+use a key from a Google Cloud project with billing set up: Google's terms let it
+use what is sent on the free tier to improve its products. Nodstep asks Google
+not to log its requests (`store: false`), as it asks OpenAI not to store them. Every step's full
 prompt and response is kept in the step's trace (the text of files from other
 systems is named in the trace rather than stored there).
 
