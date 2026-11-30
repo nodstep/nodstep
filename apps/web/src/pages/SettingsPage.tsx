@@ -811,6 +811,8 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
               </div>
             ),
           )}
+          {/* The keys above and the model choices below are two groups. */}
+          <hr className="divider" />
           <ModelPicker
             key={'default' + round}
             label="Default model for AI steps"
