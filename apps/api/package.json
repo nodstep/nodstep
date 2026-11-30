@@ -28,6 +28,7 @@
     "@fastify/cookie": "^11.1.5",
     "@fastify/rate-limit": "^11.2.2",
     "@fastify/static": "^10.1.11",
+    "@google/genai": "^3.6.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ajv": "^8.20.0",
     "cron-parser": "^5.10.6",

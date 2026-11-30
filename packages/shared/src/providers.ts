@@ -65,6 +65,23 @@ export const PROVIDERS = {
     keyPlaceholder: 'sk-…',
     keyHelp: 'Create a key in your OpenAI account at platform.openai.com, under API keys, and paste it here.',
   },
+  gemini: {
+    name: 'Google Gemini',
+    label: 'Google (Gemini)',
+    keySetting: 'GEMINI_API_KEY',
+    defaultModel: 'gemini-4-carbon',
+    models: [
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (most capable)' },
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (faster, costs less)' },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (fastest, costs least)' },
+    ],
+    families: ['carbon', 'argon', 'neon', 'hydrogen', 'pro', 'flash', 'lite'],
+    modelPrefix: 'gemini-',
+    ownsModel: /^gemini/i,
+    keyPlaceholder: 'AIza…',
+    keyHelp:
+      'Create a key in Google AI Studio at aistudio.google.com, under Get API key, and paste it here. Use a project with billing set up: on the free tier, Google may use what is sent to improve its products.',
+  },
 } as const satisfies Record<string, ProviderInfo>;
 
 export type ModelProvider = keyof typeof PROVIDERS;
