@@ -212,6 +212,7 @@ describe('the Settings page', () => {
       refused: { anthropic: false, openai: false, gemini: false, compatible: false },
       refusalFallback: false,
       allocatorModel: '',
+      builderModel: '',
       tierModels: ['', '', '', '', ''],
       models: MODELS,
       modelsFetchedAt: null,
@@ -305,6 +306,24 @@ describe('the Settings page', () => {
     expect(config.ALLOCATOR_MODEL).toBe('');
     const log = (await admin.call('GET', '/api/audit-log')).body as AuditEntryDto[];
     expect(log.some((e) => e.action === 'settings.model_changed' && (e.detail as { allocatorModel?: string }).allocatorModel === 'gpt-6-luna')).toBe(true);
+  });
+
+  it('sets a model of its own for the workflow builder, from any provider with a key', async () => {
+    const claude = { defaultModel: 'claude-haiku-5-5', apiKeys: { anthropic: 'sk-ant-test-0123456789' } };
+    expect((await admin.call('PUT', '/api/settings/model', { ...claude, builderModel: 'claude-opus-5-5' })).status).toBe(200);
+    expect(config.BUILDER_MODEL).toBe('claude-opus-5-5');
+    expect((await get()).model.builderModel).toBe('claude-opus-5-5');
+
+    // A GPT model needs an OpenAI key first.
+    const noKey = await admin.call('PUT', '/api/settings/model', { ...claude, builderModel: 'gpt-6.2-astra' });
+    expect(noKey.status).toBe(400);
+    expect(errorOf(noKey)).toContain('Workflow builder model');
+
+    // Empty: the default model again.
+    expect((await admin.call('PUT', '/api/settings/model', { ...claude, builderModel: '' })).status).toBe(200);
+    expect(config.BUILDER_MODEL).toBe('');
+    const log = (await admin.call('GET', '/api/audit-log')).body as AuditEntryDto[];
+    expect(log.some((e) => e.action === 'settings.model_changed' && (e.detail as { builderModel?: string }).builderModel === 'claude-opus-5-5')).toBe(true);
   });
 
   it('tells anyone signed in which models a step can use, without any key', async () => {

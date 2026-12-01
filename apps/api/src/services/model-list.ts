@@ -81,7 +81,8 @@ export async function refreshModelListIfDue(now = new Date(), fetchFn?: typeof f
 
 /**
  * The models in use that their provider no longer lists: the default, the
- * allocator's, the tiers', and those named by the steps of workflows in use.
+ * allocator's, the workflow builder's, the tiers', and those named by the
+ * steps of workflows in use.
  * Only providers whose list is known are checked.
  */
 export async function retiredModels(list: StoredModelList | null): Promise<RetiredModel[]> {
@@ -90,6 +91,7 @@ export async function retiredModels(list: StoredModelList | null): Promise<Retir
   const use = (model: string, what: string) => uses.set(model, [...(uses.get(model) ?? []), what]);
   use(currentDefaultModel(), 'the default model');
   if (config.ALLOCATOR_MODEL) use(config.ALLOCATOR_MODEL, 'the allocator');
+  if (config.BUILDER_MODEL) use(config.BUILDER_MODEL, 'the workflow builder');
   tierModels().forEach((m, i) => m && use(m, 'tier ' + (i + 1)));
   const active = await db
     .select({ name: workflows.name, definition: workflowVersions.definition })

@@ -702,6 +702,7 @@ overrides a variable; a dash means environment only.
 | `OPENAI_COMPATIBLE_API_KEY` | unset | AI model | That server's API key, if it needs one. |
 | `DEFAULT_MODEL` | provider's most capable model | AI model | Model used when a step names none. |
 | `ALLOCATOR_MODEL` | `DEFAULT_MODEL` | AI model | Model that reads requests and chooses the workflow. |
+| `BUILDER_MODEL` | `DEFAULT_MODEL` | AI model | Model that writes workflows and the changes asked of them. |
 | `MODEL_TIERS` | unset | AI model | Models of tiers 1 to 5, comma-separated. An empty or missing entry means the default model. |
 | `ANTHROPIC_REFUSAL_FALLBACK` | `on` | AI model | `on` re-runs an Anthropic request on a fallback model when a safety classifier declines it. |
 | `ALLOCATOR_CONFIDENCE` | `0.7` | — | Below this confidence (0 to 1) the allocator asks a clarifying question instead of starting a workflow. |
@@ -1426,6 +1427,7 @@ the key is checked each time the server starts.
 | Provider | The provider in use. |
 | Default model | Used when a step names none. Unset: the provider's most capable model (`claude-opus-5-5`, `gpt-6.2-astra` or `gemini-4-carbon`; an OpenAI-compatible server has none, so one of its models is chosen). |
 | Allocator model | The model that reads requests and chooses the workflow. Unset: the default model. |
+| Workflow builder model | The model that writes workflows from a description, and the changes asked of them. Unset: the default model. |
 | Tiers 1 to 5 | Models that AI steps select with `"model": "tier-<n>"`. Changing a tier's model changes every step on that tier without editing workflows. An empty tier means the default model. |
 | Refusal fallback | Anthropic only: re-run a declined request on a fallback model. |
 

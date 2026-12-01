@@ -16,6 +16,7 @@ import {
   type WorkflowVersionDto,
 } from '@nodstep/shared';
 import { buildApp } from '../src/app';
+import { config } from '../src/config';
 import { db, pool } from '../src/db/client';
 import { jobs, triggers, users } from '../src/db/schema';
 import { Engine } from '../src/engine/engine';
@@ -176,6 +177,22 @@ describe('a request that no workflow fits', () => {
     expect(await db.select().from(jobs)).toHaveLength(0);
     const [trigger] = await db.select().from(triggers);
     expect(trigger).toMatchObject({ status: 'no_workflow' });
+  });
+});
+
+describe('the workflow builder model', () => {
+  it('writes workflows with its own model when one is set, and with the default model otherwise', async () => {
+    const saved = config.BUILDER_MODEL;
+    try {
+      const answers = new MockAdapter(() => drafted(PLAN));
+      config.BUILDER_MODEL = 'claude-opus-5-5';
+      await draftWorkflow(answers, { brief: 'Book a courier.' });
+      config.BUILDER_MODEL = '';
+      await draftWorkflow(answers, { brief: 'Book a courier.' });
+      expect(answers.calls.map((c) => c.model)).toEqual(['claude-opus-5-5', undefined]);
+    } finally {
+      config.BUILDER_MODEL = saved;
+    }
   });
 });
 
