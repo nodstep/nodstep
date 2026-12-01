@@ -107,6 +107,8 @@ const EnvSchema = z.object({
   ...addressSettings,
   /** The model that reads requests and picks the workflow. Unset: DEFAULT_MODEL. */
   ALLOCATOR_MODEL: optional(z.string()),
+  /** The model that writes workflows and the changes asked of them. Unset: DEFAULT_MODEL. */
+  BUILDER_MODEL: optional(z.string()),
   /** The models of tiers 1 to 5 that AI steps can choose, separated by commas, for example "claude-opus-5-5,claude-sonnet-5-5". An empty or missing one: DEFAULT_MODEL. */
   MODEL_TIERS: optional(z.string()),
   /** Re-run a request on a fallback model when a safety classifier declines it. */

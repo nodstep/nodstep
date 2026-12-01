@@ -107,6 +107,7 @@ const DETAIL_NAMES: Record<string, string> = {
   isDefault: 'New users join it',
   defaultModel: 'Default model for AI steps',
   allocatorModel: 'Allocator model',
+  builderModel: 'Workflow builder model',
   tierModels: 'Model tiers',
   keysChanged: 'New API keys',
   modelsListed: 'Models fetched',
@@ -146,10 +147,10 @@ function detailValue(key: string, value: unknown, action: string, indent: string
   if (key === 'type' && (value === 'hard' || value === 'soft')) return ruleKindLabel(value);
   if (key === 'security' && typeof value === 'string') return ENCRYPTION[value] ?? value;
   if (key === 'provider' && isModelProvider(value)) return PROVIDERS[value].name;
-  if (key === 'allocatorModel' && value === '') return 'The default model';
+  if ((key === 'allocatorModel' || key === 'builderModel') && value === '') return 'The default model';
   if (key === 'tierModels' && isStrings(value)) return value.map((m, i) => 'Tier ' + (i + 1) + ': ' + (m ? modelLabel(m) : 'the default model')).join(', ');
   if (key === 'keysChanged' && isStrings(value)) return value.map((p) => (isModelProvider(p) ? PROVIDERS[p].name : p)).join(', ') || 'None';
-  if ((key === 'defaultModel' || key === 'allocatorModel' || key === 'model') && typeof value === 'string') return modelLabel(value);
+  if ((key === 'defaultModel' || key === 'allocatorModel' || key === 'builderModel' || key === 'model') && typeof value === 'string') return modelLabel(value);
   if (key === 'timezone' && typeof value === 'string') return zoneLabel(value);
   if (key === 'constraint' && typeof value === 'object' && value !== null && CONSTRAINT_TYPES.includes((value as { type?: string }).type ?? '')) {
     return ruleTitle(summariseConstraint(value as HardConstraint));

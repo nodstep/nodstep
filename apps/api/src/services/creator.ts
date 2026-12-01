@@ -9,6 +9,7 @@ import {
   WorkflowDefinitionSchema,
   type WorkflowDefinition,
 } from '@nodstep/shared';
+import { config } from '../config';
 import { db } from '../db/client';
 import { roles, users } from '../db/schema';
 import { ModelError, type ModelAdapter } from '../model';
@@ -187,6 +188,8 @@ export async function draftWorkflow(model: ModelAdapter, request: DraftRequest):
       ({ structured: raw } = await model.complete<Raw>({
         system,
         messages: [{ role: 'user', content: content + correction }],
+        // Set under Settings, in AI model. Unset: the default model.
+        ...(config.BUILDER_MODEL ? { model: config.BUILDER_MODEL } : {}),
         jsonSchema: SCHEMA,
         maxTokens: 16_000,
       }));

@@ -536,6 +536,7 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
   );
   const [defaultModel, setDefaultModel] = useState(m.defaultModel);
   const [allocatorModel, setAllocatorModel] = useState(m.allocatorModel);
+  const [builderModel, setBuilderModel] = useState(m.builderModel);
   const [tierModels, setTierModels] = useState(m.tierModels);
   const [refusalFallback, setRefusalFallback] = useState(m.refusalFallback);
   // The models offered: the list last fetched from the providers, else the built-in one.
@@ -563,11 +564,12 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
     typed.length > 0 ||
     defaultModel !== m.defaultModel ||
     allocatorModel !== m.allocatorModel ||
+    builderModel !== m.builderModel ||
     !sameList(tierModels, m.tierModels) ||
     refusalFallback !== m.refusalFallback;
   const apiKeys = () => Object.fromEntries(MODEL_PROVIDERS.filter((p) => keys[p] !== '').map((p) => [p, keys[p]]));
   const typedAddresses = () => Object.fromEntries(SERVER_PROVIDERS.filter(addressTyped).map((p) => [p, addresses[p]]));
-  const body = (model = defaultModel) => ({ defaultModel: model, allocatorModel, tierModels, refusalFallback, apiKeys: apiKeys(), addresses: typedAddresses() });
+  const body = (model = defaultModel) => ({ defaultModel: model, allocatorModel, builderModel, tierModels, refusalFallback, apiKeys: apiKeys(), addresses: typedAddresses() });
   // Without what follows in brackets, such as "(most capable)".
   const nameOf = (id: string) => models.find((x) => x.id === id)?.label.replace(/ \(.*\)$/, '') ?? id;
 
@@ -832,6 +834,16 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
             emptyLabel="Same as the default model"
           />
           <p className="muted small">The allocator reads each request and picks the workflow for it. A faster, cheaper model is often enough.</p>
+          <ModelPicker
+            key={'builder' + round}
+            label="Workflow builder model"
+            value={builderModel}
+            onChange={setBuilderModel}
+            providers={providers}
+            models={models}
+            emptyLabel="Same as the default model"
+          />
+          <p className="muted small">The workflow builder writes new workflows from a description, and makes the changes asked of them. A more capable model writes better workflows.</p>
           <h3>Model tiers</h3>
           <p className="muted small">
             On a workflow's page, each AI step uses the default model or one of these tiers. Change a tier's model here and every step on that
@@ -889,6 +901,7 @@ function ModelSection({ settings, save, onSaved, reload, setUp, checkOnOpen = fa
                     const now = (await save('DELETE', '/api/settings/model')).model;
                     setDefaultModel(now.defaultModel);
                     setAllocatorModel(now.allocatorModel);
+                    setBuilderModel(now.builderModel);
                     setTierModels(now.tierModels);
                     setRefusalFallback(now.refusalFallback);
                     setModels(now.models);
