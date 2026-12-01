@@ -18,6 +18,10 @@ export function ConnectorActionsSection() {
   const [byAi, setByAi] = useState<Record<string, AiClassificationDto>>({});
   // Which actions to list, by class: with many actions, "Not classified" finds the ones still waiting.
   const [show, setShow] = useState<ClassFilter>('all');
+  // What the admin has changed and not yet saved, by action: kept until they press Save.
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  // The connector whose changes were just saved, to say so until the next change.
+  const [saved, setSaved] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -36,14 +40,35 @@ export function ConnectorActionsSection() {
     if (connectors && window.location.hash.startsWith('#connector')) document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
   }, [connectors]);
 
-  const change = async (action: ConnectorActionDto, body: { class: 'read' | 'write' } | { fileParams: string[] }) => {
+  /** Note a change to an action, to be saved with the Save button. A change back to what is saved is no change. */
+  const change = (action: ConnectorActionDto, edit: Draft) => {
+    setSaved(null);
+    setDrafts((all) => {
+      const next = { ...all[action.id], ...edit };
+      if (next.class === action.class) delete next.class;
+      if (next.fileParams && sameNames(next.fileParams, action.fileParams)) delete next.fileParams;
+      const rest = { ...all };
+      delete rest[action.id];
+      return Object.keys(next).length ? { ...rest, [action.id]: next } : rest;
+    });
+  };
+
+  const unsavedIn = (connector: ConnectorDto) => connector.actions.filter((a) => drafts[a.id]);
+
+  const forget = (connector: ConnectorDto) =>
+    setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !connector.actions.some((a) => a.id === id))));
+
+  const save = async (connector: ConnectorDto) => {
     setBusy(true);
+    setError('');
     try {
-      await api('PATCH', '/api/actions/' + action.id, body);
-      await load();
+      for (const action of unsavedIn(connector)) await api('PATCH', '/api/actions/' + action.id, drafts[action.id]);
+      forget(connector);
+      setSaved(connector.id);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      await load();
       setBusy(false);
     }
   };
@@ -97,24 +122,39 @@ export function ConnectorActionsSection() {
         const waiting = connector.actions.filter((t) => t.active && t.class === null).length;
         const done = byAi[connector.id];
         const classified = done ? done.read.length + done.write.length : 0;
+        const unsaved = unsavedIn(connector).length;
         return (
           <section key={connector.id} className="panel" id={'connector-' + connector.name}>
             <div className="row">
               <h2>
                 {connector.name} {connector.status !== 'active' && <span className="badge disabled">Disabled</span>}
               </h2>
-              {waiting > 0 && (
-                <div className="actions">
+              <div className="actions">
+                {saved === connector.id && <span className="muted">Saved.</span>}
+                {unsaved > 0 && (
+                  <>
+                    <span className="muted">
+                      {unsaved} unsaved {unsaved === 1 ? 'change' : 'changes'}
+                    </span>
+                    <button disabled={busy} onClick={() => forget(connector)}>
+                      Undo changes
+                    </button>
+                    <button className="primary" disabled={busy} onClick={() => void save(connector)}>
+                      Save
+                    </button>
+                  </>
+                )}
+                {waiting > 0 && (
                   <button disabled={busy || !ai} onClick={() => void classifyWithAi(connector)}>
                     {classifying === connector.id ? 'Classifying…' : 'Classify automatically'}
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
             {waiting > 0 && (
               <p className="callout note">
-                {waiting} {waiting === 1 ? 'action is' : 'actions are'} waiting to be classified. Until then no workflow can call {waiting === 1 ? 'it' : 'them'}. Classify automatically
-                has the AI read each description and mark the action read or write; the ones it is not sure about stay for you.
+                {waiting} {waiting === 1 ? 'action is' : 'actions are'} waiting to be classified. Until then no workflow can call {waiting === 1 ? 'it' : 'them'}. Choose Read or Write in the Class column and press Save, or
+                press Classify automatically to have the AI read each description and mark the action read or write; the ones it is not sure about stay for you.
               </p>
             )}
             {waiting > 0 && !ai && <NoAiNote what="Classifying automatically" />}
@@ -145,6 +185,7 @@ export function ConnectorActionsSection() {
                     <ActionRow
                       key={action.id}
                       action={action}
+                      draft={drafts[action.id]}
                       busy={busy}
                       onClassify={(c) => change(action, { class: c })}
                       onFileParams={(fileParams) => change(action, { fileParams })}
@@ -161,6 +202,13 @@ export function ConnectorActionsSection() {
 }
 
 type ClassFilter = 'all' | 'unclassified' | 'read' | 'write';
+
+/** An action's changes not yet saved. */
+type Draft = { class?: 'read' | 'write'; fileParams?: string[] };
+
+function sameNames(a: string[], b: string[]) {
+  return a.length === b.length && a.every((n) => b.includes(n));
+}
 
 /** Whether an action is listed under a class filter. "Not classified" means only those a workflow could use once classified. */
 function matches(action: ConnectorActionDto, show: ClassFilter) {
@@ -208,18 +256,28 @@ function canTakeFile(schema: unknown): boolean {
  * record. A workflow then gives the file's id, and the action gets its
  * contents. Ticked by a system admin, who knows what the system expects.
  */
-function FileParams({ action, busy, onChange }: { action: ConnectorActionDto; busy: boolean; onChange: (names: string[]) => Promise<void> }) {
+function FileParams({
+  action,
+  fileParams,
+  busy,
+  onChange,
+}: {
+  action: ConnectorActionDto;
+  fileParams: string[];
+  busy: boolean;
+  onChange: (names: string[]) => void;
+}) {
   const properties = (action.paramSchema.properties ?? {}) as Record<string, unknown>;
   const candidates = Object.keys(properties).filter((n) => canTakeFile(properties[n]));
   if (!action.active || candidates.length === 0) return null;
-  const toggle = (name: string, on: boolean) => void onChange(on ? [...action.fileParams, name] : action.fileParams.filter((n) => n !== name));
+  const toggle = (name: string, on: boolean) => onChange(on ? [...fileParams, name] : fileParams.filter((n) => n !== name));
   return (
-    <details className="small" open={action.fileParams.length > 0}>
-      <summary className="muted">Takes a file{action.fileParams.length ? ': ' + action.fileParams.join(', ') : '?'}</summary>
+    <details className="small" open={fileParams.length > 0}>
+      <summary className="muted">Takes a file{fileParams.length ? ': ' + fileParams.join(', ') : '?'}</summary>
       <p className="muted small">Tick the parameters that take a file of the job, such as a PDF to attach to a record. Text parameters get the file in base64; others get its name, type and contents.</p>
       {candidates.map((name) => (
         <label key={name} className="check">
-          <input type="checkbox" checked={action.fileParams.includes(name)} disabled={busy} onChange={(e) => toggle(name, e.target.checked)} /> {name}
+          <input type="checkbox" checked={fileParams.includes(name)} disabled={busy} onChange={(e) => toggle(name, e.target.checked)} /> {name}
         </label>
       ))}
     </details>
@@ -228,17 +286,19 @@ function FileParams({ action, busy, onChange }: { action: ConnectorActionDto; bu
 
 function ActionRow({
   action,
+  draft,
   busy,
   onClassify,
   onFileParams,
 }: {
   action: ConnectorActionDto;
+  draft: Draft | undefined;
   busy: boolean;
-  onClassify: (c: 'read' | 'write') => Promise<void>;
-  onFileParams: (names: string[]) => Promise<void>;
+  onClassify: (c: 'read' | 'write') => void;
+  onFileParams: (names: string[]) => void;
 }) {
   return (
-    <tr>
+    <tr className={draft ? 'unsaved' : undefined}>
       <td className="action-name">
         <code>{action.name}</code>
         {!action.active && <div className="muted small">No longer offered</div>}
@@ -246,14 +306,14 @@ function ActionRow({
       <td>
         {action.description || <span className="muted">No description</span>}
         <Needs schema={action.paramSchema} />
-        <FileParams action={action} busy={busy} onChange={onFileParams} />
+        <FileParams action={action} fileParams={draft?.fileParams ?? action.fileParams} busy={busy} onChange={onFileParams} />
       </td>
       <td className="nowrap">{action.hint === 'read' ? 'Read only' : action.hint === 'write' ? 'Changes data' : <span className="muted">Nothing</span>}</td>
       <td>
         <select
-          value={action.class ?? ''}
+          value={draft?.class ?? action.class ?? ''}
           disabled={busy || !action.active}
-          onChange={(e) => void onClassify(e.target.value as 'read' | 'write')}
+          onChange={(e) => onClassify(e.target.value as 'read' | 'write')}
           aria-label={'Class of ' + action.name}
         >
           <option value="" disabled>
