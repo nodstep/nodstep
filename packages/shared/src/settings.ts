@@ -126,6 +126,8 @@ export const ModelSettingsSchema = z
     defaultModel: modelName,
     /** The model that reads requests and picks the workflow. Empty: the default model. */
     allocatorModel: modelOrDefault.default(''),
+    /** The model that writes workflows and the changes asked of them. Empty: the default model. */
+    builderModel: modelOrDefault.default(''),
     /** The model of each tier, 1 to 5. Empty: the default model. */
     tierModels: z.array(modelOrDefault).length(MODEL_TIER_COUNT).default(['', '', '', '', '']),
     /** A key typed for a provider. Leave a provider out to keep its key already stored. */
@@ -167,6 +169,8 @@ export interface SettingsDto {
     refusalFallback: boolean;
     /** The model that reads requests and picks the workflow. Empty: the default model. */
     allocatorModel: string;
+    /** The model that writes workflows and the changes asked of them. Empty: the default model. */
+    builderModel: string;
     /** The model of each tier, 1 to 5. Empty: the default model. */
     tierModels: string[];
     /** The models offered in the pickers: the list last fetched, else the built-in one. */

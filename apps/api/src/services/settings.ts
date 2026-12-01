@@ -58,6 +58,8 @@ interface StoredModel {
   refusalFallback: boolean;
   /** The model that reads requests and picks the workflow. Empty or missing: the default model. */
   allocatorModel?: string;
+  /** The model that writes workflows. Empty or missing: the default model. */
+  builderModel?: string;
   /** The models of tiers 1 to 5. Empty or missing: the default model. */
   tierModels?: string[];
   /** Saved by the version before the list had a row of its own: the list last fetched. */
@@ -89,6 +91,7 @@ registerSection<StoredModel>('model', (v) => {
     MODEL_PROVIDER: provider,
     DEFAULT_MODEL: v.defaultModel,
     ALLOCATOR_MODEL: v.allocatorModel ?? '',
+    BUILDER_MODEL: v.builderModel ?? '',
     MODEL_TIERS: (v.tierModels ?? []).join(','),
     ANTHROPIC_REFUSAL_FALLBACK: v.refusalFallback ? 'on' : 'off',
     // A saved key wins over the environment's. The provider in use always has
@@ -165,6 +168,7 @@ export async function getSettings(): Promise<SettingsDto> {
       refused: refusedKeys,
       refusalFallback: config.ANTHROPIC_REFUSAL_FALLBACK === 'on',
       allocatorModel: config.ALLOCATOR_MODEL ?? '',
+      builderModel: config.BUILDER_MODEL ?? '',
       tierModels: tierModels(),
       models: modelList(list, storedModel),
       modelsFetchedAt: list?.fetchedAt || (storedModel?.models ? (storedModel.modelsFetchedAt ?? null) : null),
@@ -267,9 +271,10 @@ function providerOfDefault(model: string): ModelProvider {
 }
 
 /** The models chosen, each with what it is chosen for. */
-const chosenModels = (input: { defaultModel: string; allocatorModel: string; tierModels: string[] }): [string, string][] => [
+const chosenModels = (input: { defaultModel: string; allocatorModel: string; builderModel: string; tierModels: string[] }): [string, string][] => [
   ['Default model for AI steps', input.defaultModel],
   ['Allocator model', input.allocatorModel],
+  ['Workflow builder model', input.builderModel],
   ...input.tierModels.map((m, i): [string, string] => ['Tier ' + (i + 1) + ' model', m]),
 ];
 
@@ -302,6 +307,7 @@ export async function saveModel(actor: Actor, body: unknown): Promise<void> {
     provider,
     defaultModel: input.defaultModel,
     allocatorModel: input.allocatorModel,
+    builderModel: input.builderModel,
     tierModels: input.tierModels,
     refusalFallback: input.refusalFallback,
     secrets,
@@ -313,6 +319,7 @@ export async function saveModel(actor: Actor, body: unknown): Promise<void> {
     provider,
     defaultModel: input.defaultModel,
     allocatorModel: input.allocatorModel,
+    builderModel: input.builderModel,
     tierModels: input.tierModels,
     refusalFallback: input.refusalFallback,
     keysChanged: MODEL_PROVIDERS.filter((p) => input.apiKeys[p]),
@@ -326,7 +333,7 @@ export async function saveModel(actor: Actor, body: unknown): Promise<void> {
  * use; for another, a model chosen for it here, else its own default; for a
  * server, which has none, the first model it lists.
  */
-async function modelToTry(p: ModelProvider, provider: ModelProvider, input: { defaultModel: string; allocatorModel: string; tierModels: string[] }, connection: Connection): Promise<string> {
+async function modelToTry(p: ModelProvider, provider: ModelProvider, input: { defaultModel: string; allocatorModel: string; builderModel: string; tierModels: string[] }, connection: Connection): Promise<string> {
   if (p === provider) return input.defaultModel;
   const chosen = chosenModels(input).find(([, m]) => m && providerOfModel(m) === p)?.[1];
   if (chosen) return chosen;
