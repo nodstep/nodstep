@@ -228,6 +228,8 @@ table:has(thead) tbody tr { transition: background var(--fast); }
 table:has(thead) tbody tr:hover > * { background: var(--hover); }
 /* A long action name breaks over lines instead of pushing the table off the page. */
 td.action-name { width: 28%; overflow-wrap: anywhere; }
+/* A row with changes not yet saved: marked at its left edge until Save. */
+tr.unsaved > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 
 /* Badges: neutral by default, a tint when they carry a status. */
 .badge { display: inline-block; font-size: var(--text-xs); font-weight: 500; line-height: 1.6; padding: 1px 9px; border-radius: var(--radius-pill); background: var(--surface-2); color: var(--muted); white-space: nowrap; vertical-align: middle; }
