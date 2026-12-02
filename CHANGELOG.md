@@ -5,6 +5,32 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## 0.3.0 (2026-12-02)
+
+- **Email from mail services that do not sign the To line** is now accepted
+  after the sender confirms it. Some services, such as NetEase and
+  Microsoft 365, sign who an email is from but not who it was sent to, so
+  such an email could be one written to someone else and passed on to the AI
+  mailbox. Until now these emails were quarantined. Nodstep now emails the
+  sender a link instead, and acts on the email only once they confirm it on
+  the page the link opens. Links work once and expire after three days. This
+  applies when Nodstep checks senders itself; replies about a job need
+  confirming in the same way.
+- The **Received email** page shows emails waiting for their sender to
+  confirm them, and emails that were not confirmed in time.
+- Under Admin → Settings → AI model, a **workflow builder model** can be
+  chosen for writing workflows and the changes asked of them. Left empty, the
+  default model is used, as before.
+- On the Actions page, **classifying connector actions by hand** now waits
+  for Save, with Undo changes beside it and a mark on each changed row.
+
+### Upgrading
+
+- The database gains a table for emails waiting to be confirmed. It is
+  created automatically when the new version starts.
+- `docker-compose.yml` has a new optional setting, `BUILDER_MODEL`. It is
+  usually set in the web interface instead.
+
 ## 0.2.0 (2026-11-30)
 
 - **Google Gemini** can be used as the AI provider. Save a Gemini key under
