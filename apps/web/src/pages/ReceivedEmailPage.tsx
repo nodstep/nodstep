@@ -17,6 +17,8 @@ const OUTCOMES: Record<ReceivedEmailOutcome, { label: string; tone: 'completed' 
   event_delivered: { label: 'Reply passed to the job', tone: 'completed' },
   recorded: { label: 'Reply added to the job, which was not waiting for one', tone: 'completed' },
   ignored: { label: 'Ignored: sent automatically', tone: 'cancelled' },
+  awaiting_confirmation: { label: 'Waiting for the sender to confirm it', tone: 'waiting' },
+  unconfirmed: { label: 'Not confirmed by the sender; nothing done', tone: 'cancelled' },
   quarantined: { label: 'Quarantined', tone: 'failed' },
   failed: { label: 'Could not be handled', tone: 'failed' },
 };

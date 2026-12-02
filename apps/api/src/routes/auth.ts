@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, count, eq, gt, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { PASSWORD_MIN_LENGTH, ROLE_BUSINESS_MANAGER, type EmailChangeDto, type LinkOwnerDto, type MeDto, type SetupStatusDto, type SignInMethodsDto } from '@nodstep/shared';
+import { PASSWORD_MIN_LENGTH, ROLE_BUSINESS_MANAGER, type EmailChangeDto, type EmailConfirmationDto, type LinkOwnerDto, type MeDto, type SetupStatusDto, type SignInMethodsDto } from '@nodstep/shared';
 import { audit } from '../audit';
 import {
   clearSessionCookie,
@@ -18,6 +18,7 @@ import { auditLog, emailChanges, loginTokens, roles, sessions, userRoles, users 
 import { HttpError } from '../errors';
 import { mailDelivery, sendMail, sendMailSafely } from '../mailer';
 import { aiModelConnected } from '../model';
+import { checkConfirmation, confirmEmail } from '../services/email-confirmations';
 import { refreshSettings, writeSection } from '../services/settings-store';
 import { finishSetup, forgetSetupCode, needsSetup, setupCodeMatches, setupCodeRequired, systemAdmins } from '../services/setup-code';
 import { isMultiTenant } from '../tenancy';
@@ -406,6 +407,18 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     });
     void sendEmailChangedNotice({ ...done, byAdmin: false }).catch((err: unknown) => req.log.error({ err }, 'Could not send the address-changed notice'));
     return done;
+  });
+
+  /** Which email a link to confirm an email to the AI is about, so the page can show it first. */
+  app.post('/api/auth/confirm-request/check', limited(20), async (req): Promise<EmailConfirmationDto> => {
+    const { token } = TokenBody.parse(req.body);
+    return checkConfirmation(token);
+  });
+
+  /** The sender confirms they wrote that email to the AI: it is handled next. */
+  app.post('/api/auth/confirm-request', limited(20), async (req): Promise<EmailConfirmationDto> => {
+    const { token } = TokenBody.parse(req.body);
+    return confirmEmail(token);
   });
 
   app.post('/api/auth/logout', async (req, reply) => {

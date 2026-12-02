@@ -484,7 +484,25 @@ export type ReceivedEmailOutcome =
   | 'approval_unclear'
   | 'escalation_answered'
   | 'event_delivered'
-  | 'recorded';
+  | 'recorded'
+  /** The sender's signature does not cover the To line, so they were asked to confirm it by email. */
+  | 'awaiting_confirmation'
+  /** Its sender did not confirm it in time, so nothing was done. */
+  | 'unconfirmed';
+
+/**
+ * An email held until its sender confirms it, as the page the link in the
+ * request to confirm leads to shows it.
+ */
+export interface EmailConfirmationDto {
+  from: string;
+  subject: string;
+  receivedAt: string;
+  /** The start of the sender's own words, so they know which email it is. */
+  excerpt: string;
+  /** 'confirmed' once the link has been used: the AI is handling it, or has. */
+  status: 'waiting' | 'confirmed';
+}
 
 /** How a step stopped by a hard rule's check begins its error. */
 export const BLOCKED_BY_RULE = 'Blocked by a rule: ';

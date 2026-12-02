@@ -4,6 +4,7 @@ import { mayWorkOnWorkflows, type MeDto, type SetupStatusDto } from '@nodstep/sh
 import { api, ApiError, errorMessage, whenSignedOut } from './api';
 import { AuditPage } from './pages/AuditPage';
 import { ConfirmEmailPage } from './pages/ConfirmEmailPage';
+import { ConfirmRequestPage } from './pages/ConfirmRequestPage';
 import { HomePage } from './pages/HomePage';
 import { InboxPage } from './pages/InboxPage';
 import { JobPage } from './pages/JobPage';
@@ -78,6 +79,7 @@ export function App() {
   if (session.state === 'setup') return <SetupPage codeRequired={session.codeRequired} adminCreated={session.adminCreated} onDone={refresh} />;
   if (location.pathname === '/auth/verify') return <VerifyPage onDone={refresh} />;
   if (location.pathname === '/auth/confirm-email') return <ConfirmEmailPage />;
+  if (location.pathname === '/auth/confirm-request') return <ConfirmRequestPage />;
   if (session.state === 'anonymous') return <LoginPage onSignedIn={refresh} />;
 
   // The installer has the same frame as the product, but no menu and only the installer in it.

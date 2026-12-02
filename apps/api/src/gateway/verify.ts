@@ -11,7 +11,13 @@ import type { InboundEmail } from './parse';
 const headerName = (key: string): string => key.replace(/(^|-)(\w)/g, (_m, dash: string, c: string) => dash + c.toUpperCase());
 
 export type Verification =
-  | { ok: true; userId: string; email: string }
+  /**
+   * `recipientSigned` is false when the sender's signature does not cover the To or Cc line
+   * that names the AI mailbox, as with some mail services (NetEase, Microsoft 365). The email
+   * is genuinely theirs, but it may have been written to someone else and passed on, so it
+   * is acted on only once the sender confirms it.
+   */
+  | { ok: true; userId: string; email: string; recipientSigned: boolean }
   | { ok: false; reason: string };
 
 /** A header with its (nested) comments and its quoted strings taken out, as RFC 8601 reads it. */
@@ -102,39 +108,42 @@ const NOT_ADDRESSED =
  * parent or a subdomain, whatever policy the domain publishes. SPF is not
  * used, because it can only be judged while the message is being delivered.
  *
- * The signature must also cover the From header the reader sees (alignment),
- * and the To or Cc header that names the AI mailbox. Without that, anyone who
- * received a genuine email from an employee could send it again to the AI
- * mailbox, and it would count as that employee's request.
- *
- * Returns null when the sender is shown to be genuine, or why not.
+ * The signature must also cover the From header the reader sees (alignment).
+ * Whether it covers the To or Cc header that names the AI mailbox is reported:
+ * without that, anyone who received a genuine email from an employee could
+ * send it again to the AI mailbox, so such an email needs the sender's
+ * confirmation before it counts as their request.
  */
-export async function dkimProblem(raw: Buffer | string, domain: string, addressedIn: ('to' | 'cc')[]): Promise<string | null> {
+export async function dkimCheck(
+  raw: Buffer | string,
+  domain: string,
+  addressedIn: ('to' | 'cc')[],
+): Promise<{ ok: true; recipientSigned: boolean } | { ok: false; reason: string }> {
+  const problem = (reason: string) => ({ ok: false as const, reason });
   let results;
   try {
     ({ results } = await dkimVerify(raw, { resolver: resolver as never, rejectRsaSha1: true }));
   } catch (err) {
     console.error('Could not check the DKIM signature', err);
-    return 'The signature of the sender\'s mail system could not be checked, so the email may be forged.';
+    return problem('The signature of the sender\'s mail system could not be checked, so the email may be forged.');
   }
   const own = results.filter((r) => r.signingDomain?.toLowerCase() === domain);
   if (!own.length) {
-    return 'The email was not signed by the sender\'s own mail system (' + domain + '), so it may be forged. That mail system needs DKIM signing turned on.';
+    return problem('The email was not signed by the sender\'s own mail system (' + domain + '), so it may be forged. That mail system needs DKIM signing turned on.');
   }
   // Part of the body left unsigned could be replaced by anyone on the way.
   const passed = own.filter((r) => r.status.result === 'pass' && !r.canonBodyLengthLimited);
   if (passed.length) {
     // The signature must be for the From header the reader sees, not another one.
     const aligned = passed.filter((r) => typeof r.status.aligned === 'string' && r.status.aligned.toLowerCase() === domain);
-    if (!aligned.length) return 'The signature of the sender\'s mail system does not cover the sender shown on the email, so it may be forged.';
+    if (!aligned.length) return problem('The signature of the sender\'s mail system does not cover the sender shown on the email, so it may be forged.');
     const signed = (r: (typeof aligned)[number]) => (r.signingHeaders?.keys ?? '').toLowerCase().split(':').map((k) => k.trim());
-    if (!aligned.some((r) => addressedIn.some((h) => signed(r).includes(h)))) return NOT_ADDRESSED;
-    return null;
+    return { ok: true, recipientSigned: aligned.some((r) => addressedIn.some((h) => signed(r).includes(h))) };
   }
   if (own.some((r) => r.status.result === 'temperror')) {
-    return 'The signing key of the sender\'s mail system could not be looked up just now, so the email could not be shown to be genuine. Send it again.';
+    return problem('The signing key of the sender\'s mail system could not be looked up just now, so the email could not be shown to be genuine. Send it again.');
   }
-  return 'The signature of the sender\'s mail system does not match the email, so it may be forged or was changed on the way (DKIM: ' + own[0]!.status.result + ').';
+  return problem('The signature of the sender\'s mail system does not match the email, so it may be forged or was changed on the way (DKIM: ' + own[0]!.status.result + ').');
 }
 
 /**
@@ -161,9 +170,9 @@ export async function verifySender(email: InboundEmail, raw: Buffer | string): P
   if (!addressedIn.length) return { ok: false, reason: NOT_ADDRESSED };
 
   if (senderCheck() === 'nodstep') {
-    const problem = await dkimProblem(raw, domain, addressedIn);
-    if (problem) return { ok: false, reason: problem };
-    return activeUser(from);
+    const checked = await dkimCheck(raw, domain, addressedIn);
+    if (!checked.ok) return checked;
+    return activeUser(from, checked.recipientSigned);
   }
 
   const verdict = dmarcVerdict(email.authenticationResults, config.TRUSTED_AUTHSERV_ID);
@@ -171,12 +180,13 @@ export async function verifySender(email: InboundEmail, raw: Buffer | string): P
   if (verdict.result !== 'pass') return { ok: false, reason: 'The email could not be shown to come from the sender\'s own mail system, so it may be forged (DMARC: ' + verdict.result + ').' };
   if (verdict.domain !== domain) return { ok: false, reason: 'The email was confirmed for a different domain than the sender\'s address, so it may be forged.' };
 
-  return activeUser(from);
+  // The mail server's DMARC verdict says nothing about the To line; this check has always relied on it alone.
+  return activeUser(from, true);
 }
 
-async function activeUser(from: string): Promise<Verification> {
+async function activeUser(from: string, recipientSigned: boolean): Promise<Verification> {
   const [row] = await db.select({ id: users.id }).from(users).where(eq(users.email, from));
   const user = row ? await loadUser(db, row.id) : null;
   if (!user || !isUsable(user)) return { ok: false, reason: 'The sender is not an active user.' };
-  return { ok: true, userId: user.id, email: user.email };
+  return { ok: true, userId: user.id, email: user.email, recipientSigned };
 }

@@ -1,12 +1,12 @@
 import { generateKeyPairSync } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { dkimSign } from 'mailauth';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { JobDto, JobSummaryDto, ReceivedEmailDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
 import { db, pool } from '../src/db/client';
-import { jobs, messageAttachments, messages, triggers } from '../src/db/schema';
+import { emailConfirmations, jobs, messageAttachments, messages, triggers, users } from '../src/db/schema';
 import { Engine } from '../src/engine/engine';
 import { Gateway } from '../src/gateway/inbound';
 import { splitAuthorText } from '../src/gateway/parse';
@@ -14,6 +14,8 @@ import { dmarcVerdict, setDkimResolver } from '../src/gateway/verify';
 import { testOutbox } from '../src/mailer';
 import { setSettingOverrides } from '../src/config';
 import { AnthropicAdapter, MockAdapter, type CompleteRequest } from '../src/model';
+import { processConfirmedEmails } from '../src/services/email-confirmations';
+import { runMaintenance } from '../src/services/maintenance';
 import { saveWorkflow } from '../src/services/workflows';
 import { Client, company, resetDb } from './helpers';
 
@@ -639,12 +641,120 @@ describe('when Nodstep checks the sender itself', () => {
     const received = await gateway.receive(toCustomer);
     expect(received).toMatchObject({ disposition: 'quarantined', reason: expect.stringMatching(/not addressed to the AI mailbox in its To or Cc line/) });
 
-    // The To line naming the AI mailbox must be signed too, or it could have been added on the way.
-    const message = raw({ headers: [] });
-    const { signatures } = await dkimSign(message, { headerList: 'from:subject:date:message-id', signatureData: [{ signingDomain: 'acme.test', selector: 'mail', privateKey: acme.privateKey }] });
-    expect(await gateway.receive(signatures + message)).toMatchObject({ disposition: 'quarantined', reason: expect.stringMatching(/not addressed to the AI mailbox/) });
     await engine.runUntilIdle();
     expect(await jobCount()).toBe(0);
+  });
+
+  describe('when the sender\'s mail system does not sign the To line', () => {
+    /** Signed as NetEase and Microsoft 365 sign: who it is from, but not who it is to. */
+    async function signedWithoutTo(message: string, headerList = 'date:mime-version:subject:message-id:from') {
+      const { signatures, errors } = await dkimSign(message, {
+        headerList,
+        signatureData: [{ signingDomain: 'acme.test', selector: 'mail', privateKey: acme.privateKey }],
+      });
+      expect(errors).toEqual([]);
+      return signatures + message;
+    }
+    const tokenIn = (text: string) => text.match(/\/auth\/confirm-request#token=([\w-]+)/)![1]!;
+    const confirmed = () => processConfirmedEmails(gateway);
+
+    it('starts nothing, and asks the sender at their own address to confirm it', async () => {
+      const received = await gateway.receive(await signedWithoutTo(raw({ headers: [] })));
+      expect(received).toMatchObject({ disposition: 'awaiting_confirmation', reason: expect.stringMatching(/does not sign the To line/) });
+      expect(await jobCount()).toBe(0);
+      expect(model.calls).toHaveLength(0);
+
+      const ask = lastTo('mei@acme.test', /Please confirm your email to the AI: Label printers/);
+      expect(ask.text).toMatch(/> Please can I buy two label printers\? HKD 3,480\./);
+      expect(ask.text).toMatch(/Replying to this email does not confirm it/);
+      const [message] = await db.select().from(messages).where(eq(messages.direction, 'inbound'));
+      expect(message).toMatchObject({ outcome: 'awaiting_confirmation' });
+      expect(message!.authResult).toMatchObject({ disposition: 'awaiting_confirmation', checkedBy: 'nodstep' });
+      expect((await admin.get('/api/received-email')).body).toMatchObject([{ outcome: 'awaiting_confirmation' }]);
+      // Nothing is done until the button is pressed: opening the link only shows the email.
+      expect(await confirmed()).toBe(0);
+    });
+
+    it('handles the email as a request once the sender confirms it, and only once', async () => {
+      const files = 'Content-Type: multipart/mixed; boundary=b';
+      const withFile = raw({ headers: [] })
+        .replace('Content-Type: text/plain; charset=utf-8', files)
+        .replace(
+          /\r\n\r\nPlease can I buy[^\r]*$/,
+          '\r\n\r\n--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPlease can I buy two label printers? HKD 3,480.\r\n--b\r\nContent-Type: text/plain; name=quote.txt\r\nContent-Disposition: attachment; filename=quote.txt\r\n\r\nHKD 3,480\r\n--b--',
+        );
+      await gateway.receive(await signedWithoutTo(withFile));
+      expect(await db.select().from(messageAttachments)).toHaveLength(0);
+      const token = tokenIn(lastTo('mei@acme.test', /Please confirm/).text);
+
+      const anonymous = new Client(app);
+      const check = await anonymous.post('/api/auth/confirm-request/check', { token });
+      expect(check.status).toBe(200);
+      expect(check.body).toMatchObject({ from: 'mei@acme.test', subject: 'Label printers', status: 'waiting', excerpt: expect.stringMatching(/two label printers/) });
+
+      const confirm = await anonymous.post('/api/auth/confirm-request', { token });
+      expect(confirm.body).toMatchObject({ status: 'confirmed' });
+      expect(await confirmed()).toBe(1);
+      const [message] = await db.select().from(messages).where(eq(messages.direction, 'inbound'));
+      expect(message).toMatchObject({ outcome: 'job_started' });
+      expect(message!.authResult).toMatchObject({ disposition: 'accepted', confirmedAt: expect.any(String) });
+      expect(await db.select().from(messageAttachments).where(eq(messageAttachments.messageId, message!.id))).toHaveLength(1);
+      expect(await jobCount()).toBe(1);
+      lastTo('mei@acme.test', /Started: Purchase request/);
+
+      // Pressed again, or the link opened again: it says so, and nothing more happens.
+      expect((await anonymous.post('/api/auth/confirm-request', { token })).body).toMatchObject({ status: 'confirmed' });
+      expect((await anonymous.post('/api/auth/confirm-request/check', { token })).body).toMatchObject({ status: 'confirmed' });
+      expect(await confirmed()).toBe(0);
+      expect(await jobCount()).toBe(1);
+    });
+
+    it('confirms a reply about a job the same way', async () => {
+      const started = await gateway.receive(await signed(raw({ headers: [] })));
+      const jobId = started.jobId!;
+      await engine.runUntilIdle();
+      const [request] = await db.select().from(messages).where(and(eq(messages.direction, 'inbound'), eq(messages.jobId, jobId)));
+      const reply = await gateway.receive(await signedWithoutTo(raw({ headers: [], subject: 'Re: Label printers', body: 'Here is more detail.', inReplyTo: request!.messageId })));
+      expect(reply.disposition).toBe('awaiting_confirmation');
+      const token = tokenIn(lastTo('mei@acme.test', /Please confirm/).text);
+      await new Client(app).post('/api/auth/confirm-request', { token });
+      expect(await confirmed()).toBe(1);
+      const [message] = await db.select().from(messages).where(eq(messages.messageId, '<in-' + counter + '@mail.acme.test>'));
+      expect(message).toMatchObject({ jobId, outcome: 'recorded' });
+    });
+
+    it('refuses a link that is wrong, expired, or for someone no longer active', async () => {
+      const anonymous = new Client(app);
+      expect((await anonymous.post('/api/auth/confirm-request', { token: 'x'.repeat(43) })).status).toBe(400);
+
+      await gateway.receive(await signedWithoutTo(raw({ headers: [] })));
+      const expired = tokenIn(lastTo('mei@acme.test', /Please confirm/).text);
+      await runMaintenance(new Date(Date.now() + 73 * 3_600_000));
+      expect((await anonymous.post('/api/auth/confirm-request', { token: expired })).body).toMatchObject({ error: expect.stringMatching(/expired/) });
+      const [message] = await db.select().from(messages).where(eq(messages.direction, 'inbound'));
+      expect(message).toMatchObject({ outcome: 'unconfirmed' });
+      expect((await db.select().from(emailConfirmations))[0]).toMatchObject({ status: 'expired', raw: null });
+
+      await gateway.receive(await signedWithoutTo(raw({ headers: [] })));
+      const disabled = tokenIn(lastTo('mei@acme.test', /Please confirm/).text);
+      await db.update(users).set({ status: 'disabled' }).where(eq(users.email, 'mei@acme.test'));
+      expect((await anonymous.post('/api/auth/confirm-request', { token: disabled })).status).toBe(400);
+      expect(await confirmed()).toBe(0);
+      expect(await jobCount()).toBe(0);
+    });
+
+    it('stops asking after many unconfirmed emails in an hour', async () => {
+      // A mail service that signs neither the To line nor the Message-ID: the same signed email
+      // can be sent again and again with a new Message-ID, so it is not a duplicate.
+      const genuine = await signedWithoutTo(raw({ headers: [] }), 'date:mime-version:subject:from');
+      for (let i = 0; i < 10; i++) {
+        const again = genuine.replace(/^Message-ID: .*$/m, 'Message-ID: <again-' + i + '@mail.acme.test>');
+        expect((await gateway.receive(again)).disposition).toBe('awaiting_confirmation');
+      }
+      const eleventh = genuine.replace(/^Message-ID: .*$/m, 'Message-ID: <again-10@mail.acme.test>');
+      expect(await gateway.receive(eleventh)).toMatchObject({ disposition: 'quarantined', reason: expect.stringMatching(/Too many emails/) });
+      expect(sentTo('mei@acme.test', /Please confirm/)).toHaveLength(10);
+    });
   });
 
   it('accepts a request that copies the AI mailbox', async () => {
