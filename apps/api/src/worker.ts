@@ -11,6 +11,7 @@ import { processSlackEvents, SlackGateway } from './gateway/slack/inbound';
 import { createModelAdapter, modelSettingsKey } from './model';
 import { ensureSettings } from './services/settings';
 import { pollAiMailbox } from './services/ai-mailbox';
+import { processConfirmedEmails } from './services/email-confirmations';
 import { pollSharedMailboxes } from './services/mailboxes';
 import { runMaintenance } from './services/maintenance';
 import { refreshModelListIfDue } from './services/model-list';
@@ -99,6 +100,20 @@ async function mailLoop(): Promise<void> {
   }
 }
 
+/** Handle emails to the AI that their senders have just confirmed. The web server records the confirmation; the work is done here. */
+async function confirmedMailLoop(): Promise<void> {
+  while (!stopping) {
+    await eachTenant(
+      async () => {
+        await ensureSettings();
+        await processConfirmedEmails(services().gateway, (outcome) => log('Confirmed email: ' + outcome));
+      },
+      { parallel: true, onError: report('Could not handle confirmed emails') },
+    );
+    await sleep(POLL_MS);
+  }
+}
+
 /** Read what is new in the shared mailboxes. They are set up in the product, so this always runs. */
 async function sharedMailLoop(): Promise<void> {
   while (!stopping) {
@@ -148,6 +163,7 @@ const loops = Array.from({ length: CONCURRENCY }, jobLoop);
 loops.push(scheduleLoop());
 loops.push(sharedMailLoop());
 loops.push(mailLoop());
+loops.push(confirmedMailLoop());
 loops.push(slackLoop());
 await eachTenant(async () => {
   await ensureSettings();

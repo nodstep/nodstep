@@ -6,12 +6,13 @@
  * then route it: to the job it replies to, or to the allocator as a new
  * request. Only verified internal senders can instruct the AI.
  */
-import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { audit } from '../audit';
 import { authForUser, type AuthContext } from '../auth/session';
+import { hashToken, newToken } from '../auth/tokens';
 import { db } from '../db/client';
 import { systemAdminEmails } from '../services/users';
-import { auditLog, jobs, messageAttachments, messages, triggers, workflowVersions } from '../db/schema';
+import { auditLog, emailConfirmations, jobs, messageAttachments, messages, triggers, workflowVersions } from '../db/schema';
 import type { ApprovalStepInput } from '../engine/runners/approval';
 import type { JobRow } from '../engine/types';
 import { HttpError } from '../errors';
@@ -36,7 +37,8 @@ export type Disposition =
   | 'approval_unclear'
   | 'escalation_answered'
   | 'event_delivered'
-  | 'recorded';
+  | 'recorded'
+  | 'awaiting_confirmation';
 
 export interface InboundResult {
   disposition: Disposition;
@@ -46,8 +48,17 @@ export interface InboundResult {
 
 type MessageRow = typeof messages.$inferSelect;
 type TriggerRow = typeof triggers.$inferSelect;
+type ConfirmationRow = typeof emailConfirmations.$inferSelect;
 
 const QUARANTINE_NOTICE_MINUTES = 10;
+/** How long the sender has to confirm an email whose To line was not signed. */
+export const CONFIRM_HOURS = 72;
+/**
+ * At most this many emails from one sender wait for confirmation in an hour. Anyone who has a
+ * genuine email of theirs could send it to the AI mailbox again and again, and each would
+ * email them a request to confirm.
+ */
+const CONFIRM_PER_HOUR = 10;
 
 export class Gateway {
   constructor(private readonly deps: { model: ModelAdapter }) {}
@@ -70,8 +81,29 @@ export class Gateway {
 
     const auth = await authForUser(sender.userId);
     if (!auth) return this.quarantine(email, 'The sender is not an active user.');
+    if (!sender.recipientSigned) return this.askToConfirm(email, raw, auth);
     const message = await this.store(email, { disposition: 'accepted', dmarc: 'pass', checkedBy: senderCheck() });
+    return this.handle(email, message, auth);
+  }
 
+  /**
+   * Handle an email its sender has confirmed, as if it had just arrived. The sender is
+   * checked again: they may have been disabled while it waited.
+   */
+  async receiveConfirmed(confirmation: ConfirmationRow): Promise<InboundResult> {
+    const [message] = await db.select().from(messages).where(eq(messages.id, confirmation.messageId));
+    if (!message || !confirmation.raw) return { disposition: 'failed', reason: 'The confirmed email is no longer kept.' };
+    const auth = await authForUser(confirmation.userId);
+    if (!auth) return this.record(message, { disposition: 'quarantined', reason: 'The sender confirmed the email, but is no longer an active user.' });
+    const email = await parseEmail(confirmation.raw);
+    const authResult = { ...(message.authResult as Record<string, unknown>), disposition: 'accepted', confirmedAt: confirmation.confirmedAt?.toISOString() };
+    await db.update(messages).set({ authResult }).where(eq(messages.id, message.id));
+    if (email.attachments.length) await db.insert(messageAttachments).values(email.attachments.map((a) => ({ messageId: message.id, ...a })));
+    return this.handle(email, message, auth);
+  }
+
+  /** Act on an accepted email: a reply about a job, or a new request. */
+  private async handle(email: InboundEmail, message: MessageRow, auth: AuthContext): Promise<InboundResult> {
     let result: InboundResult;
     try {
       const job = await this.findJob(email);
@@ -118,6 +150,63 @@ export class Gateway {
       await db.insert(messageAttachments).values(email.attachments.map((a) => ({ messageId: message!.id, ...a })));
     }
     return message!;
+  }
+
+  /**
+   * The sender's own mail system signed the email, but not the To or Cc line naming the AI
+   * mailbox: it may be an email they wrote to someone else, sent on to the AI mailbox. Keep
+   * it, start nothing, and ask the sender, at their own address, to confirm it. The link
+   * carries a secret that is in no email but that one, so nobody else can confirm it.
+   */
+  private async askToConfirm(email: InboundEmail, raw: Buffer | string, auth: AuthContext): Promise<InboundResult> {
+    const [recent] = await db
+      .select({ n: count() })
+      .from(emailConfirmations)
+      .where(and(eq(emailConfirmations.userId, auth.user.id), gt(emailConfirmations.createdAt, new Date(Date.now() - 3_600_000))));
+    if ((recent?.n ?? 0) >= CONFIRM_PER_HOUR) {
+      return this.quarantine(email, 'Too many emails from this sender are waiting to be confirmed, so no more requests to confirm were sent this hour.');
+    }
+
+    const reason = 'The sender\'s mail system does not sign the To line, so Nodstep cannot tell the email was written to the AI. The sender was asked to confirm it.';
+    const message = await this.store(email, { disposition: 'awaiting_confirmation', checkedBy: senderCheck(), reason });
+    const token = newToken();
+    const [confirmation] = await db
+      .insert(emailConfirmations)
+      .values({
+        messageId: message.id,
+        userId: auth.user.id,
+        tokenHash: hashToken(token),
+        raw: typeof raw === 'string' ? Buffer.from(raw) : raw,
+        expiresAt: new Date(Date.now() + CONFIRM_HOURS * 3_600_000),
+      })
+      .returning();
+    const words = email.authorText.trim();
+    try {
+      await sendPlatformMail({
+        to: [auth.user.email],
+        subject: 'Please confirm your email to the AI: ' + (email.subject || '(no subject)'),
+        inReplyTo: email.messageId,
+        text: [
+          'Nodstep received this email from you, but has not acted on it yet:',
+          '',
+          'Subject: ' + (email.subject || '(no subject)'),
+          ...(words ? ['', ...(words.length > 300 ? words.slice(0, 299) + '…' : words).split('\n').map((line) => '> ' + line)] : []),
+          '',
+          'Your email service signs who an email is from, but not who it was sent to. So Nodstep cannot be sure you wrote this email to the AI, and not to someone else who then passed it on.',
+          '',
+          'If you sent it to the AI, confirm it here:',
+          appUrl('/auth/confirm-request#token=' + token),
+          '',
+          'The link works once and expires in ' + CONFIRM_HOURS / 24 + ' days. Replying to this email does not confirm it. If you did not send this email to the AI, ignore this message: nothing will happen.',
+        ].join('\n'),
+      });
+    } catch (err) {
+      await db.delete(emailConfirmations).where(eq(emailConfirmations.id, confirmation!.id));
+      console.error('Could not send the request to confirm an email', err);
+      return this.record(message, { disposition: 'failed', reason: 'The email needed confirming, but the request to confirm it could not be sent: ' + (err instanceof Error ? err.message : String(err)) });
+    }
+    await audit(db, { actor: auth.user, action: 'mail.confirmation_requested', object: 'message:' + message.id, detail: { subject: email.subject } });
+    return this.record(message, { disposition: 'awaiting_confirmation', reason });
   }
 
   /** Keep the message, start nothing, tell an administrator, and never reply to the sender. */

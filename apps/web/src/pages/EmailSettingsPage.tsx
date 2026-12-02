@@ -304,12 +304,19 @@ export function EmailSettingsPage({
               </select>
             </label>
             {form.senderCheck === 'nodstep' ? (
-              <p className="muted small">
-                Anyone can write a colleague's address on an email, so each email must be shown to be genuine before Nodstep acts on it.
-                Nodstep checks the signature that the sender's own mail system puts on every email (DKIM). This works with any mailbox. An email
-                without a valid signature from the sender's own domain is quarantined, so your company's mail system must sign its email, as
-                Google Workspace and Microsoft 365 do once DKIM is turned on for your domain.
-              </p>
+              <>
+                <p className="muted small">
+                  Anyone can write a colleague's address on an email, so each email must be shown to be genuine before Nodstep acts on it.
+                  Nodstep checks the signature that the sender's own mail system puts on every email (DKIM). This works with any mailbox. An
+                  email without a valid signature from the sender's own domain is quarantined, so your company's mail system must sign its
+                  email, as Google Workspace and Microsoft 365 do once DKIM is turned on for your domain.
+                </p>
+                <p className="muted small">
+                  Some mail services, such as Microsoft 365 and NetEase, sign who an email is from but not who it was sent to. Such an email
+                  could be one written to someone else and passed on to the AI, so Nodstep first emails the sender a link to confirm it, and
+                  acts on it only once they do.
+                </p>
+              </>
             ) : (
               <>
                 <label>

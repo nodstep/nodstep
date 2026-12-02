@@ -369,6 +369,37 @@ export const triggers = pgTable('triggers', {
   createdAt: createdAt(),
 });
 
+/**
+ * An email to the AI mailbox held until its sender confirms it, because their
+ * mail service's signature does not cover the To or Cc line: a genuine email
+ * of theirs may have been written to someone else and passed on. The link to
+ * confirm goes to the sender's own address; the confirmed email is then
+ * handled by the worker as if it had just arrived.
+ */
+export const emailConfirmations = pgTable(
+  'email_confirmations',
+  {
+    id: id(),
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** SHA-256 of the token. The token itself is only ever in the email to the sender. */
+    tokenHash: text('token_hash').notNull().unique(),
+    /** The email as received, to handle once confirmed. Cleared once it is handled or has expired. */
+    raw: bytea('raw'),
+    status: text('status').$type<'waiting' | 'confirmed' | 'working' | 'done' | 'failed' | 'expired'>().notNull().default('waiting'),
+    /** When a worker took it. One taken long ago and never finished is taken again. */
+    claimedAt: ts('claimed_at'),
+    confirmedAt: ts('confirmed_at'),
+    expiresAt: ts('expires_at').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('email_confirmations_status_idx').on(t.status, t.createdAt), index('email_confirmations_user_idx').on(t.userId, t.createdAt)],
+);
+
 /** Attachment contents. Metadata is also listed on the message itself. */
 export const messageAttachments = pgTable(
   'message_attachments',
