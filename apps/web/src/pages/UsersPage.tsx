@@ -325,6 +325,7 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
                 <span className={`badge ${u.status}`}>{u.status === 'active' ? 'Active' : 'Disabled'}</span>
                 {!u.hasPassword && <div className="muted small">Has not chosen a password yet</div>}
                 {u.slackName && <div className="muted small">Slack: {u.slackName}</div>}
+                {u.ownKeys.length > 0 && <div className="muted small">Own keys: {u.ownKeys.join(', ')}</div>}
               </td>
               <td>{formatDate(u.expiresAt) || 'Never'}</td>
               <td className="right">

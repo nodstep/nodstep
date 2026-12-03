@@ -672,8 +672,39 @@ export const connectors = pgTable('connectors', {
    * The connector's own host is always allowed and is not listed here.
    */
   downloadHosts: jsonb('download_hosts').$type<{ host: string; allowHttp: boolean }[]>().notNull().default([]),
+  /**
+   * What a call does for a requester with no key of their own for this
+   * system: use the connector's shared credentials, or stop the step.
+   */
+  userCredentials: text('user_credentials').$type<'fallback' | 'required'>().notNull().default('fallback'),
   createdAt: createdAt(),
 });
+
+/**
+ * A person's own credentials for a connector, given by a system admin. A
+ * job this person requested calls the system with these instead of the
+ * connector's shared ones, so the other system records them as the one who
+ * acted and applies their own permissions there.
+ */
+export const connectorUserCredentials = pgTable(
+  'connector_user_credentials',
+  {
+    id: id(),
+    connectorId: uuid('connector_id')
+      .notNull()
+      .references(() => connectors.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The headers, encrypted at rest. Never shown again, and never placed in prompts or traces. */
+    configEncrypted: text('config_encrypted').notNull(),
+    /** Email of the system admin who gave them. */
+    setBy: text('set_by').notNull(),
+    createdAt: createdAt(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('connector_user_credentials_unique').on(t.connectorId, t.userId), index('connector_user_credentials_user_idx').on(t.userId)],
+);
 
 export const actionDefinitions = pgTable(
   'action_definitions',

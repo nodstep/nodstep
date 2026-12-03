@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { ConnectorDto } from '@nodstep/shared';
+import type { ConnectorDto, ConnectorUserKeyDto, UserDto } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
 
@@ -181,6 +181,7 @@ function Connector({ connector, onChange }: { connector: ConnectorDto; onChange:
         private files, such as payroll or HR.
       </p>
       <DownloadHosts connector={connector} busy={busy} save={(downloadHosts) => run(() => api('PATCH', '/api/connectors/' + connector.id, { downloadHosts }))} />
+      <PeopleKeys connector={connector} busy={busy} run={run} />
       {waiting > 0 && (
         <p className="callout note">
           {waiting} {waiting === 1 ? 'action is' : 'actions are'} waiting to be classified on the Actions page. Until then no workflow can call {waiting === 1 ? 'it' : 'them'}.
@@ -241,6 +242,166 @@ function DownloadHosts({ connector, busy, save }: { connector: ConnectorDto; bus
           Save hosts
         </button>
         <button type="button" disabled={busy} onClick={() => (setText(shown), setEditing(false))}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * People's own keys for this system. A job a person requests calls the
+ * system with their own key, where they have one, so the system records them
+ * as the one who acted and applies their permissions there.
+ */
+function PeopleKeys({ connector, busy, run }: { connector: ConnectorDto; busy: boolean; run: (action: () => Promise<unknown>) => Promise<boolean> }) {
+  // Adding a key for someone new, or replacing the key of the person named.
+  const [form, setForm] = useState<{ replacing: ConnectorUserKeyDto | null } | null>(null);
+  const remove = async (key: ConnectorUserKeyDto) => {
+    const sure = await askConfirm(
+      'Remove ' + key.name + "'s own key for " + connector.name + '? ' +
+        (connector.userCredentials === 'required'
+          ? 'Their jobs then stop at any step that uses ' + connector.name + ' until they have a key again.'
+          : 'Their jobs then use the shared credentials.'),
+      { confirmLabel: 'Remove the key' },
+    );
+    if (sure) await run(() => api('DELETE', '/api/connectors/' + connector.id + '/user-keys/' + key.userId));
+  };
+  return (
+    <div className="stack">
+      <h3 className="sub">People's own keys</h3>
+      <p className="muted small">
+        When a person has their own key here, the jobs they request use it to call {connector.name}, so {connector.name} records them as the one who acted and applies their own
+        permissions there. Nodstep's groups, rules and approvals still come first. Each value is stored encrypted and is never shown again.
+      </p>
+      {connector.userKeys.length === 0 ? (
+        <p className="muted small">Nobody has a key of their own yet.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Person</th>
+              <th>Header</th>
+              <th>Given</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {connector.userKeys.map((key) => (
+              <tr key={key.userId}>
+                <td>
+                  {key.name} <span className="muted small">{key.email}</span>
+                </td>
+                <td>{key.headerNames.join(', ')}</td>
+                <td className="muted small">
+                  by {key.setBy} on {formatDate(key.setAt, true)}
+                </td>
+                <td className="actions">
+                  <button className="link" disabled={busy} onClick={() => setForm({ replacing: key })}>
+                    Replace
+                  </button>
+                  <button className="link" disabled={busy} onClick={() => void remove(key)}>
+                    Remove
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {form ? (
+        <UserKeyForm connector={connector} replacing={form.replacing} onClose={() => setForm(null)} run={run} />
+      ) : (
+        <p>
+          <button disabled={busy} onClick={() => setForm({ replacing: null })}>
+            Give a person their own key
+          </button>
+        </p>
+      )}
+      <label>
+        When the person who asked has no key of their own here
+        <select
+          value={connector.userCredentials}
+          disabled={busy}
+          onChange={(e) => void run(() => api('PATCH', '/api/connectors/' + connector.id, { userCredentials: e.target.value }))}
+        >
+          <option value="fallback">Use the shared credentials above</option>
+          <option value="required">Stop the step, and say a key is needed</option>
+        </select>
+      </label>
+    </div>
+  );
+}
+
+function UserKeyForm({
+  connector,
+  replacing,
+  onClose,
+  run,
+}: {
+  connector: ConnectorDto;
+  replacing: ConnectorUserKeyDto | null;
+  onClose: () => void;
+  run: (action: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  const [people, setPeople] = useState<UserDto[] | null>(null);
+  const [userId, setUserId] = useState(replacing?.userId ?? '');
+  // Most systems take each person's key in the same header as the shared one.
+  const [header, setHeader] = useState(replacing?.headerNames[0] ?? connector.secretHeaders[0] ?? 'Authorization');
+  const [value, setValue] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (replacing) return;
+    api<UserDto[]>('GET', '/api/users')
+      .then((all) => setPeople(all.filter((u) => u.status === 'active' && !connector.userKeys.some((k) => k.userId === u.id))))
+      .catch((err: unknown) => setError(errorMessage(err)));
+  }, [replacing, connector.userKeys]);
+
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run(() => api('PUT', '/api/connectors/' + connector.id + '/user-keys/' + userId, { headers: { [header.trim()]: value } })).then((ok) => ok && onClose());
+      }}
+    >
+      {replacing ? (
+        <p>
+          New key for <strong>{replacing.name}</strong>
+        </p>
+      ) : (
+        <label>
+          Person
+          <select value={userId} onChange={(e) => setUserId(e.target.value)} required>
+            <option value="">{people ? 'Choose a person' : 'Loading…'}</option>
+            {people?.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name} ({u.email})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div className="grid">
+        <label>
+          Credential header
+          <input value={header} onChange={(e) => setHeader(e.target.value)} required />
+        </label>
+        <label>
+          Their key
+          <input type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} placeholder={/^authorization$/i.test(header.trim()) ? 'Bearer …' : ''} required />
+        </label>
+      </div>
+      <p className="muted small">
+        The key of their own user in {connector.name}, made there for them. Only this key is sent for their jobs: the shared credentials are not added, and are not tried if{' '}
+        {connector.name} refuses it.
+      </p>
+      {error && <p className="error">{error}</p>}
+      <div className="actions">
+        <button className="primary" disabled={!userId || !value}>
+          Save the key
+        </button>
+        <button type="button" onClick={onClose}>
           Cancel
         </button>
       </div>

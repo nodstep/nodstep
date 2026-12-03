@@ -12,7 +12,7 @@
  * lives in the connector's encrypted credentials, next to any headers.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import {
   discoverOAuthServerInfo,
   exchangeAuthorization,
@@ -27,7 +27,7 @@ import type { AuthorizationServerMetadata, OAuthClientInformationMixed, OAuthTok
 import { McpSettingsSchema } from '@nodstep/shared';
 import { audit, type Actor } from '../audit';
 import { db } from '../db/client';
-import { connectors } from '../db/schema';
+import { connectorUserCredentials, connectors } from '../db/schema';
 import { StepError } from '../engine/types';
 import { HttpError } from '../errors';
 import { appUrl } from '../gateway/outbound';
@@ -307,12 +307,70 @@ async function accessToken(connectorId: string, name: string, refused?: string):
   return result.token;
 }
 
+/* ---------- A person's own credentials ---------- */
+
+/** The person a call is made for: the requester of the job. */
+export interface Requester {
+  userId: string;
+  name: string;
+}
+
+/** Whose credentials a call used: the requester's own, or the connector's shared ones. */
+export type ActedAs = 'requester' | 'shared';
+
+/** What a person's own credentials hold, encrypted. */
+export interface StoredUserSecrets {
+  headers: Record<string, string>;
+}
+
+/** The requester's own headers for this connector, if a system admin gave them some. */
+export async function requesterHeaders(connectorId: string, userId: string): Promise<Record<string, string> | null> {
+  const [row] = await db
+    .select({ configEncrypted: connectorUserCredentials.configEncrypted })
+    .from(connectorUserCredentials)
+    .where(and(eq(connectorUserCredentials.connectorId, connectorId), eq(connectorUserCredentials.userId, userId)));
+  const headers = row ? decryptSecrets<StoredUserSecrets>(row.configEncrypted)?.headers : undefined;
+  return headers && Object.keys(headers).length ? headers : null;
+}
+
+/** Why a call is refused for a requester with no key of their own, where the connector needs one. */
+const noOwnKey = (requester: Requester, name: string): string =>
+  requester.name +
+  ' has no key of their own for "' +
+  name +
+  '", and this system acts only with each person\'s own key. A system admin can add one under People\'s own keys on the Connectors page.';
+
+type CallableRow = Pick<ConnectorRow, 'id' | 'name' | 'type' | 'settings' | 'configEncrypted' | 'userCredentials'>;
+
 /**
- * The headers that sign a request in to this connector's own server: its
- * stored credentials, or the access token of its sign-in. Only for that
- * server: a download from any other host gets none of them.
+ * The connector, ready to call for this requester. With a key of their own
+ * the call uses only that key, so the other system records them as the one
+ * who acted and applies their permissions; the shared credentials are never
+ * added to it, and are never tried instead when it is refused. Without one,
+ * the shared credentials, unless the connector asks for each person's own key.
  */
-export async function signInHeaders(row: Pick<ConnectorRow, 'id' | 'name' | 'type' | 'configEncrypted'>): Promise<Record<string, string>> {
+export async function connectorFor(row: CallableRow, requester: Requester): Promise<{ actedAs: ActedAs; client: RemoteConnector }> {
+  const own = await requesterHeaders(row.id, requester.userId);
+  if (own) return { actedAs: 'requester', client: remoteConnector(row.type, row.settings, { headers: own }, { keyOf: requester.name }) };
+  if (row.userCredentials === 'required') throw new StepError(noOwnKey(requester, row.name));
+  return { actedAs: 'shared', client: connectorClient(row) };
+}
+
+/**
+ * The headers that sign a request in to this connector's own server: the
+ * requester's own key where they have one, otherwise the connector's stored
+ * credentials or the access token of its sign-in. Only for that server: a
+ * download from any other host gets none of them.
+ */
+export async function signInHeaders(
+  row: Pick<ConnectorRow, 'id' | 'name' | 'type' | 'configEncrypted' | 'userCredentials'>,
+  requester?: Requester,
+): Promise<Record<string, string>> {
+  if (requester) {
+    const own = await requesterHeaders(row.id, requester.userId);
+    if (own) return own;
+    if (row.userCredentials === 'required') throw new StepError(noOwnKey(requester, row.name));
+  }
   const secrets = storedSecrets(row);
   const headers = { ...(secrets.headers ?? {}) };
   if (row.type === 'mcp' && secrets.oauth?.tokens) headers.Authorization = 'Bearer ' + (await accessToken(row.id, row.name));

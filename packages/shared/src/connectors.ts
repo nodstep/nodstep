@@ -43,6 +43,17 @@ export const ConnectorSecretsSchema = z
 export type ConnectorSecrets = z.infer<typeof ConnectorSecretsSchema>;
 
 /**
+ * A person's own credentials for a connector: the headers sent instead of the
+ * connector's shared ones when a job they requested calls the system. Stored
+ * encrypted, and never shown again.
+ */
+export const UserKeySchema = ConnectorSecretsSchema.refine((s) => Object.keys(s.headers).length > 0, { message: 'Give at least one header.', path: ['headers'] });
+
+/** What a call does for a requester with no key of their own: use the shared credentials, or stop the step. */
+export const UserCredentialsSchema = z.enum(['fallback', 'required']);
+export type UserCredentials = z.infer<typeof UserCredentialsSchema>;
+
+/**
  * An application registered by hand at an MCP server's sign-in service, for
  * the services that do not let Nodstep register itself, such as Google,
  * Microsoft and Salesforce. The secret is stored encrypted and never shown again.
@@ -95,6 +106,8 @@ export const UpdateConnectorSchema = z
     filesMayLeave: z.boolean().optional(),
     /** Replaces the other hosts files may be downloaded from. */
     downloadHosts: z.array(DownloadHostSchema).max(20, 'List at most 20 hosts.').optional(),
+    /** What a call does for a requester with no key of their own. */
+    userCredentials: UserCredentialsSchema.optional(),
   })
   .strict();
 
@@ -112,6 +125,18 @@ export interface ConnectorActionDto {
   active: boolean;
   /** Parameters a system admin marked as taking a file of the job. */
   fileParams: string[];
+}
+
+/** A person's own key for a connector, as shown to system admins. */
+export interface ConnectorUserKeyDto {
+  userId: string;
+  name: string;
+  email: string;
+  /** The names of the headers. Their values are never returned. */
+  headerNames: string[];
+  /** Email of the system admin who gave the key. */
+  setBy: string;
+  setAt: string;
 }
 
 /** A connector action that workflows can use, as shown to the people who build workflows. */
@@ -150,6 +175,10 @@ export interface ConnectorDto {
   filesMayLeave: boolean;
   /** Other hosts "Download a file" may fetch from for this system. Its own host is always allowed. */
   downloadHosts: DownloadHost[];
+  /** What a call does for a requester with no key of their own: use the shared credentials, or stop the step. */
+  userCredentials: UserCredentials;
+  /** The people a system admin gave a key of their own for this system. Only the header names are returned, never the values. */
+  userKeys: ConnectorUserKeyDto[];
   /**
    * What still needs the connector's actions: the names of the workflows in use, or
    * waiting for approval, that call one, and the numbers of the unfinished jobs that do.

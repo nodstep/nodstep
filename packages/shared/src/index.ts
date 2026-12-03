@@ -183,6 +183,8 @@ export interface UserDto {
   hasPassword: boolean;
   /** Their name in Slack, once they have linked their Slack account. */
   slackName: string | null;
+  /** The connectors a system admin gave them a key of their own for, by name. */
+  ownKeys: string[];
 }
 
 /** Whose an emailed sign-in link is, shown before they choose a password. */

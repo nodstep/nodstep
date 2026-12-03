@@ -182,9 +182,31 @@ function answered(address: string, err: unknown): unknown {
   return Object.assign(new Error(message), { code });
 }
 
+/** How the connector signs in: `keyOf` names the person whose own key it uses, if it is not the shared one. */
+export interface RemoteOptions {
+  keyOf?: string;
+}
+
+/**
+ * A person's own key turned down: say whose, so an admin knows which key to
+ * replace. Trying again would not help, and the shared credentials are never
+ * used instead.
+ */
+const ownKeyRefused = (address: string, keyOf: string, status: number): StepError => {
+  let host = address;
+  try {
+    host = new URL(address).host;
+  } catch {
+    // Keep the address as given.
+  }
+  return new StepError(
+    host + ' did not accept ' + keyOf + '\'s own key (it said ' + status + '). A system admin can replace it under People\'s own keys on the Connectors page.',
+  );
+};
+
 /* ---------- MCP ---------- */
 
-function mcpConnector(settings: unknown, secrets: ConnectorSecrets | null): RemoteConnector {
+function mcpConnector(settings: unknown, secrets: ConnectorSecrets | null, options: RemoteOptions): RemoteConnector {
   const { url } = McpSettingsSchema.parse(settings);
 
   // One connection per operation: simple, and nothing to keep alive between jobs that may be days apart.
@@ -195,7 +217,10 @@ function mcpConnector(settings: unknown, secrets: ConnectorSecrets | null): Remo
       await client.connect(transport, { timeout: TIMEOUT_MS });
       return await run(client);
     } catch (err) {
-      throw reachable(url, answered(url, err));
+      const said = answered(url, err);
+      const status = (said as { code?: unknown } | null)?.code;
+      if (options.keyOf !== undefined && (status === 401 || status === 403)) throw ownKeyRefused(url, options.keyOf, status);
+      throw reachable(url, said);
     } finally {
       await client.close().catch(() => undefined);
     }
@@ -249,7 +274,7 @@ function mcpConnector(settings: unknown, secrets: ConnectorSecrets | null): Remo
 
 /* ---------- HTTP ---------- */
 
-function httpConnector(settings: unknown, secrets: ConnectorSecrets | null): RemoteConnector {
+function httpConnector(settings: unknown, secrets: ConnectorSecrets | null, remote: RemoteOptions): RemoteConnector {
   const { baseUrl, actions } = HttpSettingsSchema.parse(settings);
   return {
     async listActions() {
@@ -320,6 +345,7 @@ function httpConnector(settings: unknown, secrets: ConnectorSecrets | null): Rem
       }
       const text = (await response.text()).slice(0, MAX_RESPONSE_CHARS);
       if (!response.ok) {
+        if (remote.keyOf !== undefined && (response.status === 401 || response.status === 403)) throw ownKeyRefused(baseUrl, remote.keyOf, response.status);
         const message = 'The system answered ' + response.status + (text ? ': ' + text.slice(0, 300) : '');
         // A server fault may pass; a rejected request will not.
         if (response.status >= 500 || response.status === 429) throw new Error(message);
@@ -334,8 +360,8 @@ function httpConnector(settings: unknown, secrets: ConnectorSecrets | null): Rem
   };
 }
 
-export function remoteConnector(type: 'builtin' | 'mcp' | 'http', settings: unknown, secrets: ConnectorSecrets | null): RemoteConnector {
-  if (type === 'mcp') return mcpConnector(settings, secrets);
-  if (type === 'http') return httpConnector(settings, secrets);
+export function remoteConnector(type: 'builtin' | 'mcp' | 'http', settings: unknown, secrets: ConnectorSecrets | null, options: RemoteOptions = {}): RemoteConnector {
+  if (type === 'mcp') return mcpConnector(settings, secrets, options);
+  if (type === 'http') return httpConnector(settings, secrets, options);
   throw new Error('Not a remote connector: ' + type);
 }

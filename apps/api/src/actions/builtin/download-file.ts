@@ -51,6 +51,6 @@ export const downloadFileAction: BuiltinAction = {
     downloadFile(params as { url: unknown; connector: unknown; filename?: unknown }, {
       jobId: identity.jobId,
       nodeId: options.nodeId ?? '',
-      requester: { id: identity.userId, email: identity.email },
+      requester: { id: identity.userId, email: identity.email, name: identity.name },
     }),
 };

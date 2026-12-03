@@ -9,7 +9,7 @@ export const actionRunner: NodeRunner<ActionNode> = {
   async start({ job, def, workflowId, node, context, step }): Promise<StepResult> {
     const started = Date.now();
     const call = async (params: Record<string, unknown>, item?: number) => {
-      const { result, rules } = await callAction({
+      const { result, rules, actedAs } = await callAction({
         action: node.action,
         params,
         workflowId,
@@ -31,7 +31,7 @@ export const actionRunner: NodeRunner<ActionNode> = {
               ...(Array.isArray(record.files) && areHandles(record.files) ? { files: record.files } : {}),
             }
           : result;
-      return { result, output, rules };
+      return { result, output, rules, actedAs };
     };
     const failed = (input: unknown, err: unknown, trace: object): StepResult => {
       const message = err instanceof Error ? err.message : String(err);
@@ -42,8 +42,8 @@ export const actionRunner: NodeRunner<ActionNode> = {
     if (node.forEach === undefined) {
       const params = resolveTemplates(node.params, context) as Record<string, unknown>;
       try {
-        const { result, output, rules } = await call(params);
-        return { kind: 'completed', input: params, output, rules, trace: { action: node.action, params, result, durationMs: Date.now() - started } };
+        const { result, output, rules, actedAs } = await call(params);
+        return { kind: 'completed', input: params, output, rules, trace: { action: node.action, params, result, ...(actedAs ? { actedAs } : {}), durationMs: Date.now() - started } };
       } catch (err) {
         return failed(params, err, { params });
       }
@@ -64,14 +64,14 @@ export const actionRunner: NodeRunner<ActionNode> = {
     }
     const all = list.map((item) => resolveTemplates(node.params, { ...context, item }) as Record<string, unknown>);
     const outputs: unknown[] = [];
-    const calls: { params: unknown; result: unknown }[] = [];
+    const calls: { params: unknown; result: unknown; actedAs?: string }[] = [];
     const rules = new Map<string, RuleRefDto>();
     for (const [index, params] of all.entries()) {
       try {
         // An item already done in an earlier attempt gives its recorded result; it is not done again.
         const done = await call(params, index);
         outputs.push(done.output);
-        calls.push({ params, result: done.result });
+        calls.push({ params, result: done.result, ...(done.actedAs ? { actedAs: done.actedAs } : {}) });
         for (const rule of done.rules) rules.set(JSON.stringify(rule), rule);
       } catch (err) {
         const message = 'Item ' + (index + 1) + ' of ' + all.length + ': ' + (err instanceof Error ? err.message : String(err));
