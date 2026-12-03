@@ -1047,8 +1047,47 @@ are never sent to the new server unasked. Changing the hand-registered client
 ends the sign-in.
 
 A connector acts with its own credentials (a service account or the person
-who signed in). Nodstep's permission checks, rules and approvals stand in front
-of it; the other system's own permissions still apply.
+who signed in), unless the requester has a key of their own for it (below).
+Nodstep's permission checks, rules and approvals stand in front of it; the
+other system's own permissions still apply.
+
+### People's own keys
+
+A system admin can give a person a key of their own for a connector, under
+**People's own keys** on the Connectors page: a credential header and its
+value, such as the person's own API key in the ERP. Both MCP and REST
+connectors take them.
+
+When a job calls an action of that connector, the gate looks for its
+**requester's** own key (for a scheduled, event or mailbox trigger, the
+trigger's owner):
+
+- **The requester has a key:** the call sends that key only. The connector's
+  shared headers and sign-in are not added, so the other system records the
+  requester as the one who acted and applies their permissions. An approval
+  by someone else does not change this: the action still runs as the
+  requester.
+- **The requester has none:** the connector's setting decides. *Use the
+  shared credentials* (the default) calls as before; *Stop the step* fails
+  the step with a message saying a key is needed.
+- **The system refuses the key** (401 or 403): the step fails without
+  retrying, naming whose key was refused. The shared credentials are never
+  tried instead.
+
+"Download a file" signs in to the connector's own host the same way.
+Reading a connector's actions, and AI classification, always use the shared
+credentials.
+
+Each value is stored encrypted, like the connector's own credentials, and is
+never shown again; only the header names are. Setting, replacing and
+removing a key is recorded in the audit log (`connector.user_key_set`,
+`connector.user_key_removed`) without the value. Each call records whose key
+it used in the step's trace (`actedAs`: `requester` or `shared`), shown on
+the job page, and in the `action.write_executed` audit entry for writes.
+
+People's keys are removed with their connector or their user, and when the
+connector's address moves to another server (as with the shared headers);
+they are kept when the address changes on the same server.
 
 ### Classifying actions as read or write
 

@@ -11,7 +11,7 @@ import {
 import { hashToken, newToken } from '../auth/tokens';
 import { config } from '../config';
 import type { DbOrTx, Tx } from '../db/client';
-import { emailChanges, loginTokens, roles, sessions, userRoles, users, workflows, workflowVersions } from '../db/schema';
+import { connectorUserCredentials, connectors, emailChanges, loginTokens, roles, sessions, userRoles, users, workflows, workflowVersions } from '../db/schema';
 import { HttpError } from '../errors';
 import { audit } from '../audit';
 import { sendMail } from '../mailer';
@@ -78,6 +78,12 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
       ),
     )
     .orderBy(asc(roles.name));
+  const keyRows = await dbOrTx
+    .select({ userId: connectorUserCredentials.userId, connector: connectors.name })
+    .from(connectorUserCredentials)
+    .innerJoin(connectors, eq(connectors.id, connectorUserCredentials.connectorId))
+    .where(inArray(connectorUserCredentials.userId, userRows.map((u) => u.id)))
+    .orderBy(asc(connectors.name));
   return userRows.map((u) => ({
     id: u.id,
     email: u.email,
@@ -90,6 +96,7 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
     roles: roleRows.filter((r) => r.userId === u.id).map((r) => ({ id: r.id, name: r.name })),
     hasPassword: u.passwordHash !== null,
     slackName: u.slackUserId ? (u.slackName ?? u.slackUserId) : null,
+    ownKeys: keyRows.filter((k) => k.userId === u.id).map((k) => k.connector),
   }));
 }
 

@@ -7,9 +7,10 @@ import { appUrl } from '../gateway/outbound';
 import { requireAiModel, sharedModel } from '../model';
 import { classifyActionsWithAi } from '../services/classify-actions';
 import { beginConnectorSignIn, finishConnectorSignIn, OAUTH_CALLBACK_PATH } from '../services/connector-oauth';
-import { classifyAction, createConnector, deleteConnector, listConnectors, setFileParams, syncActions, updateConnector } from '../services/connectors';
+import { classifyAction, createConnector, deleteConnector, listConnectors, removeUserKey, setFileParams, setUserKey, syncActions, updateConnector } from '../services/connectors';
 
 const IdParam = z.object({ id: z.string().uuid() });
+const UserKeyParams = z.object({ id: z.string().uuid(), userId: z.string().uuid() });
 
 /** Connections to external systems, and the read or write class of their actions: system administration. */
 export async function connectorRoutes(app: FastifyInstance): Promise<void> {
@@ -36,6 +37,22 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/connectors/:id', async (req) => {
     const auth = await requireSystemAdmin(req);
     await deleteConnector(auth.user, IdParam.parse(req.params).id);
+    return { ok: true };
+  });
+
+  /** Give a person their own key for this connector, or replace it. The value is never shown again. */
+  app.put('/api/connectors/:id/user-keys/:userId', async (req) => {
+    const auth = await requireSystemAdmin(req);
+    const { id, userId } = UserKeyParams.parse(req.params);
+    await setUserKey(auth.user, id, userId, req.body);
+    return { ok: true };
+  });
+
+  /** Take a person's own key for this connector away. */
+  app.delete('/api/connectors/:id/user-keys/:userId', async (req) => {
+    const auth = await requireSystemAdmin(req);
+    const { id, userId } = UserKeyParams.parse(req.params);
+    await removeUserKey(auth.user, id, userId);
     return { ok: true };
   });
 

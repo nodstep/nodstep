@@ -5,7 +5,7 @@
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/client';
 import { connectors, actionDefinitions } from '../db/schema';
-import { connectorClient } from '../services/connector-oauth';
+import { connectorFor, type ActedAs } from '../services/connector-oauth';
 import { BUILTIN_ACTIONS } from './builtin';
 import type { ActionCheckCall, ActionRefusal } from './builtin/types';
 import type { ActionDefinition, ActionIdentity } from './connector';
@@ -15,6 +15,8 @@ export interface CallOptions {
   idempotencyKey?: string;
   /** The step that calls the action. A file the action returns is kept as this step's. */
   nodeId?: string;
+  /** Told, before an action of another system is called, whose credentials the call uses. */
+  onCredentials?: (actedAs: ActedAs) => void;
 }
 
 export interface RegisteredAction {
@@ -62,10 +64,15 @@ async function imported(name?: string): Promise<RegisteredAction[]> {
     classified: action.classified,
     remote: true,
     fileParams: action.fileParams,
-    // The connector acts with its own service account; the platform's permission checks stand in front of it.
     connectorId: connector.id,
+    // The connector acts with the requester's own key where a system admin gave one, otherwise with its
+    // shared credentials. Either way the platform's permission checks stand in front of it.
     // The answer may carry files; the gate keeps them once the call is recorded.
-    call: (params, _identity, options) => connectorClient(connector).call(action.remoteName, params, options),
+    call: async (params, identity, options) => {
+      const { actedAs, client } = await connectorFor(connector, { userId: identity.userId, name: identity.name });
+      options?.onCredentials?.(actedAs);
+      return client.call(action.remoteName, params, { idempotencyKey: options?.idempotencyKey });
+    },
   }));
 }
 

@@ -181,14 +181,14 @@ export function JobPage() {
       {job.steps.length === 0 && <p className="muted">No steps have run yet.</p>}
       <ol className="timeline">
         {job.steps.map((step) => (
-          <Step key={step.id} step={step} names={names} dryRun={job.dryRun} ended={job.status === 'completed' || job.status === 'cancelled'} />
+          <Step key={step.id} step={step} names={names} dryRun={job.dryRun} ended={job.status === 'completed' || job.status === 'cancelled'} requester={job.requester.name} />
         ))}
       </ol>
     </>
   );
 }
 
-function Step({ step, names, dryRun, ended }: { step: StepDto; names: ExplainNames; dryRun: boolean; ended: boolean }) {
+function Step({ step, names, dryRun, ended, requester }: { step: StepDto; names: ExplainNames; dryRun: boolean; ended: boolean; requester: string }) {
   // A step still waiting when the job ended, such as the other approval after a rejection on a parallel branch.
   const notNeeded = ended && step.status === 'waiting';
   const facts = [
@@ -261,6 +261,8 @@ function Step({ step, names, dryRun, ended }: { step: StepDto; names: ExplainNam
         </div>
       )}
 
+      {actedAsNote(step.trace, requester) && <p className="muted small">{actedAsNote(step.trace, requester)}</p>}
+
       {step.evidence.length > 0 && (
         <>
           <h3>Evidence</h3>
@@ -320,6 +322,19 @@ function Step({ step, names, dryRun, ended }: { step: StepDto; names: ExplainNam
 }
 
 /** A company value such as "purchase_approval_limit = 1000" reads "Purchase approval limit: 1000". */
+/**
+ * Whose key an action of another system was called with, as recorded in its
+ * trace: the requester's own, so that system shows them as the one who acted,
+ * or the connector's shared credentials.
+ */
+function actedAsNote(trace: unknown, requester: string): string | null {
+  const record = trace as { actedAs?: unknown; items?: { actedAs?: unknown }[] } | null;
+  const used = new Set([record?.actedAs, ...(Array.isArray(record?.items) ? record.items.map((i) => i?.actedAs) : [])].filter((a) => a === 'requester' || a === 'shared'));
+  if (used.size === 0) return null;
+  if (used.size > 1) return 'Done partly with ' + requester + "'s own key and partly with the shared credentials.";
+  return used.has('requester') ? 'Done with ' + requester + "'s own key." : 'Done with the shared credentials.';
+}
+
 /** Attachments an AI step was given but could not read, as recorded in its trace. */
 function unreadFiles(trace: unknown): { filename: string; reason: string }[] {
   const prompt = (trace as { prompt?: { unreadFiles?: unknown } } | null)?.prompt;

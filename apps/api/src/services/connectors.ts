@@ -5,16 +5,18 @@ import {
   McpSettingsSchema,
   sameJson,
   UpdateConnectorSchema,
+  UserKeySchema,
   type ConnectorDto,
+  type ConnectorUserKeyDto,
   type WorkflowDefinition,
 } from '@nodstep/shared';
 import { audit, type Actor } from '../audit';
 import { db, type DbOrTx } from '../db/client';
-import { connectors, actionDefinitions, jobs, workflows, workflowVersions } from '../db/schema';
+import { connectors, connectorUserCredentials, actionDefinitions, jobs, users, workflows, workflowVersions } from '../db/schema';
 import { HttpError } from '../errors';
-import { connectorClient, storedSecrets, type StoredSecrets } from './connector-oauth';
+import { connectorClient, storedSecrets, type StoredSecrets, type StoredUserSecrets } from './connector-oauth';
 import { canTakeFile } from './job-files';
-import { encryptSecrets } from './secrets';
+import { decryptSecrets, encryptSecrets } from './secrets';
 
 type ConnectorRow = typeof connectors.$inferSelect;
 type Use = ConnectorDto['usedBy'];
@@ -63,6 +65,7 @@ export async function listConnectors(): Promise<ConnectorDto[]> {
   const rows = await db.select().from(connectors).orderBy(asc(connectors.createdAt));
   const use = await connectorUse(db);
   const actions = await db.select().from(actionDefinitions).orderBy(asc(actionDefinitions.name));
+  const keys = await userKeys();
   return rows
     .filter((c) => c.type !== 'builtin')
     .map((c) => ({ c, secrets: storedSecrets(c) }))
@@ -83,6 +86,8 @@ export async function listConnectors(): Promise<ConnectorDto[]> {
       lastError: c.lastError,
       filesMayLeave: c.filesMayLeave,
       downloadHosts: c.downloadHosts,
+      userCredentials: c.userCredentials,
+      userKeys: keys.get(c.id) ?? [],
       usedBy: use.get(c.name) ?? { workflows: [], jobs: [] },
       actions: actions
         .filter((t) => t.connectorId === c.id)
@@ -97,6 +102,76 @@ export async function listConnectors(): Promise<ConnectorDto[]> {
           fileParams: t.fileParams,
         })),
     }));
+}
+
+/** People's own keys, keyed by connector id: who, which headers, and who gave them. Never the values. */
+async function userKeys(): Promise<Map<string, ConnectorUserKeyDto[]>> {
+  const rows = await db
+    .select({ key: connectorUserCredentials, name: users.name, email: users.email })
+    .from(connectorUserCredentials)
+    .innerJoin(users, eq(users.id, connectorUserCredentials.userId))
+    .orderBy(asc(users.name));
+  const keys = new Map<string, ConnectorUserKeyDto[]>();
+  for (const { key, name, email } of rows) {
+    const list = keys.get(key.connectorId) ?? keys.set(key.connectorId, []).get(key.connectorId)!;
+    list.push({
+      userId: key.userId,
+      name,
+      email,
+      headerNames: Object.keys(decryptSecrets<StoredUserSecrets>(key.configEncrypted)?.headers ?? {}),
+      setBy: key.setBy,
+      setAt: key.updatedAt.toISOString(),
+    });
+  }
+  return keys;
+}
+
+/**
+ * Give a person their own key for a connector, or replace the one they have.
+ * A job this person requested then calls the system with it, so the system
+ * records them as the one who acted and applies their own permissions there.
+ */
+export async function setUserKey(actor: Actor, connectorId: string, userId: string, input: unknown): Promise<void> {
+  const body = UserKeySchema.parse(input);
+  const [connector] = await db.select().from(connectors).where(eq(connectors.id, connectorId));
+  if (!connector || connector.type === 'builtin') throw new HttpError(404, 'Connector not found.');
+  const [user] = await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.id, userId));
+  if (!user) throw new HttpError(404, 'User not found.');
+  const configEncrypted = encryptSecrets({ headers: body.headers } satisfies StoredUserSecrets);
+  await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({ id: connectorUserCredentials.id })
+      .from(connectorUserCredentials)
+      .where(and(eq(connectorUserCredentials.connectorId, connectorId), eq(connectorUserCredentials.userId, userId)));
+    await tx
+      .insert(connectorUserCredentials)
+      .values({ connectorId, userId, configEncrypted, setBy: actor.email })
+      .onConflictDoUpdate({
+        target: [connectorUserCredentials.connectorId, connectorUserCredentials.userId],
+        set: { configEncrypted, setBy: actor.email, updatedAt: new Date() },
+      });
+    // The audit log records whose key and which headers, never the values.
+    await audit(tx, {
+      actor,
+      action: 'connector.user_key_set',
+      object: 'connector:' + connectorId,
+      detail: { name: connector.name, user: user.email, headers: Object.keys(body.headers), replaced: existing !== undefined },
+    });
+  });
+}
+
+/** Take a person's own key away: jobs they request use the shared credentials again, or stop where the connector needs each person's own key. */
+export async function removeUserKey(actor: Actor, connectorId: string, userId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [connector] = await tx.select({ name: connectors.name }).from(connectors).where(eq(connectors.id, connectorId));
+    const removed = await tx
+      .delete(connectorUserCredentials)
+      .where(and(eq(connectorUserCredentials.connectorId, connectorId), eq(connectorUserCredentials.userId, userId)))
+      .returning({ id: connectorUserCredentials.id });
+    if (!connector || removed.length === 0) throw new HttpError(404, 'This person has no key of their own for this connector.');
+    const [user] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId));
+    await audit(tx, { actor, action: 'connector.user_key_removed', object: 'connector:' + connectorId, detail: { name: connector.name, user: user?.email ?? userId } });
+  });
 }
 
 /**
@@ -257,8 +332,21 @@ export async function updateConnector(actor: Actor, connectorId: string, input: 
   if (body.status !== undefined) set.status = body.status;
   if (body.filesMayLeave !== undefined && body.filesMayLeave !== connector.filesMayLeave) set.filesMayLeave = body.filesMayLeave;
   if (body.downloadHosts !== undefined && !sameJson(body.downloadHosts, connector.downloadHosts)) set.downloadHosts = body.downloadHosts;
+  if (body.userCredentials !== undefined && body.userCredentials !== connector.userCredentials) set.userCredentials = body.userCredentials;
   if (Object.keys(set).length === 0) return;
-  await db.update(connectors).set(set).where(eq(connectors.id, connectorId));
+  // Moved to another server: people's own keys were given for the old one, and are never sent to the new one.
+  const movedServer = set.settings !== undefined && originOf(addressOf(connector.settings)) !== originOf(addressOf(set.settings));
+  const userKeysRemoved = await db.transaction(async (tx) => {
+    await tx.update(connectors).set(set).where(eq(connectors.id, connectorId));
+    if (!movedServer) return [];
+    const gone = await tx
+      .delete(connectorUserCredentials)
+      .where(eq(connectorUserCredentials.connectorId, connectorId))
+      .returning({ userId: connectorUserCredentials.userId });
+    if (gone.length === 0) return [];
+    const people = await tx.select({ email: users.email }).from(users).where(inArray(users.id, gone.map((g) => g.userId)));
+    return people.map((p) => p.email).sort();
+  });
   await audit(db, {
     actor,
     action: 'connector.updated',
@@ -275,6 +363,8 @@ export async function updateConnector(actor: Actor, connectorId: string, input: 
       ...(body.status !== undefined ? { status: body.status } : {}),
       ...(set.filesMayLeave !== undefined ? { filesMayLeave: set.filesMayLeave } : {}),
       ...(set.downloadHosts !== undefined ? { downloadHosts: set.downloadHosts } : {}),
+      ...(set.userCredentials !== undefined ? { userCredentials: set.userCredentials } : {}),
+      ...(userKeysRemoved.length ? { userKeysRemoved } : {}),
     },
   });
   // A change of address, actions or credentials may change what the connector offers.

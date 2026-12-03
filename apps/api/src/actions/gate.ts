@@ -15,6 +15,7 @@ import { StepError, type JobContext } from '../engine/types';
 import { fileParamValue, keepReturnedFiles, withoutReturnedFiles } from '../services/job-files';
 import { hardRulesFor, ruleRef } from '../services/rules';
 import { loadUserPermissions } from '../services/users';
+import type { ActedAs } from '../services/connector-oauth';
 import type { ActionDefinition, ActionIdentity } from './connector';
 import { actionNames } from './builtin';
 import { allActions, findAction } from './registry';
@@ -79,6 +80,8 @@ export interface GateResult {
   result: unknown;
   /** The hard rules that were evaluated for this call. */
   rules: RuleRefDto[];
+  /** For an action of another system that was called: whether it used the requester's own key or the shared credentials. */
+  actedAs?: ActedAs;
 }
 
 async function deny(call: GateCall, reason: string, detail: object): Promise<never> {
@@ -186,8 +189,17 @@ export async function callAction(given: GateCall): Promise<GateResult> {
       ? keepReturnedFiles(answer, { jobId: call.identity.jobId, nodeId: call.nodeId, origin: action.name, connectorId: found.connectorId, requester: { id: call.identity.userId, email: call.identity.email } })
       : Promise.resolve(answer);
 
-  // 5. Execute. Built-in actions act as the platform on the requester's behalf.
-  if (action.repeatable) return { result: await keep(await found.call(sent, call.identity, { nodeId: call.nodeId })), rules: applied };
+  // 5. Execute. Built-in actions act as the platform on the requester's behalf; an action of
+  //    another system with the requester's own key, where they have one.
+  let actedAs: ActedAs | undefined;
+  const onCredentials = (used: ActedAs) => {
+    actedAs = used;
+  };
+  const acted = () => (actedAs ? { actedAs } : {});
+  if (action.repeatable) {
+    const answer = await found.call(sent, call.identity, { nodeId: call.nodeId, onCredentials });
+    return { result: await keep(answer), rules: applied, ...acted() };
+  }
 
   // An effect that must not happen twice is recorded before and after it runs.
   // In a repeated step each item is recorded by itself, so a step run again skips the items already done.
@@ -219,7 +231,7 @@ export async function callAction(given: GateCall): Promise<GateResult> {
     .returning();
   let answer: unknown;
   try {
-    answer = await found.call(sent, call.identity, { idempotencyKey: proposed!.idempotencyKey, nodeId: call.nodeId });
+    answer = await found.call(sent, call.identity, { idempotencyKey: proposed!.idempotencyKey, nodeId: call.nodeId, onCredentials });
     // Recorded as done before any file it returned is looked at: a file that cannot be kept must never make it look undone.
     await db.update(proposedActions).set({ status: 'executed', result: withoutReturnedFiles(answer) }).where(eq(proposedActions.id, proposed!.id));
     // 7. Writes are also recorded in the audit log.
@@ -228,7 +240,7 @@ export async function callAction(given: GateCall): Promise<GateResult> {
         actor: { id: call.identity.userId, email: call.identity.email },
         action: 'action.write_executed',
         object: 'job:' + call.identity.jobId,
-        detail: { action: action.name, node: call.nodeId, ...(call.item === undefined ? {} : { item: call.item }), params: call.params },
+        detail: { action: action.name, node: call.nodeId, ...(call.item === undefined ? {} : { item: call.item }), params: call.params, ...acted() },
       });
     }
   } catch (err) {
@@ -250,7 +262,7 @@ export async function callAction(given: GateCall): Promise<GateResult> {
   try {
     const result = await keep(answer);
     await db.update(proposedActions).set({ result }).where(eq(proposedActions.id, proposed!.id));
-    return { result, rules: applied };
+    return { result, rules: applied, ...acted() };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await db.update(proposedActions).set({ error: 'Done, but its file was not kept: ' + message }).where(eq(proposedActions.id, proposed!.id));

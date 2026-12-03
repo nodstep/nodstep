@@ -5,6 +5,30 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## Unreleased
+
+- **People's own keys for a connector.** On the Connectors page, a system
+  admin can give a person a key of their own for a system, such as their own
+  API key in the ERP. A job that person requests then calls the system with
+  their key instead of the connector's shared credentials, so the system
+  records them as the one who created a sales order, for example, and applies
+  their own permissions there. Nodstep's groups, rules and approvals still
+  come first. Only the person's key is sent: if the system refuses it, the
+  step stops with a message saying whose key it was, and the shared
+  credentials are not tried instead.
+- For each connector, a system admin chooses what happens when the person
+  who asked has no key of their own: use the shared credentials (the
+  default, as before) or stop the step.
+- A job's page says, for each step that called another system, whether it
+  was done with the requester's own key or with the shared credentials. The
+  Users page lists the systems each person has their own key for.
+
+### Upgrading
+
+- The database gains a table for people's own keys, and connectors gain a
+  setting for people without one. Both are created automatically when the
+  new version starts. Nothing changes until a system admin gives someone a key.
+
 ## 0.3.0 (2026-12-02)
 
 - **Email from mail services that do not sign the To line** is now accepted
