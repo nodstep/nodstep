@@ -13,10 +13,13 @@ description into a workflow; AI carries out the steps, and people approve
 whatever the company's rules say they must. Every step is visible and recorded.
 
 [Website](https://nodstep.com) ·
+[Watch the video](https://www.youtube.com/watch?v=01jDar4SzdQ) ·
 [Get started](#get-started) ·
 [Technical guide](docs/technical-guide.md)
 
 **Open source · Self-hosted · Apache 2.0**
+
+[![Watch the Nodstep introduction on YouTube](docs/images/video-thumbnail.jpg)](https://www.youtube.com/watch?v=01jDar4SzdQ)
 
 > **Early release.** Nodstep is under active development. Begin with sample
 > data and test workflows before connecting live business systems.
