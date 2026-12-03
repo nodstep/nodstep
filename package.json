@@ -1,7 +1,7 @@
 {
   "name": "nodstep",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Open-source platform for running business processes with AI and human approvals.",
   "homepage": "https://nodstep.com",
   "repository": {

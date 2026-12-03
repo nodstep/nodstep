@@ -5,7 +5,7 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
-## Unreleased
+## 0.4.0 (2026-12-03)
 
 - **People's own keys for a connector.** On the Connectors page, a system
   admin can give a person a key of their own for a system, such as their own
