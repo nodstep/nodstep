@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { fieldName, nextEdge, readableDate, readsAsAmount, resolveTemplates, templatePaths, writesAfterApproval, type Actor, type ApprovalNode, type NextActionDto, type WorkflowDefinition } from '@nodstep/shared';
+import { actingAsApproverOf, fieldName, nextEdge, readableDate, readsAsAmount, resolveTemplates, templatePaths, writesAfterApproval, type ActsAsYouDto, type Actor, type ApprovalNode, type NextActionDto, type WorkflowDefinition } from '@nodstep/shared';
 import { actionNames } from '../../actions/builtin';
 import { actionCatalogue } from '../../actions/gate';
 import { findAction } from '../../actions/registry';
@@ -17,6 +17,8 @@ export interface ApprovalStepInput {
   show: { label: string; value: unknown }[];
   /** Approve mode: what the steps that change or send something will do once approved. */
   next?: NextActionDto[];
+  /** Approve mode: the steps that will act in another system as the person who approves, with their own key. */
+  actsAsYou?: ActsAsYouDto[];
   editable: Record<string, unknown> | null;
   inputSchema: Record<string, unknown> | null;
   uiOnly: boolean;
@@ -80,6 +82,20 @@ async function nextActions(def: WorkflowDefinition, approvalId: string, context:
 }
 
 /**
+ * The steps that will act as the person who approves this one, and in which
+ * system, so they know before deciding that it will be done as them.
+ */
+async function actingAsYou(def: WorkflowDefinition, approvalId: string): Promise<ActsAsYouDto[]> {
+  return Promise.all(
+    actingAsApproverOf(def, approvalId).map(async (node) => {
+      const named = (node.params as { connector?: unknown }).connector;
+      const system = (await findAction(node.action))?.connectorName ?? (typeof named === 'string' ? named : node.action);
+      return { step: node.name, system };
+    }),
+  );
+}
+
+/**
  * For a step that asks for information: the answers already known, taken
  * from earlier steps' results with the same field names, newest first. The
  * person then fills in only what is missing, instead of typing it all again.
@@ -112,6 +128,7 @@ export const approvalRunner: NodeRunner<ApprovalNode> = {
       title: String(resolveTemplates(node.title, context)).replace(/ {2,}/g, ' ').trim(),
       show: node.show.map((item) => ({ label: item.label, value: shown(item.value, context) })),
       ...(node.mode === 'approve' ? { next: await nextActions(def, node.id, context, !!node.editable) } : {}),
+      ...(node.mode === 'approve' && actingAsApproverOf(def, node.id).length ? { actsAsYou: await actingAsYou(def, node.id) } : {}),
       editable: editable && typeof editable === 'object' && !Array.isArray(editable) ? (editable as Record<string, unknown>) : null,
       inputSchema: node.inputSchema ?? null,
       uiOnly: node.uiOnly ?? false,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { AskResultDto, InboxItemDto } from '@nodstep/shared';
+import { actsAsYouText, type AskResultDto, type InboxItemDto } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
 import { encodeFiles, FilePicker, Fields, fileSize, filesFit, NoAiNote, useAiConnected, usePolling, Value } from '../components';
@@ -245,6 +245,13 @@ function Item({ item, onDone, highlight }: { item: InboxItemDto; onDone: (what?:
           ))}
         </>
       )}
+
+      {/* Before deciding, the approver knows which steps will be done in another system as them. */}
+      {item.actsAsYou?.map((s) => (
+        <p key={s.step} className="callout note">
+          {actsAsYouText(s)}
+        </p>
+      ))}
 
       {item.files && item.files.length > 0 && (
         <>

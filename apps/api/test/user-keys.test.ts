@@ -18,12 +18,14 @@ import { connectors, connectorUserCredentials } from '../src/db/schema';
 import { Engine } from '../src/engine/engine';
 import { MockAdapter } from '../src/model';
 import { signInHeaders } from '../src/services/connector-oauth';
+import { testOutbox } from '../src/mailer';
 import { Client, company, resetDb } from './helpers';
 
 const SHARED = 'Bearer shared-service-account';
 const MEI_KEY = 'Bearer mei-own-key';
+const BOSS_KEY = 'Bearer boss-own-key';
 /** Who the ERP says a key belongs to. Any other key is refused. */
-const OWNERS: Record<string, string> = { [SHARED]: 'nodstep-service', [MEI_KEY]: 'mei' };
+const OWNERS: Record<string, string> = { [SHARED]: 'nodstep-service', [MEI_KEY]: 'mei', [BOSS_KEY]: 'bo' };
 
 let app: FastifyInstance;
 let engine: Engine;
@@ -311,5 +313,105 @@ describe("people's own keys: calls", () => {
     expect(await signInHeaders(row!, { userId: await userId('sam@acme.test'), name: 'Sam' })).toEqual({ Authorization: SHARED });
     await db.update(connectors).set({ userCredentials: 'required' }).where(eq(connectors.id, row!.id));
     await expect(signInHeaders({ ...row!, userCredentials: 'required' }, { userId: await userId('sam@acme.test'), name: 'Sam' })).rejects.toThrow(/Sam has no key of their own/);
+  });
+});
+
+describe('acting as the approver', () => {
+  /** Mei asks; a business manager approves; the next step creates the order in the ERP. */
+  const validated = (actAs: boolean) => ({
+    name: 'Validate',
+    definition: {
+      schemaVersion: 1,
+      start: 'ok',
+      nodes: [
+        { id: 'ok', type: 'approval', name: 'Manager approval', approver: { role: 'business_manager' }, mode: 'approve', title: 'Validate it?' },
+        { id: 'call', type: 'action', name: 'Validate the order', action: 'erp.create_order', params: { customer: '{{trigger.text}}' }, ...(actAs ? { actAs: { approverOf: 'ok' } } : {}) },
+      ],
+      edges: [{ from: 'ok', to: 'call', when: 'approved' }],
+    },
+  });
+
+  async function askAndApprove(workflowId: string): Promise<{ item: InboxItemDto; job: JobDto }> {
+    const started = (await mei.post('/api/jobs', { workflowId, text: 'Bright Stores' })).body as JobSummaryDto;
+    await engine.runUntilIdle();
+    const [item] = (await manager.get('/api/inbox')).body as InboxItemDto[];
+    expect((await manager.post('/api/approvals/' + item!.id + '/decide', { decision: 'approved' })).status).toBe(200);
+    await engine.runUntilIdle();
+    return { item: item!, job: (await mei.get('/api/jobs/' + started.id)).body as JobDto };
+  }
+
+  beforeEach(async () => {
+    await admin.post('/api/connectors', MCP_CONNECTOR());
+    await classify('erp.create_order', 'write');
+    await giveKey('erp', 'mei@acme.test', MEI_KEY);
+  });
+
+  it('acts as the person who approved, with only their key, and tells them before they decide', async () => {
+    await giveKey('erp', 'boss@acme.test', BOSS_KEY);
+    const id = await save(validated(true));
+    seen = [];
+    const { item, job } = await askAndApprove(id);
+
+    expect(item.actsAsYou).toEqual([{ step: 'Validate the order', system: 'erp' }]);
+    const asked = testOutbox.find((m) => [m.to].flat().includes('boss@acme.test') && m.text.includes('Validate it?'));
+    expect(asked?.text).toContain('If you approve, the step "Validate the order" will act in erp as you, with your own key.');
+
+    expect(job.status).toBe('completed');
+    expect(job.steps.at(-1)!.output).toMatchObject({ customer: 'Bright Stores', createdBy: 'bo' });
+    expect(job.steps.at(-1)!.trace).toMatchObject({ actedAs: 'approver', actingFor: { name: 'Bo Boss', email: 'boss@acme.test', approverOf: 'Manager approval' } });
+    expect(new Set(seen)).toEqual(new Set([BOSS_KEY]));
+    expect((await auditLog()).find((e) => e.action === 'action.write_executed')!.detail).toMatchObject({
+      actedAs: 'approver',
+      approver: { name: 'Bo Boss', email: 'boss@acme.test' },
+      approverOf: 'Manager approval',
+    });
+    // The requester is still the one who asked.
+    expect((await auditLog()).find((e) => e.action === 'action.write_executed')!.actor).toBe('mei@acme.test');
+
+    // Without "actAs" the same approval changes nothing: the step acts as the requester.
+    const plain = await save(validated(false));
+    expect((await askAndApprove(plain)).job.steps.at(-1)!.output).toMatchObject({ createdBy: 'mei' });
+  });
+
+  it('stops when the approver has no key, and never uses the shared credentials in their place', async () => {
+    const id = await save(validated(true));
+    seen = [];
+    const { job } = await askAndApprove(id);
+    expect(job.status).toBe('failed');
+    expect(job.error).toBe(
+      'This step acts as Bo Boss, who approved "Manager approval", but they have no key of their own for "erp". The shared account is not used in their place. A system admin can add one under People\'s own keys on the Connectors page; then try the job again.',
+    );
+    expect(seen).toEqual([]);
+    expect(Object.keys(orders)).toEqual([]);
+  });
+
+  it('acts as the same approver when the job is tried again, and stops if they were disabled', async () => {
+    const id = await save(validated(true));
+    const { job } = await askAndApprove(id);
+    expect(job.status).toBe('failed');
+
+    await giveKey('erp', 'boss@acme.test', BOSS_KEY);
+    const boss = await userId('boss@acme.test');
+    await admin.call('PATCH', '/api/users/' + boss, { status: 'disabled' });
+    expect((await mei.post('/api/jobs/' + job.id + '/retry', {})).status).toBe(200);
+    await engine.runUntilIdle();
+    const stopped = (await mei.get('/api/jobs/' + job.id)).body as JobDto;
+    expect(stopped.status).toBe('failed');
+    expect(stopped.error).toMatch(/^This step acts as Bo Boss, who approved "Manager approval", but their account is disabled now/);
+
+    await admin.call('PATCH', '/api/users/' + boss, { status: 'active' });
+    await mei.post('/api/jobs/' + job.id + '/retry', {});
+    await engine.runUntilIdle();
+    const done = (await mei.get('/api/jobs/' + job.id)).body as JobDto;
+    expect(done.status).toBe('completed');
+    expect(done.steps.at(-1)!.output).toMatchObject({ createdBy: 'bo' });
+  });
+
+  it('is refused when saved for an action that uses nobody\'s key', async () => {
+    const file = validated(true);
+    const tell = { id: 'call', type: 'action', name: 'Tell', action: 'notify_internal', params: { to: 'mei@acme.test', subject: 'Done', body: 'Done' }, actAs: { approverOf: 'ok' } };
+    const saved = await admin.post('/api/workflows', { ...file, definition: { ...file.definition, nodes: [file.definition.nodes[0], tell] } });
+    expect(saved.status).not.toBe(201);
+    expect(JSON.stringify(saved.body)).toContain('uses nobody\'s key, so it cannot act as an approver');
   });
 });

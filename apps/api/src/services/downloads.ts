@@ -27,7 +27,7 @@ import { db } from '../db/client';
 import { connectors } from '../db/schema';
 import { StepError } from '../engine/types';
 import { addressKind } from './addresses';
-import { signInHeaders } from './connector-oauth';
+import { signInHeaders, type Requester } from './connector-oauth';
 
 export { addressKind };
 import { keepFiles } from './job-files';
@@ -191,7 +191,7 @@ function nameFromPath(url: URL): string {
 /** Download the file at `url` for a step, under the rules of the connector it names, and keep it with the job. */
 export async function downloadFile(
   params: { url: unknown; connector: unknown; filename?: unknown },
-  owner: { jobId: string; nodeId: string; requester: { id: string; email: string; name?: string } },
+  owner: { jobId: string; nodeId: string; requester: { id: string; email: string; name?: string }; keyOf?: Requester },
 ): Promise<{ files: JobFileHandle[]; from: string }> {
   const [connector] = await db.select().from(connectors).where(eq(connectors.name, String(params.connector ?? '')));
   if (!connector || connector.type === 'builtin') {
@@ -222,9 +222,9 @@ export async function downloadFile(
       throw new StepError('Files from ' + hostKey(url) + ' are downloaded over https only. A system admin can allow plain http for that host on the Connectors page.');
     }
     const addresses = await checkedAddresses(url, allowed);
-    // The connector's credentials go to its own server only, never to another host: the
-    // requester's own key where they have one, otherwise the connector's shared credentials.
-    const headers = allowed.own ? await signInHeaders(connector, { userId: owner.requester.id, name: owner.requester.name ?? owner.requester.email }) : {};
+    // The connector's credentials go to its own server only, never to another host: the own key of
+    // the person the step acts for where they have one, otherwise the connector's shared credentials.
+    const headers = allowed.own ? await signInHeaders(connector, owner.keyOf ?? { userId: owner.requester.id, name: owner.requester.name ?? owner.requester.email }) : {};
     let got: Fetched | null = null;
     for (const [n, pinned] of addresses.entries()) {
       try {

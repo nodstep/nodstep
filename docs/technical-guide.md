@@ -1091,6 +1091,44 @@ People's keys are removed with their connector or their user, and when the
 connector's address moves to another server (as with the shared headers);
 they are kept when the address changes on the same server.
 
+### Acting as the approver
+
+An action step can act as the person who approved an earlier approval step,
+instead of the requester: for example, A asks for a sales order, Nodstep
+creates it as a draft, B approves it, and the step that validates it calls
+the ERP with **B's** own key, so the ERP shows B as the validator. The
+workflow says so on the action node, `"actAs": { "approverOf": "<approval
+id>" }`, or under **Who each step acts as** on the workflow page. Like any
+change, it makes a draft that is approved before it is used.
+
+- **Who:** the person whose decision approved that step in this job (with
+  changes or without). Every attempt of the step uses the same person.
+- **No key of their own:** the step stops, naming them, whatever the
+  connector's setting for people without a key. The shared credentials are
+  never used in their place, since they would hide who approved.
+- **A disabled approver:** if their account is disabled or has expired by
+  the time the step runs, the step stops.
+- **What the approver is told:** the approval request, in Nodstep, by email
+  and in Slack, says "If you approve, the step "…" will act in erp as you,
+  with your own key."
+- **What stays the requester's:** Nodstep's own checks (the groups that may
+  use the action, rules and approvals) are made for the requester as before;
+  only the key sent to the other system changes.
+- **Recorded:** the step's trace has `actedAs: approver` and `actingFor`
+  (the approver's name and the approval step); the job page shows "Done with
+  B's own key (approver of "Manager approval")". The `action.write_executed`
+  audit entry adds `approver` and `approverOf`.
+- "Download a file" follows the same rule.
+- **A test run** asks nobody, so the person testing stands in for the
+  approver.
+
+When a workflow is saved, Nodstep refuses `actAs` unless:
+
+- the action calls another system (an action of a connector, or
+  `download_file`);
+- the step named is an approval step in `approve` mode;
+- every path to the action passes that approval, by its `approved` edge.
+
 ### Classifying actions as read or write
 
 Every action is either **read** (looks something up; changes nothing) or
@@ -1278,6 +1316,7 @@ not read. The output is available as `{{nodes.<id>.output.<field>}}`.
 | `params` | yes | The action's parameters, with templates. |
 | `forEach` | no | Exactly one path to a list from an earlier node, for example `"{{nodes.find.output.lines}}"`. |
 | `outputFields` | no | Keep only these fields of the result in job context (plus any `note` and returned `files`). |
+| `actAs` | no | `{ "approverOf": "<approval id>" }`: call the other system with the own key of the person who approved that step, instead of the requester's. See [Acting as the approver](#acting-as-the-approver). |
 
 With `forEach`, the action is called once per item, in order, with the item at
 `{{item}}` or `{{item.<field>}}` in `params` (which must use it). The list is

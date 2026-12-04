@@ -7,6 +7,19 @@ are called out here.
 
 ## Unreleased
 
+- **A step can act as the approver.** A step that calls another system can
+  use the own key of the person who approved an earlier approval step,
+  instead of the requester's. For example, A asks for a sales order and B
+  approves it: the step that validates the order then acts in the ERP as B,
+  so the ERP shows B as the validator. Choose it under **Who each step acts
+  as** on the workflow page; it makes a draft, approved like any other
+  change.
+- The approval request tells the approver which steps will act as them, in
+  Nodstep, by email and in Slack. If they have no key of their own, the step
+  stops and names them; the shared credentials are never used in their
+  place.
+- The job page says "Done with B's own key (approver of …)", and the audit
+  log names the approver.
 - **Only system admins write workflows and put them into use.** Writing a new
   workflow, asking for a change, editing one by hand (also the AI models of
   its steps), test runs, approving a version, retiring, putting back into use,

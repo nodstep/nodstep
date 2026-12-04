@@ -86,6 +86,15 @@ export const MAX_FOR_EACH = 50;
 /** A "forEach" value: exactly one path to an earlier node's result. */
 const FOR_EACH = /^\{\{\s*nodes\.([a-z][a-z0-9_]*)(\.\w+)*\s*\}\}$/;
 
+/** Whose credentials an action step acts with, when not the requester's. */
+export const ActAsSchema = z
+  .object({
+    /** The id of an earlier approval step in approve mode: the person who approved it. */
+    approverOf: z.string().min(1),
+  })
+  .strict();
+export type ActAs = z.infer<typeof ActAsSchema>;
+
 /**
  * One call to a named action, made by code through the gate. With "forEach",
  * one call for each item of a list an earlier node produced. This is the only
@@ -107,6 +116,13 @@ export const ActionNodeSchema = z
     forEach: z.string().regex(FOR_EACH, 'Give exactly one path to an earlier node, for example "{{nodes.find.output.lines}}".').optional(),
     /** Keep only these fields of the result in job context. */
     outputFields: z.array(z.string()).optional(),
+    /**
+     * Whose own key an action of another system uses. Left out: the requester's (for a scheduled
+     * trigger, its owner). { "approverOf": "<approval id>" }: the person who approved that earlier
+     * approval step, so the other system shows them as the one who acted. They need a key of their
+     * own; without one the step stops, and the shared account is never used in their place.
+     */
+    actAs: ActAsSchema.optional(),
   })
   .strict();
 
@@ -318,6 +334,8 @@ export function resolveTemplates(value: unknown, context: unknown): unknown {
 
 export interface ActionInfo {
   class: 'read' | 'write';
+  /** Calls another system with a person's key: an action of a connector, or "download_file". Only these can act as an approver. */
+  usesKeys?: boolean;
 }
 
 /** Outcomes that an edge may name, per node type. Null: any value. */
@@ -382,6 +400,11 @@ export function writesAfterApproval(def: WorkflowDefinition, approvalId: string,
   return [...seen]
     .map((id) => nodes.get(id)!)
     .filter((n): n is ActionNode => n.type === 'action' && actions[n.action]?.class === 'write');
+}
+
+/** The action steps that act as the person who approves this approval step. */
+export function actingAsApproverOf(def: WorkflowDefinition, approvalId: string): ActionNode[] {
+  return def.nodes.filter((n): n is ActionNode => n.type === 'action' && n.actAs?.approverOf === approvalId);
 }
 
 /**
@@ -566,6 +589,24 @@ export function validateWorkflow(def: WorkflowDefinition, actions?: Record<strin
     if (node.type === 'action' && actions) {
       const action = actions[node.action];
       if (!action) issues.push(`${label}: unknown action "${node.action}".`);
+      else if (node.actAs && !action.usesKeys) {
+        issues.push(`${label}: "${node.action}" uses nobody's key, so it cannot act as an approver. Only actions of another system and "download_file" can. Remove "actAs".`);
+      }
+    }
+
+    // Acting as an approver: the person who approved an earlier approval, on every path to this step.
+    if (node.type === 'action' && node.actAs) {
+      const ref = node.actAs.approverOf;
+      const approval = nodes.get(ref);
+      if (!approval) {
+        issues.push(`${label}: "actAs" names "${ref}", which is not a step of this workflow.`);
+      } else if (approval.type !== 'approval' || approval.mode !== 'approve') {
+        issues.push(`${label}: "actAs" names "${ref}", which is not an approval step that asks for a decision (mode "approve"). A step can only act as the person who approved one.`);
+      } else if (reachableFrom(def.start, (n) => n.id !== ref).has(node.id)) {
+        issues.push(`${label}: it acts as the approver of "${ref}", but it can be reached without passing "${ref}". Every path to it must pass that approval.`);
+      } else if (reachableFrom(def.start, (n, e) => n.id !== ref || e.when === 'rejected' || e.when === 'timeout').has(node.id)) {
+        issues.push(`${label}: it acts as the approver of "${ref}", but it can be reached when "${ref}" is rejected or times out, and then nobody approved it. Reach it only by the "approved" edge.`);
+      }
     }
   }
 
