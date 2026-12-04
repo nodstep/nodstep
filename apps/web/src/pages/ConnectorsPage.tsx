@@ -121,73 +121,81 @@ function Connector({ connector, onChange }: { connector: ConnectorDto; onChange:
         <h2>
           {connector.name} <span className={'badge ' + (connector.status === 'active' ? 'active' : 'disabled')}>{connector.status === 'active' ? 'Active' : 'Disabled'}</span>
         </h2>
-        <div className="actions">
-          <button disabled={busy} onClick={() => setEditing(true)}>
-            Edit
-          </button>
-          {/* A REST connector's actions are described by hand, under Edit; there is nothing to read. */}
-          {connector.type === 'mcp' && (
-            <button disabled={busy} onClick={() => void sync()}>
-              Read actions again
+        {!editing && (
+          <div className="actions">
+            <button disabled={busy} onClick={() => setEditing(true)}>
+              Edit
             </button>
-          )}
-          <button
-            disabled={busy}
-            onClick={() => void run(() => api('PATCH', '/api/connectors/' + connector.id, { status: connector.status === 'active' ? 'disabled' : 'active' }))}
-          >
-            {connector.status === 'active' ? 'Disable' : 'Enable'}
-          </button>
-          <button className="danger" disabled={busy || inUse.length > 0} onClick={() => void remove()}>
-            Delete
-          </button>
-        </div>
+            {/* A REST connector's actions are described by hand, under Edit; there is nothing to read. */}
+            {connector.type === 'mcp' && (
+              <button disabled={busy} onClick={() => void sync()}>
+                Read actions again
+              </button>
+            )}
+            <button
+              disabled={busy}
+              onClick={() => void run(() => api('PATCH', '/api/connectors/' + connector.id, { status: connector.status === 'active' ? 'disabled' : 'active' }))}
+            >
+              {connector.status === 'active' ? 'Disable' : 'Enable'}
+            </button>
+            <button className="danger" disabled={busy || inUse.length > 0} onClick={() => void remove()}>
+              Delete
+            </button>
+          </div>
+        )}
       </div>
-      <p className="muted">
-        {connector.signIn
-          ? 'Signed in at the server' +
-            (connector.signIn.by ? ' by ' + connector.signIn.by : '') +
-            (connector.signIn.at ? ' on ' + formatDate(connector.signIn.at, true) : '') +
-            (connector.signIn.renewsItself ? '; Nodstep renews the sign-in by itself' : '; when the server ends the sign-in, sign in again under Edit')
-          : (connector.oauthClient ? 'Not signed in yet; registered at the sign-in service as client ' + connector.oauthClient.clientId + '. ' : '') +
-            'Credentials: ' + (connector.secretHeaders.length ? connector.secretHeaders.join(', ') + ' (stored encrypted; never shown again)' : 'none')}
-        {connector.lastSyncedAt ? (connector.type === 'mcp' ? ' · actions last read ' : ' · actions last changed ') + formatDate(connector.lastSyncedAt, true) : ''}
-      </p>
-      {connector.lastError && <p className="error">The last attempt to read its actions failed: {connector.lastError}</p>}
-      {inUse.length > 0 && (
+      {/* The form takes the place of the card's details, right under the name, so it opens where Edit was pressed. */}
+      {editing ? (
+        <EditConnector connector={connector} onClose={() => setEditing(false)} onSaved={onChange} />
+      ) : (
+        <>
+        <p className="muted">
+          {connector.signIn
+            ? 'Signed in at the server' +
+              (connector.signIn.by ? ' by ' + connector.signIn.by : '') +
+              (connector.signIn.at ? ' on ' + formatDate(connector.signIn.at, true) : '') +
+              (connector.signIn.renewsItself ? '; Nodstep renews the sign-in by itself' : '; when the server ends the sign-in, sign in again under Edit')
+            : (connector.oauthClient ? 'Not signed in yet; registered at the sign-in service as client ' + connector.oauthClient.clientId + '. ' : '') +
+              'Credentials: ' + (connector.secretHeaders.length ? connector.secretHeaders.join(', ') + ' (stored encrypted; never shown again)' : 'none')}
+          {connector.lastSyncedAt ? (connector.type === 'mcp' ? ' · actions last read ' : ' · actions last changed ') + formatDate(connector.lastSyncedAt, true) : ''}
+        </p>
+        {connector.lastError && <p className="error">The last attempt to read its actions failed: {connector.lastError}</p>}
+        {inUse.length > 0 && (
+          <p className="muted small">
+            Cannot be deleted while {inUse.length > 1 ? inUse.slice(0, -1).join(', ') + ' and ' + inUse.at(-1) : inUse[0]} still {inUse.length > 1 ? 'use' : 'uses'} its actions. Retire or change
+            the workflow, and let its jobs finish, first.
+          </p>
+        )}
+        {error && <p className="error">{error}</p>}
+        <p>
+          {offered.length === 0
+            ? 'No actions yet.'
+            : offered.length + (offered.length === 1 ? ' action: ' : ' actions: ') + count('read') + ' read, ' + count('write') + ' write' + (waiting > 0 ? ', ' + waiting + ' not classified' : '') + '.'}{' '}
+          {connector.actions.length > 0 && <Link to={{ pathname: '/actions', hash: '#connector-' + connector.name }}>See its actions</Link>}
+        </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={connector.filesMayLeave}
+            disabled={busy}
+            onChange={(e) => void run(() => api('PATCH', '/api/connectors/' + connector.id, { filesMayLeave: e.target.checked }))}
+          />{' '}
+          Files from this system may go to other systems and to people outside the company
+        </label>
         <p className="muted small">
-          Cannot be deleted while {inUse.length > 1 ? inUse.slice(0, -1).join(', ') + ' and ' + inUse.at(-1) : inUse[0]} still {inUse.length > 1 ? 'use' : 'uses'} its actions. Retire or change
-          the workflow, and let its jobs finish, first.
+          Some actions return files, such as a PDF. Workflows can always email them to people inside the company and give them back to this system. Tick this
+          only if they may also be uploaded to your other systems, or emailed to customers and suppliers after an approval. Leave it off for systems with
+          private files, such as payroll or HR.
         </p>
+        <DownloadHosts connector={connector} busy={busy} save={(downloadHosts) => run(() => api('PATCH', '/api/connectors/' + connector.id, { downloadHosts }))} />
+        <PeopleKeys connector={connector} busy={busy} run={run} />
+        {waiting > 0 && (
+          <p className="callout note">
+            {waiting} {waiting === 1 ? 'action is' : 'actions are'} waiting to be classified on the Actions page. Until then no workflow can call {waiting === 1 ? 'it' : 'them'}.
+          </p>
+        )}
+        </>
       )}
-      {error && <p className="error">{error}</p>}
-      <p>
-        {offered.length === 0
-          ? 'No actions yet.'
-          : offered.length + (offered.length === 1 ? ' action: ' : ' actions: ') + count('read') + ' read, ' + count('write') + ' write' + (waiting > 0 ? ', ' + waiting + ' not classified' : '') + '.'}{' '}
-        {connector.actions.length > 0 && <Link to={{ pathname: '/actions', hash: '#connector-' + connector.name }}>See its actions</Link>}
-      </p>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={connector.filesMayLeave}
-          disabled={busy}
-          onChange={(e) => void run(() => api('PATCH', '/api/connectors/' + connector.id, { filesMayLeave: e.target.checked }))}
-        />{' '}
-        Files from this system may go to other systems and to people outside the company
-      </label>
-      <p className="muted small">
-        Some actions return files, such as a PDF. Workflows can always email them to people inside the company and give them back to this system. Tick this
-        only if they may also be uploaded to your other systems, or emailed to customers and suppliers after an approval. Leave it off for systems with
-        private files, such as payroll or HR.
-      </p>
-      <DownloadHosts connector={connector} busy={busy} save={(downloadHosts) => run(() => api('PATCH', '/api/connectors/' + connector.id, { downloadHosts }))} />
-      <PeopleKeys connector={connector} busy={busy} run={run} />
-      {waiting > 0 && (
-        <p className="callout note">
-          {waiting} {waiting === 1 ? 'action is' : 'actions are'} waiting to be classified on the Actions page. Until then no workflow can call {waiting === 1 ? 'it' : 'them'}.
-        </p>
-      )}
-      {editing && <EditConnector connector={connector} onClose={() => setEditing(false)} onSaved={onChange} />}
     </section>
   );
 }
@@ -538,7 +546,7 @@ function EditConnector({ connector, onClose, onSaved }: { connector: ConnectorDt
       <h3 className="sub">Edit {connector.name}</h3>
       <label>
         {mcp ? 'Server address' : 'Base address'}
-        <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={mcp ? 'https://erp.example.com/mcp' : 'https://erp.example.com/api'} required />
+        <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={mcp ? 'https://erp.example.com/mcp' : 'https://erp.example.com/api'} required autoFocus />
       </label>
       <p className="muted small">The name cannot be changed: workflows use it to name the actions. The actions keep their class where the address still offers the same ones.</p>
       {mcp && (

@@ -15,6 +15,10 @@ are called out here.
 - A sign-in service that is down, busy or behind a failing proxy no longer
   ends a connector's sign-in. Only a refused renewal ends it; anything else
   is tried again.
+- On the Connectors page, **Edit** opens the form in place of the
+  connector's details, right under its name, with the cursor in the first
+  field. Before, the form opened at the bottom of a long card, often off
+  screen, so pressing Edit seemed to do nothing.
 
 ## 0.5.0 (2026-12-04)
 
