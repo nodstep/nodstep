@@ -281,8 +281,10 @@ cd nodstep
 docker compose up --build
 ```
 
-Open <http://localhost:3000>. To use another port, set `PORT`, for example
-`PORT=8080 docker compose up --build`. No `.env` file is needed.
+When Nodstep is ready, the terminal shows the address to open and the
+[setup code](#first-run-setup-and-the-setup-code). To use another port, set
+`PORT`, for example `PORT=8080 docker compose up --build`. No `.env` file is
+needed.
 
 The Compose file starts four services:
 
@@ -453,15 +455,17 @@ The setup page asks for a **setup code**, so that only the person who installed
 Nodstep can create the first system admin.
 
 - At first start, the server generates a code (four groups of four characters),
-  keeps it in the data folder and writes it to the log. Spaces, hyphens and
+  keeps it in the data folder and, once it is ready, writes it to the log with
+  the address to open. With `docker compose up`, that is the terminal. Spaces, hyphens and
   letter case do not matter when it is typed.
 - `SETUP_CODE` sets a code of your own instead. `SETUP_CODE=off` asks for no
   code; use it only where nobody else can reach the server before setup is
   complete.
 
-To show the code with Docker, run this command, with `/opt/nodstep` replaced
-by the folder Nodstep was installed in. Run from that folder,
-`--project-directory /opt/nodstep` can be left out.
+To show the code again with Docker, for example after `docker compose up -d`,
+run this command, with `/opt/nodstep` replaced by the folder Nodstep was
+installed in. Run from that folder, `--project-directory /opt/nodstep` can be
+left out.
 
 ```bash
 docker compose --project-directory /opt/nodstep logs app | grep -A3 "setup code"

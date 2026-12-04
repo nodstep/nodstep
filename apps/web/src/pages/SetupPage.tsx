@@ -54,9 +54,9 @@ export function SetupPage({ codeRequired, adminCreated, onDone }: { codeRequired
               <input className="code-input" value={code} onChange={(e) => setCode(e.target.value)} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="off" required autoFocus />
             </label>
             <p className="muted small">
-              This shows you are the person who installed Nodstep. It was written to the server's log when Nodstep started. With Docker, run{' '}
-              <code>docker compose logs app</code> and look for "setup code", or open the app container's Logs in Docker Desktop. It works until
-              setting up is finished.
+              This shows you are the person who installed Nodstep. It is shown in the terminal where you ran <code>docker compose up</code>.
+              If you cannot see it there, run <code>docker compose logs app</code> and look for "setup code", or open the app container's Logs in
+              Docker Desktop. It works until setting up is finished.
             </p>
           </>
         )}

@@ -95,19 +95,16 @@ cd nodstep
 docker compose up --build
 ```
 
-Open <http://localhost:3000>. The setup page asks for a setup code, which is
-written to the server log. To show it, run this command, with `/opt/nodstep`
-replaced by the folder Nodstep was cloned into:
+Once Nodstep is running, the terminal shows:
 
-```bash
-docker compose --project-directory /opt/nodstep logs app | grep -A3 "setup code"
+```text
+Open http://localhost:3000 and enter this setup code:
+
+    XXXX-XXXX-XXXX-XXXX
 ```
 
-Without Docker, the code is in the API server's log:
-
-```bash
-sudo journalctl -u nodstep | grep -A3 "setup code"
-```
+If it has scrolled out of sight, run `docker compose logs app` in the same
+folder and look for "setup code".
 
 The setup wizard creates the first administrator and connects the AI model.
 Email can be connected later. To create a first workflow, open **Workflows**,

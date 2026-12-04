@@ -130,7 +130,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     // Whoever sets the installation up must hold the code from the server log.
     if (!setupCodeMatches(body.code)) {
       await audit(db, { actor: null, action: 'setup.code_refused', detail: { email, ip: req.ip } });
-      throw new HttpError(403, 'That setup code is not right. Copy it from the server log, where Nodstep wrote it when it first started.');
+      throw new HttpError(403, 'That setup code is not right. Copy it from the terminal where Nodstep was started, or from the server log.');
     }
     const passwordHash = await hashPassword(body.password);
     const token = await db.transaction(async (tx) => {

@@ -10,17 +10,16 @@ import { ensureDefaultRoles } from './services/users';
 import { allTenants, eachTenant, isMultiTenant } from './tenancy';
 
 await migrateAll(() => ensureDefaultRoles(db));
-// A company that has not been set up yet gets its setup code written to the log.
-await eachTenant(async () => {
-  await refreshSettings();
-  await announceSetupCode();
-});
+await eachTenant(refreshSettings);
 if (isMultiTenant()) {
   console.log('Hosting ' + allTenants().length + ' companies: ' + allTenants().map((t) => t.id + ' (' + t.hosts.join(', ') + ')').join('; '));
 }
 
 const app = await buildApp();
 await app.listen({ port: baseConfig.PORT, host: baseConfig.HOST });
+// Once the address works: a company that has not been set up yet gets its
+// setup code written to the log, last, so it is easy to find.
+await eachTenant(announceSetupCode);
 // In the background: a refused AI key turns the AI off on the screens rather than failing later in a job.
 void eachTenant(checkModelKey, { parallel: true, onError: () => undefined });
 // Once a day: has a newer version of Nodstep been released?
