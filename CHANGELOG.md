@@ -5,7 +5,7 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
-## Unreleased
+## 0.5.0 (2026-12-04)
 
 - **A step can act as the approver.** A step that calls another system can
   use the own key of the person who approved an earlier approval step,
