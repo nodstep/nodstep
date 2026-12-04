@@ -171,7 +171,9 @@ export async function buildApp(): Promise<FastifyInstance> {
     return reply.code(500).send({ error: 'Something went wrong on the server.' });
   });
 
-  app.get('/api/health', async () => ({ ok: true }));
+  // Docker's health check calls this every few seconds; logging each call would
+  // push the setup code and everything else useful out of sight.
+  app.get('/api/health', { logLevel: 'silent' }, async () => ({ ok: true }));
   await app.register(authRoutes);
   await app.register(adminRoutes);
   await app.register(workRoutes);
