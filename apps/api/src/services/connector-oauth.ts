@@ -22,7 +22,7 @@ import {
   startAuthorization,
   type OAuthClientProvider,
 } from '@modelcontextprotocol/sdk/client/auth.js';
-import { OAuthError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import { OAuthError, ServerError, TemporarilyUnavailableError, TooManyRequestsError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import type { AuthorizationServerMetadata, OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { McpSettingsSchema } from '@nodstep/shared';
 import { audit, type Actor } from '../audit';
@@ -43,6 +43,13 @@ export const OAUTH_CALLBACK_PATH = '/api/connectors/oauth/callback';
 const PENDING_MS = 10 * 60_000;
 /** Renew an access token this long before it runs out, so a call never starts with a dying one. */
 const RENEW_EARLY_MS = 60_000;
+/**
+ * Renew a sign-in that has not been renewed for this long, even when nothing
+ * has called the server. Sign-in services end a sign-in whose renewal token
+ * goes unused for a while (from 7 days to months); a daily renewal keeps an
+ * idle connector signed in.
+ */
+export const KEEP_SIGNED_IN_MS = 24 * 60 * 60_000;
 
 export interface StoredOAuth {
   /** The sign-in service the MCP server points to. */
@@ -89,6 +96,17 @@ const hostOf = (url: string): string => {
   }
 };
 
+/**
+ * The address-checked fetch, answering with Node's own Response. The MCP SDK
+ * reads a sign-in service's error only from a Response it recognises; from
+ * undici's it could not tell a refused renewal from a service that is down.
+ */
+const signInFetch = async (input: string | URL, init?: RequestInit): Promise<Response> => {
+  const res = await guardedFetch(input, init);
+  const body = [101, 204, 205, 304].includes(res.status) ? null : await res.arrayBuffer();
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: new Headers([...res.headers]) });
+};
+
 const signInEnded = (name: string): string =>
   'The sign-in for "' + name + '" has ended. A system admin signs in again on the Connectors page.';
 
@@ -104,7 +122,7 @@ export async function beginConnectorSignIn(connectorId: string): Promise<string>
 
   let info;
   try {
-    info = await discoverOAuthServerInfo(url, { fetchFn: guardedFetch });
+    info = await discoverOAuthServerInfo(url, { fetchFn: signInFetch });
   } catch (err) {
     throw new HttpError(400, 'Could not ask ' + host + ' how to sign in: ' + (err instanceof Error ? err.message : String(err)));
   }
@@ -146,7 +164,7 @@ export async function beginConnectorSignIn(connectorId: string): Promise<string>
     }
     try {
       client = await registerClient(info.authorizationServerUrl, {
-        fetchFn: guardedFetch,
+        fetchFn: signInFetch,
         metadata,
         scope,
         clientMetadata: {
@@ -229,7 +247,7 @@ export async function finishConnectorSignIn(actor: Actor, answer: { state?: stri
   let tokens: OAuthTokens;
   try {
     tokens = await exchangeAuthorization(oauth.authorizationServerUrl, {
-      fetchFn: guardedFetch,
+      fetchFn: signInFetch,
       metadata: oauth.metadata,
       clientInformation: oauth.client,
       authorizationCode: answer.code,
@@ -258,11 +276,12 @@ export async function finishConnectorSignIn(actor: Actor, answer: { state?: stri
 
 /**
  * The access token to use now. It is renewed first when it is about to run
- * out, or when `refused` is the token the server has just turned down. One
+ * out, when `refused` is the token the server has just turned down, or when
+ * `renewedBefore` is given and the tokens are older than that time. One
  * renewal at a time per connector: the web server and the worker would
  * otherwise both spend the same renewal token, and one would be signed out.
  */
-async function accessToken(connectorId: string, name: string, refused?: string): Promise<string> {
+async function accessToken(connectorId: string, name: string, when: { refused?: string; renewedBefore?: number } = {}): Promise<string> {
   const result = await db.transaction(async (tx): Promise<{ token: string } | { ended: true }> => {
     const [row] = await tx.select().from(connectors).where(eq(connectors.id, connectorId)).for('update');
     const secrets = row ? storedSecrets(row) : {};
@@ -270,7 +289,12 @@ async function accessToken(connectorId: string, name: string, refused?: string):
     if (!row || !oauth?.tokens) return { ended: true };
     const { tokens } = oauth;
     const runsOutAt = tokens.expires_in !== undefined && oauth.obtainedAt !== undefined ? oauth.obtainedAt + tokens.expires_in * 1000 : null;
-    const renew = refused !== undefined ? tokens.access_token === refused : runsOutAt !== null && runsOutAt - Date.now() < RENEW_EARLY_MS;
+    const renew =
+      when.refused !== undefined
+        ? tokens.access_token === when.refused
+        : (runsOutAt !== null && runsOutAt - Date.now() < RENEW_EARLY_MS) ||
+          // Kept signed in only where there is a renewal token: without one the sign-in lasts as long as its access token.
+          (when.renewedBefore !== undefined && Boolean(tokens.refresh_token) && (oauth.obtainedAt ?? 0) < when.renewedBefore);
     if (!renew) return { token: tokens.access_token };
 
     const end = async (): Promise<{ ended: true }> => {
@@ -285,15 +309,15 @@ async function accessToken(connectorId: string, name: string, refused?: string):
     let renewed: OAuthTokens;
     try {
       renewed = await refreshAuthorization(oauth.authorizationServerUrl, {
-        fetchFn: guardedFetch,
+        fetchFn: signInFetch,
         metadata: oauth.metadata,
         clientInformation: oauth.client,
         refreshToken: tokens.refresh_token,
         resource: oauth.resource ? new URL(oauth.resource) : undefined,
       });
     } catch (err) {
-      // The sign-in service said no: the sign-in is over. Anything else (it is down, the network) may pass.
-      if (err instanceof OAuthError) return end();
+      // The sign-in service said no: the sign-in is over. Anything else (it is down, busy, a proxy error, the network) may pass.
+      if (err instanceof OAuthError && !(err instanceof ServerError || err instanceof TemporarilyUnavailableError || err instanceof TooManyRequestsError)) return end();
       throw err;
     }
     const kept: OAuthTokens = { ...renewed, refresh_token: renewed.refresh_token ?? tokens.refresh_token };
@@ -306,6 +330,31 @@ async function accessToken(connectorId: string, name: string, refused?: string):
   // Trying again would not help: a person has to sign in.
   if ('ended' in result) throw new StepError(signInEnded(name));
   return result.token;
+}
+
+/**
+ * Keep idle sign-ins alive: renew each connector's sign-in that has not been
+ * renewed for a day, whether or not anything has called its server. Run by
+ * the worker. A sign-in the service refuses to renew ends here, as it would
+ * on the next call, so the Connectors page says so before a step fails. A
+ * service that cannot be reached is tried again on the next run.
+ */
+export async function keepSignInsAlive(now = Date.now()): Promise<{ renewed: string[]; ended: string[]; failed: string[] }> {
+  const outcome = { renewed: [] as string[], ended: [] as string[], failed: [] as string[] };
+  const renewedBefore = now - KEEP_SIGNED_IN_MS;
+  for (const row of await db.select().from(connectors).where(eq(connectors.type, 'mcp'))) {
+    const oauth = storedSecrets(row).oauth;
+    if (!oauth?.tokens?.refresh_token || (oauth.obtainedAt ?? 0) >= renewedBefore) continue;
+    try {
+      await accessToken(row.id, row.name, { renewedBefore });
+      outcome.renewed.push(row.name);
+    } catch (err) {
+      // Only the sign-in ending counts as ended: a blocked address, for one, is also a StepError.
+      if (err instanceof StepError && err.message === signInEnded(row.name)) outcome.ended.push(row.name);
+      else outcome.failed.push(row.name + ' (' + (err instanceof Error ? err.message : String(err)) + ')');
+    }
+  }
+  return outcome;
 }
 
 /* ---------- A person's own credentials ---------- */
@@ -425,7 +474,7 @@ export function connectorClient(row: Pick<ConnectorRow, 'id' | 'name' | 'type' |
       return await use(withToken(token));
     } catch (err) {
       if (!refusedToken(err)) throw err;
-      return use(withToken(await accessToken(row.id, row.name, token)));
+      return use(withToken(await accessToken(row.id, row.name, { refused: token })));
     }
   };
   return {

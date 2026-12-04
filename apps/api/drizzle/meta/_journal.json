@@ -29,6 +29,13 @@
       "when": 1796369588797,
       "tag": "0003_admin_only_authoring",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796396889303,
+      "tag": "0004_invited_at",
+      "breakpoints": true
     }
   ]
 }

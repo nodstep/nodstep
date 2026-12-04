@@ -5,6 +5,21 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## Unreleased
+
+- **Connector sign-ins stay signed in while idle.** The worker renews a
+  sign-in at a server's own sign-in page once a day, even when no job has
+  called that server. Sign-in services end a sign-in whose renewal goes
+  unused for a while (for example 30 days), so before this a connector
+  that sat idle had to be signed in again.
+- A sign-in service that is down, busy or behind a failing proxy no longer
+  ends a connector's sign-in. Only a refused renewal ends it; anything else
+  is tried again.
+- On the Connectors page, **Edit** opens the form in place of the
+  connector's details, right under its name, with the cursor in the first
+  field. Before, the form opened at the bottom of a long card, often off
+  screen, so pressing Edit seemed to do nothing.
+
 ## 0.5.0 (2026-12-04)
 
 - **A step can act as the approver.** A step that calls another system can

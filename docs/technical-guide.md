@@ -1040,8 +1040,13 @@ system can recognise a repeat.
 | Method | Use |
 | --- | --- |
 | Header credentials | Header names and values (for example `Authorization: Bearer ...` or an API key header), sent with every call. Stored encrypted; only the header names are shown again. |
-| OAuth sign-in (MCP only) | **Sign in at the server**: Nodstep discovers the server's sign-in service, registers itself there, and sends the admin's browser to the sign-in page. Afterwards Nodstep acts at that server as the person who signed in, and renews the access token by itself where the server allows it. A started sign-in must complete within 10 minutes. |
+| OAuth sign-in (MCP only) | **Sign in at the server**: Nodstep discovers the server's sign-in service, registers itself there, and sends the admin's browser to the sign-in page. Afterwards Nodstep acts at that server as the person who signed in, and renews the access token by itself where the server allows it. The worker also renews a sign-in nothing has used for a day, so it does not end while the connector is idle. A started sign-in must complete within 10 minutes. |
 | OAuth client registered by hand | For sign-in services that do not allow automatic registration: register an application at the service, enter its client ID and secret on the connector, and give the service the return address shown on the Connectors page (`<APP_URL>/api/connectors/oauth/callback`). |
+
+A sign-in ends only when the sign-in service refuses to renew it, for
+example after an admin there revoked it. The Connectors page then says so,
+and a system admin signs in again. A service that is down, busy or behind a
+failing proxy does not end it: the renewal is tried again later.
 
 Changing a connector's address ends its OAuth sign-in; moving it to another
 server also clears its header credentials and hand-registered client, so they

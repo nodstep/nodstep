@@ -14,6 +14,7 @@ import { db, pool } from '../src/db/client';
 import { connectors } from '../src/db/schema';
 import type { ActionIdentity } from '../src/actions/connector';
 import { findAction } from '../src/actions/registry';
+import { KEEP_SIGNED_IN_MS, keepSignInsAlive } from '../src/services/connector-oauth';
 import { Client, company, resetDb } from './helpers';
 
 let app: FastifyInstance;
@@ -33,6 +34,8 @@ let offerSignIn: boolean;
 let offerRegistration: boolean;
 /** Seconds an access token is said to last. */
 let lifetime: number;
+/** The token address answers as a proxy does when the service behind it is down. */
+let tokenDown: boolean;
 
 const readText = async (req: IncomingMessage): Promise<string> => {
   const chunks: Buffer[] = [];
@@ -78,6 +81,7 @@ beforeAll(async () => {
     if (url.pathname === '/token' && req.method === 'POST') {
       const form = new URLSearchParams(await readText(req));
       tokenRequests.push(form);
+      if (tokenDown) return void res.writeHead(502, { 'content-type': 'text/html' }).end('<html><body>Bad Gateway</body></html>');
       // A client registered by hand must show its secret.
       if (form.get('client_id') === 'by-hand' && form.get('client_secret') !== 'shh') return send(401, { error: 'invalid_client' });
       if (form.get('grant_type') === 'authorization_code') {
@@ -134,6 +138,7 @@ beforeEach(async () => {
   offerSignIn = true;
   offerRegistration = true;
   lifetime = 3600;
+  tokenDown = false;
 });
 
 /** Nobody in particular: a connector acts as whoever signed in, not as the job's requester. */
@@ -238,6 +243,49 @@ describe('signing in to an MCP server on its own sign-in page', () => {
     expect((await answer(admin, { code: 'good-code', state: page.searchParams.get('state')! })).get('signed_in')).toBe('erp');
     expect(registrations).toHaveLength(1);
     expect((await list()).lastError).toBeNull();
+  });
+
+  it('keeps an idle sign-in alive by renewing it once a day', async () => {
+    await signIn();
+    const last = issued;
+    // Just signed in: nothing to do yet.
+    expect(await keepSignInsAlive()).toEqual({ renewed: [], ended: [], failed: [] });
+    expect(issued).toBe(last);
+
+    // A day on, with nothing having called the server: renewed with the last renewal token.
+    const dayLater = Date.now() + KEEP_SIGNED_IN_MS + 1000;
+    expect(await keepSignInsAlive(dayLater)).toEqual({ renewed: ['erp'], ended: [], failed: [] });
+    expect(tokenRequests.at(-1)!.get('grant_type')).toBe('refresh_token');
+    expect(tokenRequests.at(-1)!.get('refresh_token')).toBe('rt-' + last);
+    expect(issued).toBe(last + 1);
+    // The calls go on with the new tokens.
+    const whoami = await findAction('erp.whoami');
+    expect(await whoami!.call({}, WHO, {})).toMatchObject({ token: 'at-' + (last + 1) });
+    expect((await list()).signIn).not.toBeNull();
+  });
+
+  it('stays signed in while the sign-in service is down, and says so when it refuses to renew', async () => {
+    await signIn();
+    const dayLater = Date.now() + KEEP_SIGNED_IN_MS + 1000;
+
+    // A proxy error is not a refusal: the sign-in stays, and is tried again on the next run.
+    tokenDown = true;
+    const down = await keepSignInsAlive(dayLater);
+    expect(down.renewed).toEqual([]);
+    expect(down.ended).toEqual([]);
+    expect(down.failed).toHaveLength(1);
+    expect(down.failed[0]).toMatch(/^erp \(HTTP 502/);
+    let connector = await list();
+    expect(connector.signIn).not.toBeNull();
+    expect(connector.lastError).toBeNull();
+
+    // The service refuses the renewal token: the sign-in ends now, rather than at the next step.
+    tokenDown = false;
+    refreshTokens.clear();
+    expect(await keepSignInsAlive(dayLater)).toEqual({ renewed: [], ended: ['erp'], failed: [] });
+    connector = await list();
+    expect(connector.signIn).toBeNull();
+    expect(connector.lastError).toBe('The sign-in for "erp" has ended. A system admin signs in again on the Connectors page.');
   });
 
   it('refuses an answer that does not belong to a sign-in started here', async () => {

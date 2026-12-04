@@ -95,6 +95,7 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
     managerId: u.managerId,
     roles: roleRows.filter((r) => r.userId === u.id).map((r) => ({ id: r.id, name: r.name })),
     hasPassword: u.passwordHash !== null,
+    invited: u.invitedAt !== null,
     slackName: u.slackUserId ? (u.slackName ?? u.slackUserId) : null,
     ownKeys: keyRows.filter((k) => k.userId === u.id).map((k) => k.connector),
   }));
@@ -184,17 +185,23 @@ export async function systemAdminEmails(dbOrTx: DbOrTx): Promise<string[]> {
  */
 export async function notifyRoleChange(
   dbOrTx: DbOrTx,
-  change: { actorEmail: string; userEmail: string; before: string[]; after: string[]; invited?: boolean },
+  change: { actorEmail: string; userEmail: string; before: string[]; after: string[]; added?: { invited: boolean } },
 ): Promise<void> {
   const admins = await systemAdminEmails(dbOrTx);
   if (admins.length === 0) return;
   const names = (list: string[]) => (list.length ? list.map(roleLabel).join(', ') : 'none');
-  const what = change.invited
-    ? [`${change.actorEmail} invited ${change.userEmail}.`, '', `Access: ${names(change.after)}`]
+  const what = change.added
+    ? [
+        change.added.invited
+          ? `${change.actorEmail} invited ${change.userEmail}.`
+          : `${change.actorEmail} added ${change.userEmail}, without sending them an invitation yet.`,
+        '',
+        `Access: ${names(change.after)}`,
+      ]
     : [`${change.actorEmail} changed what ${change.userEmail} may do.`, '', `Before: ${names(change.before)}`, `After: ${names(change.after)}`];
   await sendMail({
     to: admins,
-    subject: change.invited ? `User invited: ${change.userEmail}` : `Access changed: ${change.userEmail}`,
+    subject: !change.added ? `Access changed: ${change.userEmail}` : change.added.invited ? `User invited: ${change.userEmail}` : `User added: ${change.userEmail}`,
     text: [
       ...what,
       '',

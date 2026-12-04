@@ -125,6 +125,32 @@ describe('invitations', () => {
     expect(text('mei@acme.test')).toContain('To ask for something, email the AI at ai@acme.test, or sign in and use Ask the AI.');
     expect(text('sam@gmail.test')).toContain('To ask for something, sign in and use Ask the AI.');
   });
+
+  it('adds a user without telling them, until a system admin sends the invitation', async () => {
+    const { admin, roles } = await setUpAdmin();
+    testOutbox.length = 0;
+    const mei = await invite(admin, 'mei@acme.test', [roles.staff!], { sendInvitation: false });
+    expect(mei).toMatchObject({ invited: false, hasPassword: false, status: 'active' });
+
+    // Nothing reaches Mei; the system admins are still told someone was added.
+    expect(testOutbox.filter((m) => m.to === 'mei@acme.test')).toHaveLength(0);
+    const notice = testOutbox.find((m) => m.subject === 'User added: mei@acme.test')!;
+    expect(notice.text).toContain('added mei@acme.test, without sending them an invitation yet.');
+    expect(await auditActions(admin)).toContain('user.added');
+
+    // The first invitation is sent from the user list, and then counts as sent.
+    const sent = await admin.post(`/api/users/${mei.id}/resend-invitation`);
+    expect(sent.status).toBe(200);
+    expect(testOutbox.find((m) => m.to === 'mei@acme.test')!.subject).toBe('You have been invited to Nodstep');
+    expect(await auditActions(admin)).toContain('user.invitation_sent');
+    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.id === mei.id)!.invited).toBe(true);
+
+    // Users invited the usual way count as invited at once, and so does a copied link.
+    expect((await invite(admin, 'sam@acme.test', [roles.staff!])).invited).toBe(true);
+    const lee = await invite(admin, 'lee@acme.test', [roles.staff!], { sendInvitation: false });
+    expect((await admin.post(`/api/users/${lee.id}/invitation-link`)).status).toBe(200);
+    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.id === lee.id)!.invited).toBe(true);
+  });
 });
 
 describe('passwords', () => {

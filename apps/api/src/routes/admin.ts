@@ -39,6 +39,8 @@ const CreateUserBody = z
     isAdmin: z.boolean().default(false),
     managerId: z.string().uuid().nullable().optional(),
     expiresAt: Expiry.optional(),
+    /** False adds them without telling them, for example while Nodstep is still being set up. */
+    sendInvitation: z.boolean().default(true),
   })
   .refine((b) => b.roleIds.length > 0 || b.isAdmin, { message: 'Choose at least one group, or make the user a system admin.' });
 
@@ -78,6 +80,11 @@ async function invitationMail(dbOrTx: DbOrTx, invitedBy: string, user: { id: str
     subject: 'You have been invited to Nodstep',
     text: [`Hello ${user.name},`, '', ...how, '', await howToAsk(user.email)].join('\n'),
   };
+}
+
+/** The first invitation, emailed or as a link, is when someone stops being held back. */
+async function markInvited(dbOrTx: DbOrTx, user: typeof users.$inferSelect): Promise<void> {
+  if (!user.invitedAt) await dbOrTx.update(users).set({ invitedAt: new Date() }).where(eq(users.id, user.id));
 }
 
 /** Only someone who has not chosen a password, and may still sign in, can be invited again. */
@@ -149,7 +156,11 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     return listUsers(db);
   });
 
-  /** Invite a user. They receive a link by email to choose their password. */
+  /**
+   * Add a user. Unless the admin holds it back, they receive a link by email
+   * to choose their password. A user who was not invited can still email the
+   * AI; they are invited later with Send invitation.
+   */
   app.post('/api/users', async (req, reply): Promise<UserDto> => {
     const auth = await requireSystemAdmin(req);
     const body = CreateUserBody.parse(req.body);
@@ -162,13 +173,20 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       await checkManager(tx, body.managerId, null);
       const [user] = await tx
         .insert(users)
-        .values({ email, name: body.name, isAdmin: body.isAdmin, managerId: body.managerId ?? null, expiresAt: body.expiresAt ? new Date(body.expiresAt) : null })
+        .values({
+          email,
+          name: body.name,
+          isAdmin: body.isAdmin,
+          managerId: body.managerId ?? null,
+          expiresAt: body.expiresAt ? new Date(body.expiresAt) : null,
+          invitedAt: body.sendInvitation ? new Date() : null,
+        })
         .returning();
       if (!user) throw new Error('Insert returned no user');
       const change = await setUserRoles(tx, user.id, body.roleIds);
       await audit(tx, {
         actor: auth.user,
-        action: 'user.invited',
+        action: body.sendInvitation ? 'user.invited' : 'user.added',
         object: `user:${user.id}`,
         detail: { email, name: body.name, groups: change.after, systemAdmin: body.isAdmin, expiresAt: body.expiresAt ?? null },
       });
@@ -176,11 +194,13 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     });
 
     const logError = (what: string) => (err: unknown) => req.log.error({ err }, what);
-    await sendMailSafely(
-      await invitationMail(db, auth.user.name, { id: userId, name: body.name, email }),
-      logError('Could not send the invitation email'),
-    );
-    await notifyRoleChange(db, { actorEmail: auth.user.email, userEmail: email, before: [], after, invited: true }).catch(
+    if (body.sendInvitation) {
+      await sendMailSafely(
+        await invitationMail(db, auth.user.name, { id: userId, name: body.name, email }),
+        logError('Could not send the invitation email'),
+      );
+    }
+    await notifyRoleChange(db, { actorEmail: auth.user.email, userEmail: email, before: [], after, added: { invited: body.sendInvitation } }).catch(
       logError('Could not send the role-change notice'),
     );
 
@@ -204,6 +224,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     const link = await db.transaction(async (tx) => {
       await tx.update(loginTokens).set({ usedAt: new Date() }).where(and(eq(loginTokens.userId, id), isNull(loginTokens.usedAt)));
       const created = await createLoginLink(tx, id, ttl);
+      await markInvited(tx, user);
       await audit(tx, { actor: auth.user, action: 'user.invitation_link_created', object: `user:${id}`, detail: { email: user.email } });
       return created;
     });
@@ -211,8 +232,9 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * Email the invitation again to someone who has not chosen a password yet,
-   * such as when the first one did not arrive. Earlier links for that person
+   * Email the invitation to someone who has not chosen a password yet: the
+   * first one for someone added without it, or again when the first one did
+   * not arrive. Earlier links for that person
    * stop working, so only the one in this email is live. A mail server that
    * refuses the message is reported, so the admin knows to pass the link on
    * another way.
@@ -225,7 +247,8 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     assertInvitable(user);
     const mail = await db.transaction(async (tx) => {
       await tx.update(loginTokens).set({ usedAt: new Date() }).where(and(eq(loginTokens.userId, id), isNull(loginTokens.usedAt)));
-      await audit(tx, { actor: auth.user, action: 'user.invitation_resent', object: `user:${id}`, detail: { email: user.email } });
+      const action = user.invitedAt ? 'user.invitation_resent' : 'user.invitation_sent';
+      await audit(tx, { actor: auth.user, action, object: `user:${id}`, detail: { email: user.email } });
       return invitationMail(tx, auth.user.name, user);
     });
     try {
@@ -234,6 +257,8 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       req.log.error({ err }, 'Could not resend the invitation email');
       throw new HttpError(502, 'The invitation could not be sent. ' + (err instanceof Error ? err.message : String(err)) + ' You can use Copy invitation link to pass it on yourself.');
     }
+    // Only once it has gone: an invitation the mail server refused leaves them not invited yet.
+    await markInvited(db, user);
     return { sentTo: user.email };
   });
 
