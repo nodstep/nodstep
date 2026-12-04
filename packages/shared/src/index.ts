@@ -345,9 +345,7 @@ export interface WorkflowDto extends WorkflowSummaryDto {
   checks: string[];
   /** How many real jobs were run with it. Test runs are not counted. While there are any, it cannot be deleted, only retired. */
   jobs: number;
-  /** The company asks for a version to be approved by someone other than the person who wrote it. */
-  separateApprover: boolean;
-  /** Whether the signed-in user may approve the waiting draft: they are a system admin, and did not write the draft if that matters. */
+  /** Whether the signed-in user may approve the waiting draft: they are a system admin. */
   mayApproveDraft: boolean;
 }
 

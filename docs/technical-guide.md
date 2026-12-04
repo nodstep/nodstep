@@ -114,15 +114,12 @@ definition.
 
 - **Approving a draft** makes it the active version. Only a system admin may
   do it, as only system admins write, test, retire and delete workflows and
-  set up their triggers. When **Admin → Settings → Workflows** requires a
-  second person (`WORKFLOW_SEPARATE_APPROVER=on`), the author of a draft
-  cannot approve it: another system admin must.
+  set up their triggers. The author of a draft may approve it.
 - **Drafts written by AI** (from **Workflows → New workflow**, or a change
   request in plain words) and manual edits in the web UI are always saved as
   drafts.
-- **JSON imports** through `POST /api/workflows` become active at once, or a
-  draft when a second approver is required. `pnpm workflow:load` always
-  activates the version it loads.
+- **JSON imports** through `POST /api/workflows` become active at once.
+  `pnpm workflow:load` also activates the version it loads.
 - **Retiring** a workflow stops new jobs and pauses its triggers. Running jobs
   finish on their version and nothing is deleted. Putting it back into use
   reactivates the same version; its triggers stay paused until turned on
@@ -743,7 +740,6 @@ overrides a variable; a dash means environment only.
 
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
-| `WORKFLOW_SEPARATE_APPROVER` | `off` | Workflows | `on`: a version must be approved by someone other than its author. |
 | `FILE_MAX_MB` | `25` | Files | Largest single file (1 to 100 MB) a job keeps from another system. |
 | `JOB_FILES_MAX_MB` | `100` | Files | All such files of one job together (1 to 500 MB). |
 | `JOB_FILES_KEEP_DAYS` | `0` | Files | Days after a job finishes when the contents of those files are removed (0 keeps them; at most 3650). |
@@ -1650,8 +1646,8 @@ Rules for settings:
 - **Company identity** variables are never taken from the shared environment;
   a company that does not set them has none: `DATABASE_URL`, `APP_URL`,
   `MAIL_FROM`, the `IMAP_*` connection, `COMPANY_EMAIL_DOMAINS`,
-  `COMPANY_EMAIL_ADDRESSES`, `OUTSIDE_EMAIL`, `WORKFLOW_SEPARATE_APPROVER`,
-  `FILE_MAX_MB`, `JOB_FILES_MAX_MB`, `JOB_FILES_KEEP_DAYS`,
+  `COMPANY_EMAIL_ADDRESSES`, `OUTSIDE_EMAIL`, `FILE_MAX_MB`,
+  `JOB_FILES_MAX_MB`, `JOB_FILES_KEEP_DAYS`,
   `TRUSTED_AUTHSERV_ID`, `SENDER_CHECK`, `SETUP_CODE` and the `SLACK_*`
   variables.
 - Everything else, such as an AI key or `CONNECTOR_SECRET_KEY`, comes from the
@@ -1809,7 +1805,6 @@ pages.
 - [ ] Review group permissions, especially `actions.write` and
       `workflows.approve`, and who is a system admin: system admins also
       write workflows, put them into use and approve rules.
-- [ ] Consider requiring a second person to approve workflow versions.
 - [ ] Run the application with a database role that does not own the
       `audit_log` table and has only `INSERT` and `SELECT` on it. The
       append-only triggers can be disabled by the table's owner; a role that

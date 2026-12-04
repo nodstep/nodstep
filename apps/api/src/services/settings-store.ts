@@ -11,8 +11,9 @@ import { db, type DbOrTx } from '../db/client';
 import { settings } from '../db/schema';
 import { tenantKey } from '../tenancy';
 
-export type Section = 'general' | 'model' | 'email' | 'workflows' | 'files' | 'slack' | 'updates';
-export const SECTIONS: Section[] = ['general', 'model', 'email', 'workflows', 'files', 'slack', 'updates'];
+// An older version also stored 'workflows' (whether a second admin approves each version). That row is no longer read.
+export type Section = 'general' | 'model' | 'email' | 'files' | 'slack' | 'updates';
+export const SECTIONS: Section[] = ['general', 'model', 'email', 'files', 'slack', 'updates'];
 
 /** How each section's stored value becomes settings. Registered by the module that owns the section. */
 const builders = new Map<Section, (value: unknown) => Partial<Settings>>();

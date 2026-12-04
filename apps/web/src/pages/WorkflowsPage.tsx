@@ -320,7 +320,6 @@ export function WorkflowPage() {
           )}
           <p className="muted">
             Nothing uses this version until it is approved. You can test it first, below.
-            {!workflow.mayApproveDraft && ' You wrote this version, and your company asks for another system admin to approve it.'}
           </p>
           <div className="actions">
             <button className="primary" disabled={busy !== '' || !workflow.mayApproveDraft} onClick={() => void decide('activate')}>
