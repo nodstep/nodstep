@@ -74,7 +74,7 @@ const EVENTS: Record<string, string> = {
   'trigger.failed': 'A trigger could not start a job',
   'trigger.fired': 'A trigger started a job',
   'trigger.updated': 'Changed a trigger',
-  'user.expired': 'An invitation expired',
+  'user.expired': "A user's access expired",
   'user.added': 'Added a user without inviting them yet',
   'user.invited': 'Invited a user',
   'user.invitation_sent': 'Sent an invitation',
