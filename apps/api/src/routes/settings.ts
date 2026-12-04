@@ -6,7 +6,7 @@ import { availableProviders, currentDefaultModel, tierModels } from '../model';
 import { currentModelList, fetchModelList, getSettings, resetSection, saveFileSettings, saveGeneral, saveModel, saveUpdateSettings, testModel } from '../services/settings';
 import { updateStatus } from '../services/updates';
 
-const SectionParam = z.object({ section: z.enum(['general', 'model', 'workflows', 'files', 'updates']) });
+const SectionParam = z.object({ section: z.enum(['general', 'model', 'files', 'updates']) });
 
 /** The address the admin's browser is at, as the browser itself reports it. */
 const originOf = (req: FastifyRequest): string | undefined => (typeof req.headers.origin === 'string' ? req.headers.origin : undefined);
