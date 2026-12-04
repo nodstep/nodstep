@@ -91,7 +91,9 @@ export function fromOwnPage(req: FastifyRequest): boolean {
 }
 
 export async function buildApp(): Promise<FastifyInstance> {
-  const app = Fastify({ logger: !isTest, trustProxy: proxyTrust(baseConfig.TRUST_PROXY) });
+  // The log is written through process.stdout, like console.log, so that lines
+  // keep their order: the setup code is printed after "Server listening".
+  const app = Fastify({ logger: isTest ? false : { stream: process.stdout }, trustProxy: proxyTrust(baseConfig.TRUST_PROXY) });
 
   await app.register(cookie);
   // Limits apply only to routes that opt in (sign-in and setup).

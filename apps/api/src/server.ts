@@ -18,14 +18,7 @@ if (isMultiTenant()) {
 const app = await buildApp();
 await app.listen({ port: baseConfig.PORT, host: baseConfig.HOST });
 // Once the address works: a company that has not been set up yet gets its
-// setup code written to the log, last, so it is easy to find. The server's
-// own "listening" lines are written in the background, one per network
-// address; wait for them first, or one can land after the code.
-await new Promise<void>((resolve) => {
-  const log = app.log as { flush?: (done: () => void) => void };
-  if (log.flush) log.flush(() => resolve());
-  else resolve();
-});
+// setup code written to the log, last, so it is easy to find.
 await eachTenant(announceSetupCode);
 // In the background: a refused AI key turns the AI off on the screens rather than failing later in a job.
 void eachTenant(checkModelKey, { parallel: true, onError: () => undefined });
