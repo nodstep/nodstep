@@ -349,7 +349,8 @@ export async function keepSignInsAlive(now = Date.now()): Promise<{ renewed: str
       await accessToken(row.id, row.name, { renewedBefore });
       outcome.renewed.push(row.name);
     } catch (err) {
-      if (err instanceof StepError) outcome.ended.push(row.name);
+      // Only the sign-in ending counts as ended: a blocked address, for one, is also a StepError.
+      if (err instanceof StepError && err.message === signInEnded(row.name)) outcome.ended.push(row.name);
       else outcome.failed.push(row.name + ' (' + (err instanceof Error ? err.message : String(err)) + ')');
     }
   }
