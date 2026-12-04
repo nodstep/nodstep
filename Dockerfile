@@ -1,5 +1,10 @@
 # One image for both the API and the worker.
-FROM node:22-alpine AS build
+#
+# The build stage runs on the machine doing the build, even when the image is
+# for another processor (the release publishes amd64 and arm64): its output is
+# plain JavaScript. This holds only while no dependency ships compiled native
+# code; if one ever does, drop "--platform=$BUILDPLATFORM".
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 RUN corepack enable
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
