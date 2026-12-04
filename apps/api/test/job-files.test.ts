@@ -170,7 +170,7 @@ function labelsWorkflow(email: object, approval = false) {
 }
 
 async function start(definition: object, text = 'RC2611-0042'): Promise<string> {
-  const saved = await manager.post('/api/workflows', definition);
+  const saved = await admin.post('/api/workflows', definition);
   expect(saved.status, JSON.stringify(saved.body)).toBe(201);
   const started = (await mei.post('/api/jobs', { workflowId: saved.body.id, text })).body as JobSummaryDto;
   await engine.runUntilIdle();

@@ -101,7 +101,7 @@ describe('changing your own email address', () => {
   });
 
   it('refuses while workflow steps name the person by address', async () => {
-    const res = await manager.post('/api/workflows', {
+    const res = await admin.post('/api/workflows', {
       name: 'Expense claim',
       description: 'Approved by Mei.',
       definition: {
@@ -113,7 +113,7 @@ describe('changing your own email address', () => {
     });
     expect(res.status).toBe(201);
     expect((await mei.post('/api/me/email', { email: 'new@acme.test', current: PASSWORD })).body).toMatchObject({
-      error: 'The steps of these workflows name you by email address: Expense claim. Ask someone who may edit workflows to change those steps first.',
+      error: 'The steps of these workflows name you by email address: Expense claim. Ask a system admin to change those steps first.',
     });
     expect((await admin.patch('/api/users/' + (await userId('mei@acme.test')), { email: 'new@acme.test' })).status).toBe(409);
   });

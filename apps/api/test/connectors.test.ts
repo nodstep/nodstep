@@ -187,7 +187,7 @@ const workflow = (name: string, action: string, params: object, approval: boolea
 });
 
 async function run(definition: object, text = 'SO-1') {
-  const saved = await manager.post('/api/workflows', definition);
+  const saved = await admin.post('/api/workflows', definition);
   expect(saved.status, JSON.stringify(saved.body)).toBe(201);
   const started = (await mei.post('/api/jobs', { workflowId: saved.body.id, text })).body as JobSummaryDto;
   await engine.runUntilIdle();
@@ -404,7 +404,7 @@ describe('deleting a connector', () => {
     await admin.post('/api/connectors', HTTP_CONNECTOR());
     await admin.post('/api/connectors', MCP_CONNECTOR());
     await classify('erp.get_order', 'read');
-    const saved = (await manager.post('/api/workflows', workflow('Lookup', 'erp.get_order', { order_id: '{{trigger.text}}' }, false))).body as { id: string };
+    const saved = (await admin.post('/api/workflows', workflow('Lookup', 'erp.get_order', { order_id: '{{trigger.text}}' }, false))).body as { id: string };
 
     let [erp, other] = await list();
     expect(erp!.usedBy).toEqual({ workflows: ['Lookup'], jobs: [] });
@@ -417,7 +417,7 @@ describe('deleting a connector', () => {
     // A connector nothing uses goes, whatever uses the others.
     expect((await admin.del('/api/connectors/' + other!.id)).status).toBe(200);
 
-    expect((await manager.post('/api/workflows/' + saved.id + '/retire')).status).toBe(200);
+    expect((await admin.post('/api/workflows/' + saved.id + '/retire')).status).toBe(200);
     [erp] = await list();
     expect(erp!.usedBy).toEqual({ workflows: [], jobs: [] });
     expect((await admin.del('/api/connectors/' + erp!.id)).status).toBe(200);
@@ -427,11 +427,11 @@ describe('deleting a connector', () => {
   it('is refused while a job that needs its actions is unfinished', async () => {
     await admin.post('/api/connectors', HTTP_CONNECTOR());
     await classify('erp.create_order', 'write');
-    const saved = (await manager.post('/api/workflows', workflow('Create', 'erp.create_order', { customer: 'Acme', total: 5 }, true))).body as { id: string };
+    const saved = (await admin.post('/api/workflows', workflow('Create', 'erp.create_order', { customer: 'Acme', total: 5 }, true))).body as { id: string };
     const started = (await mei.post('/api/jobs', { workflowId: saved.id, text: 'go' })).body as JobSummaryDto;
     await engine.runUntilIdle();
     // The workflow is retired, but its job still waits for an approval before the ERP step.
-    await manager.post('/api/workflows/' + saved.id + '/retire');
+    await admin.post('/api/workflows/' + saved.id + '/retire');
 
     let [erp] = await list();
     expect(erp!.usedBy).toEqual({ workflows: [], jobs: [started.number] });
@@ -452,7 +452,7 @@ describe('calling connector actions through the gate', () => {
   it('refuses an action until an administrator has classified it', async () => {
     await admin.post('/api/connectors', HTTP_CONNECTOR());
     // Unclassified counts as a write, so the workflow needs an approval to be accepted at all.
-    expect((await manager.post('/api/workflows', workflow('Lookup', 'erp.get_order', { order_id: '{{trigger.text}}' }, false))).status).toBe(400);
+    expect((await admin.post('/api/workflows', workflow('Lookup', 'erp.get_order', { order_id: '{{trigger.text}}' }, false))).status).toBe(400);
 
     const blocked = await run(workflow('Lookup', 'erp.get_order', { order_id: '{{trigger.text}}' }, true));
     expect(blocked).toMatchObject({ status: 'failed', error: 'The action "erp.get_order" has not been classified as read or write by an administrator yet.' });
@@ -462,10 +462,10 @@ describe('calling connector actions through the gate', () => {
 
   it('shows the people who build workflows only the classified actions, without connector settings', async () => {
     await admin.post('/api/connectors', HTTP_CONNECTOR());
-    expect((await manager.get('/api/connector-actions')).body).toEqual([]);
+    expect((await admin.get('/api/connector-actions')).body).toEqual([]);
     await classify('erp.get_order', 'read');
     await classify('erp.create_order', 'write');
-    const shown = (await manager.get('/api/connector-actions')).body as { name: string; class: string }[];
+    const shown = (await admin.get('/api/connector-actions')).body as { name: string; class: string }[];
     expect(shown.map((a) => [a.name, a.class])).toEqual([
       ['erp.create_order', 'write'],
       ['erp.get_order', 'read'],
@@ -494,7 +494,7 @@ describe('calling connector actions through the gate', () => {
         ],
       },
     };
-    const saved = await manager.post('/api/workflows', definition);
+    const saved = await admin.post('/api/workflows', definition);
     expect(saved.status, JSON.stringify(saved.body)).toBe(201);
 
     // The action turns out to change data. The approval in the job came before the AI step, so it does not cover the call.
@@ -549,7 +549,7 @@ describe('calling connector actions through the gate', () => {
     });
 
     // A write needs the approval, and sends a JSON body.
-    expect((await manager.post('/api/workflows', workflow('Create', 'erp.create_order', { customer: 'x', total: 1 }, false))).status).toBe(400);
+    expect((await admin.post('/api/workflows', workflow('Create', 'erp.create_order', { customer: 'x', total: 1 }, false))).status).toBe(400);
     const created = await run(workflow('Create', 'erp.create_order', { customer: '{{trigger.text}}', total: 880 }, true), 'Bright Stores');
     expect(created.status).toBe('completed');
     expect(created.steps.at(-1)!.output).toMatchObject({ id: 'SO-2', customer: 'Bright Stores', total: 880 });
@@ -634,7 +634,7 @@ describe('calling connector actions through the gate', () => {
   it('follows role permissions, and stops when the connector is disabled', async () => {
     await admin.post('/api/connectors', HTTP_CONNECTOR());
     await classify('erp.get_order', 'read');
-    const saved = (await manager.post('/api/workflows', workflow('Lookup', 'erp.get_order', { order_id: '{{trigger.text}}' }, false))).body as { id: string };
+    const saved = (await admin.post('/api/workflows', workflow('Lookup', 'erp.get_order', { order_id: '{{trigger.text}}' }, false))).body as { id: string };
 
     // A role that may only read some actions.
     const roles = (await admin.get('/api/roles')).body as { id: string; name: string; permissions: Record<string, unknown> }[];

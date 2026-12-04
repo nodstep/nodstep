@@ -116,7 +116,7 @@ async function run(nodes: object[], approve = false, text = 'RC-42'): Promise<Jo
     const from = (nodes[i] as { id: string; type: string }).id;
     return { from, to: (n as { id: string }).id, ...((nodes[i] as { type: string }).type === 'approval' ? { when: 'approved' } : {}) };
   });
-  const saved = await manager.post('/api/workflows', { name: 'W ' + Math.random().toString(36).slice(2, 7), definition: { schemaVersion: 1, start: (nodes[0] as { id: string }).id, nodes, edges } });
+  const saved = await admin.post('/api/workflows', { name: 'W ' + Math.random().toString(36).slice(2, 7), definition: { schemaVersion: 1, start: (nodes[0] as { id: string }).id, nodes, edges } });
   expect(saved.status, JSON.stringify(saved.body)).toBe(201);
   const started = (await mei.post('/api/jobs', { workflowId: saved.body.id, text })).body as JobSummaryDto;
   await engine.runUntilIdle();

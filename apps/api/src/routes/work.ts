@@ -3,7 +3,6 @@ import { and, asc, desc, eq, exists, inArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   idListAllows,
-  mayWorkOnWorkflow,
   progress,
   roleLabel,
   WorkflowInvalidError,
@@ -33,7 +32,7 @@ import { itemLinkValid } from '../gateway/outbound';
 import { requireAiModel, sharedModel } from '../model';
 import { askFromWeb, ownWords } from '../services/requests';
 import { decodeFiles, WITH_FILES } from '../services/request-files';
-import { requireWorkflowWork } from '../services/workflow-access';
+import { requireWorkflowAdmin } from '../services/workflow-access';
 import {
   answerEscalation,
   cancelJob,
@@ -156,8 +155,8 @@ function currentSteps(job: JobRow, def: WorkflowDefinition): string | null {
 }
 
 const blocked = (error: string | null): boolean => Boolean(error?.startsWith(BLOCKED_BY_RULE));
-/** A step a rule stopped fails again until the rule changes, so only people who may change rules try it again. */
-const mayRetry = (auth: AuthContext, error: string | null): boolean => !blocked(error) || auth.permissions.rules.approve.length > 0;
+/** A step a rule stopped fails again until the rule changes, so only those who may change rules, system admins, try it again. */
+const mayRetry = (auth: AuthContext, error: string | null): boolean => !blocked(error) || auth.permissions.system.admin;
 
 const DECIDED: Record<string, string> = { approved: 'Approved', edited: 'Approved with changes', rejected: 'Rejected' };
 
@@ -276,8 +275,6 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
         description: workflow.description,
         version: version?.version ?? null,
         canStart: version?.status === 'active' && idListAllows(auth.permissions.workflows.start, workflow.id),
-        canDraft: mayWorkOnWorkflow(auth.permissions, 'draft', workflow.id),
-        canPublish: mayWorkOnWorkflow(auth.permissions, 'publish', workflow.id),
         draftVersionId: drafts.filter((d) => d.workflowId === workflow.id).sort((a, b) => b.version - a.version)[0]?.id ?? null,
         // Never put into use yet: no version, or only a draft.
         proposed: !version || version.status === 'draft',
@@ -285,7 +282,8 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
         triggerExamples: workflow.triggerExamples,
         definition: (version?.definition as WorkflowDefinition | undefined) ?? null,
       }))
-      .filter((w) => w.canStart || w.canDraft || w.canPublish);
+      // A system admin works on every workflow; everyone else sees the ones they may start.
+      .filter((w) => w.canStart || auth.permissions.system.admin);
   };
 
   app.get('/api/workflows', async (req): Promise<WorkflowSummaryDto[]> => {
@@ -305,7 +303,7 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
       separateApprover,
       jobs: await realJobCount(workflow.id),
       // Said on the page before the button is pressed, rather than refused after.
-      mayApproveDraft: workflow.canPublish && !(separateApprover && draft?.createdBy === auth.user.id),
+      mayApproveDraft: auth.permissions.system.admin && !(separateApprover && draft?.createdBy === auth.user.id),
     };
   });
 
@@ -315,11 +313,9 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
   /** Load a workflow from a JSON file. Creates the workflow, or a new version of it. */
   app.post('/api/workflows', async (req, reply) => {
     const auth = requireUser(req);
-    // A file is put into use at once: both kinds of work, on the workflow of that name or on a new one.
+    // A file is put into use at once, which only a system admin may do.
     // Where the company asks for a second person to approve every version, it is saved as a draft instead.
-    const name = typeof (req.body as { name?: unknown } | null)?.name === 'string' ? (req.body as { name: string }).name : '';
-    const [existing] = name ? await db.select({ id: workflows.id }).from(workflows).where(and(eq(workflows.name, name), eq(workflows.kind, 'template'))) : [];
-    await requireWorkflowWork(auth, ['draft', 'publish'], existing?.id ?? null, req.url);
+    await requireWorkflowAdmin(auth, null, req.url);
     try {
       const saved = await saveWorkflow(req.body, auth.user, undefined, { activate: config.WORKFLOW_SEPARATE_APPROVER !== 'on' });
       reply.code(201);

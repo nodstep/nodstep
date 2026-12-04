@@ -206,17 +206,14 @@ export async function listRules(): Promise<RuleDto[]> {
 
 /* ---------- Managing rules ---------- */
 
-const SCOPE_WORDS: Record<ScopeType, string> = { global: 'company-wide', workflow: 'whole-workflow', node: 'single-step', action: 'single-action' };
-
-function requireRuleApproval(auth: AuthContext, scopeType: ScopeType): void {
-  if (!auth.permissions.rules.approve.includes(scopeType)) {
-    throw new HttpError(403, 'None of your groups may approve ' + SCOPE_WORDS[scopeType] + ' rules.');
-  }
+/** Rules, like workflows, are added, changed and approved by system admins only. */
+function requireRuleApproval(auth: AuthContext): void {
+  if (!auth.permissions.system.admin) throw new HttpError(403, 'Only a system admin may add, change and approve rules.');
 }
 
 /**
- * Create a rule that is active at once. It is written by a person who may
- * approve rules of that scope, so creating it is also approving it.
+ * Create a rule that is active at once. It is written by a system admin,
+ * who may approve rules, so creating it is also approving it.
  */
 async function createActiveRule(
   auth: AuthContext | null,
@@ -224,7 +221,7 @@ async function createActiveRule(
   scope: { scopeType: ScopeType; scopeRef?: string },
   content: { text?: string; constraint?: HardConstraint },
 ): Promise<string> {
-  if (auth) requireRuleApproval(auth, scope.scopeType);
+  if (auth) requireRuleApproval(auth);
   return db.transaction(async (tx) => {
     const [rule] = await tx
       .insert(rules)
@@ -260,7 +257,7 @@ export async function reviseRule(auth: AuthContext, ruleId: string, input: { tex
   return db.transaction(async (tx) => {
     const [rule] = await tx.select().from(rules).where(eq(rules.id, ruleId)).for('update');
     if (!rule || rule.status !== 'active') throw new HttpError(404, 'Rule not found.');
-    requireRuleApproval(auth, rule.scopeType);
+    requireRuleApproval(auth);
     const content =
       rule.type === 'hard'
         ? { constraint: HardConstraintSchema.parse(input.constraint) }
@@ -281,7 +278,7 @@ export async function retireRule(auth: AuthContext, ruleId: string): Promise<voi
   await db.transaction(async (tx) => {
     const [rule] = await tx.select().from(rules).where(eq(rules.id, ruleId)).for('update');
     if (!rule) throw new HttpError(404, 'Rule not found.');
-    requireRuleApproval(auth, rule.scopeType);
+    requireRuleApproval(auth);
     await tx.update(rules).set({ status: 'retired' }).where(eq(rules.id, ruleId));
     await audit(tx, { actor: auth.user, action: 'rule.retired', object: 'rule:' + ruleId });
   });
@@ -305,7 +302,7 @@ export async function approveRule(auth: AuthContext, ruleId: string, input: unkn
       scopeType = body.scope;
       scopeRef = body.scope === 'global' ? null : body.scope === 'workflow' ? origin.workflowId : origin.workflowId + '/' + origin.nodeId;
     }
-    requireRuleApproval(auth, scopeType);
+    requireRuleApproval(auth);
 
     const [current] = await tx.select().from(ruleVersions).where(eq(ruleVersions.id, rule.currentVersionId!));
     let versionId = current!.id;
@@ -334,7 +331,7 @@ export async function rejectRule(auth: AuthContext, ruleId: string): Promise<voi
   await db.transaction(async (tx) => {
     const [rule] = await tx.select().from(rules).where(eq(rules.id, ruleId)).for('update');
     if (!rule || rule.status !== 'proposed') throw new HttpError(409, 'This rule is not waiting for approval.');
-    requireRuleApproval(auth, rule.scopeType);
+    requireRuleApproval(auth);
     await tx.update(rules).set({ status: 'rejected' }).where(eq(rules.id, ruleId));
     await audit(tx, { actor: auth.user, action: 'rule.rejected', object: 'rule:' + ruleId });
   });

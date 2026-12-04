@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { NO_PERMISSIONS, permissionLines, roleLabel, WORKFLOW_PERMISSIONS, type IdList, type Permissions, type RoleDto, type RuleScope, type UserDto, type WorkflowSummaryDto } from '@nodstep/shared';
+import { NO_PERMISSIONS, permissionLines, roleLabel, WORKFLOW_PERMISSIONS, type IdList, type Permissions, type RoleDto, type UserDto, type WorkflowSummaryDto } from '@nodstep/shared';
 import { Link } from 'react-router-dom';
 import { api, errorMessage } from '../api';
 import { askConfirm } from '../confirm';
@@ -12,13 +12,6 @@ interface Draft {
   isDefault: boolean;
   permissions: Permissions;
 }
-
-const RULE_SCOPES: { scope: RuleScope; label: string }[] = [
-  { scope: 'global', label: 'Company-wide rules' },
-  { scope: 'workflow', label: 'Rules for a whole workflow' },
-  { scope: 'node', label: 'Rules for a single step' },
-  { scope: 'action', label: 'Rules for a single action' },
-];
 
 /** What a group may do with each workflow, one column each. */
 const WORKFLOW_COLUMNS = WORKFLOW_PERMISSIONS.map((w) => ({ key: w.key, head: w.label }));
@@ -49,7 +42,7 @@ export function GroupsPage({ onSelfChange }: { onSelfChange: () => Promise<void>
       ]);
       setGroups(g);
       setUsers(u);
-      // Also those not in use yet, so drafting them can be given.
+      // Also those not in use yet, so who may start them and decide their steps can be set before they are.
       setWorkflows(w);
       setError('');
     } catch (err) {
@@ -211,10 +204,9 @@ export function GroupsPage({ onSelfChange }: { onSelfChange: () => Promise<void>
           <ul className="muted small">
             <li>"May start": who can use a workflow. The AI only offers people the workflows they may start.</li>
             <li>"May approve steps": members decide the approval steps that ask them. Nobody approves their own request unless the step allows it.</li>
-            <li>"May draft and test": write and change drafts, and run tests. Nothing reaches real jobs. Only "All workflows" lets members write new ones.</li>
             <li>
-              "May put into use": approve a draft so everyone uses it, retire the workflow, and set up the schedules, events and shared mailboxes
-              that start it.
+              Writing workflows, testing them and putting them into use, with their schedules, events and shared mailboxes, is for system admins
+              only. So are rules.
             </li>
           </ul>
 
@@ -236,24 +228,6 @@ export function GroupsPage({ onSelfChange }: { onSelfChange: () => Promise<void>
             Jobs they start may use actions that change or send something. A person approves first, unless a rule lets the action run on its
             own.
           </label>
-
-          <h3>Rules</h3>
-          <p className="muted small">May add, change and approve these rules:</p>
-          {RULE_SCOPES.map(({ scope, label }) => (
-            <label key={scope} className="check">
-              <input
-                type="checkbox"
-                checked={p.rules.approve.includes(scope)}
-                onChange={(e) =>
-                  set((q) => ({
-                    ...q,
-                    rules: { approve: e.target.checked ? [...q.rules.approve, scope] : q.rules.approve.filter((s) => s !== scope) },
-                  }))
-                }
-              />
-              {label}
-            </label>
-          ))}
 
           <h3>Jobs</h3>
           <label className="check">
@@ -407,7 +381,10 @@ function GroupMayDo({
           </li>
         ))}
       </ul>
-      <p className="muted small">Members may also do what their other groups allow. System admins may do everything.</p>
+      <p className="muted small">
+        Members may also do what their other groups allow. System admins may do everything, and only they write workflows, test them, put
+        them into use and manage rules.
+      </p>
       <div className="actions">
         <button className="primary" onClick={onEdit}>
           Edit {roleLabel(group.name)}

@@ -6,11 +6,11 @@
  * already exist. The draft is only a proposal: it changes nothing until a
  * person with rule-approval permission accepts it.
  */
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { RuleOrigin, WorkflowDefinition, WorkflowNode } from '@nodstep/shared';
 import { audit } from '../audit';
 import { db } from '../db/client';
-import { escalations, roles, ruleVersions, rules, userRoles, users, workflows } from '../db/schema';
+import { escalations, ruleVersions, rules, users, workflows } from '../db/schema';
 import type { JobRow, StepRow } from '../engine/types';
 import { deliverRuleProposal } from '../gateway/deliver';
 import type { ModelAdapter } from '../model';
@@ -149,7 +149,7 @@ export async function proposeRules(
         return rule!.id;
       });
 
-      await notifyApprovers(scopeType, draft.rule.trim(), origin).catch((err) =>
+      await notifyApprovers(draft.rule.trim(), origin).catch((err) =>
         console.error('Could not send the rule proposal notice for ' + ruleId, err),
       );
     } catch (err) {
@@ -159,14 +159,12 @@ export async function proposeRules(
   }
 }
 
-/** Tell the people who may approve rules of this scope that a proposal is waiting. */
-async function notifyApprovers(scopeType: 'global' | 'workflow' | 'node', text: string, origin: RuleOrigin): Promise<void> {
+/** Tell the people who may approve rules, the system admins, that a proposal is waiting. */
+async function notifyApprovers(text: string, origin: RuleOrigin): Promise<void> {
   const approvers = await db
-    .selectDistinct({ id: users.id, email: users.email })
+    .select({ id: users.id, email: users.email })
     .from(users)
-    .innerJoin(userRoles, eq(userRoles.userId, users.id))
-    .innerJoin(roles, eq(roles.id, userRoles.roleId))
-    .where(and(eq(users.status, 'active'), sql`${roles.permissions} -> 'rules' -> 'approve' ? ${scopeType}`));
+    .where(and(eq(users.status, 'active'), eq(users.isAdmin, true)));
   if (approvers.length === 0) return;
   await deliverRuleProposal(approvers, { text, origin });
 }

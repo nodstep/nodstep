@@ -632,12 +632,12 @@ describe('waiting and cancelling', () => {
 
   it('refuses a workflow that is not valid, or names a role that does not exist', async () => {
     const bad = { ...REPLY_WORKFLOW, definition: { ...REPLY_WORKFLOW.definition, edges: [...REPLY_WORKFLOW.definition.edges, { from: 'cool', to: 'draft' }] } };
-    const res = await manager.post('/api/workflows', bad);
+    const res = await admin.post('/api/workflows', bad);
     expect(res.status).toBe(400);
     expect(res.body.issues[0]).toMatch(/cycle/);
     const noRole = JSON.parse(JSON.stringify(REPLY_WORKFLOW).replace('business_manager', 'grand_vizier'));
-    expect((await manager.post('/api/workflows', noRole)).body.issues[0]).toMatch(/group "grand_vizier" does not exist/);
-    expect((await manager.post('/api/workflows', REPLY_WORKFLOW)).status).toBe(201);
-    expect((await manager.post('/api/workflows', REPLY_WORKFLOW)).body).toMatchObject({ version: 2, created: false });
+    expect((await admin.post('/api/workflows', noRole)).body.issues[0]).toMatch(/group "grand_vizier" does not exist/);
+    expect((await admin.post('/api/workflows', REPLY_WORKFLOW)).status).toBe(201);
+    expect((await admin.post('/api/workflows', REPLY_WORKFLOW)).body).toMatchObject({ version: 2, created: false });
   });
 });

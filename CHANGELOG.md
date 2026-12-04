@@ -5,6 +5,39 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## Unreleased
+
+- **Only system admins write workflows and put them into use.** Writing a new
+  workflow, asking for a change, editing one by hand (also the AI models of
+  its steps), test runs, approving a version, retiring, putting back into use,
+  deleting, and setting up schedules, events and shared mailboxes that start
+  a workflow are for system admins only. So are rules: only system admins
+  add, change and approve them, are told when the AI proposes one, and can
+  retry a step a rule stopped.
+- Groups now give two rights on each workflow: **May start** and **May
+  approve steps** (decide the approval steps of its jobs). The Groups page,
+  a workflow's "Who may do what" panel and the menu show only these. People
+  who are not system admins no longer see Workflows, Actions or Rules in the
+  menu.
+
+### Upgrading
+
+- Groups lose "May draft and test", "May put into use" and the rules
+  setting. The built-in **Business manager** group keeps starting every
+  workflow, approving its steps, calling every action and seeing all jobs,
+  but its members can no longer change workflows or rules. Nobody becomes a
+  system admin: make someone a system admin under Users if they should keep
+  doing that work.
+- This happens automatically when the new version starts. Each group that
+  lost a right gets an entry in the audit log, by "system", naming what was
+  removed.
+- Drafts written by people who are not system admins stay, waiting for a
+  system admin to approve or discard them. Triggers they set up keep running
+  as them, as long as they may still start the workflow; only a system admin
+  can pause, change or delete those triggers now.
+- Scripts that call the API as someone who is not a system admin to load
+  workflows (`POST /api/workflows`), manage triggers or rules now get `403`.
+
 ## 0.4.0 (2026-12-03)
 
 - **People's own keys for a connector.** On the Connectors page, a system

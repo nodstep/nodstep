@@ -7,7 +7,7 @@ import { encodeFiles, FilePicker, filesFit, NoAiNote, Status, STATUS_LABEL, useA
 /** The statuses offered by the Status filter, in the order a job moves through them. */
 const STATUSES: JobStatus[] = ['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled'];
 
-/** `showTests`: test runs are only for people who draft or put workflows into use. */
+/** `showTests`: test runs are only for system admins, who write workflows and test them. */
 export function JobsPage({ showTests, mayStart }: { showTests: boolean; mayStart: boolean }) {
   const navigate = useNavigate();
   const ai = useAiConnected();

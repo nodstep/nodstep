@@ -1,8 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { mayWorkOnWorkflows, type MailboxDto, type MailboxOptionDto } from '@nodstep/shared';
-import { requireSystemAdmin, requireUser } from '../auth/session';
-import { HttpError } from '../errors';
+import type { MailboxDto, MailboxOptionDto } from '@nodstep/shared';
+import { requireSystemAdmin } from '../auth/session';
 import { checkMailbox, createMailbox, deleteMailbox, listMailboxes, mailboxOptions, updateMailbox } from '../services/mailboxes';
 
 const IdParam = z.object({ id: z.string().uuid() });
@@ -46,8 +45,8 @@ export async function mailboxRoutes(app: FastifyInstance): Promise<void> {
 
   /** The mailboxes a trigger can read: names and addresses only. */
   app.get('/api/mailbox-options', async (req): Promise<MailboxOptionDto[]> => {
-    const auth = requireUser(req);
-    if (!mayWorkOnWorkflows(auth.permissions)) throw new HttpError(403, 'None of your groups may set up triggers.');
+    // Only system admins set up triggers.
+    await requireSystemAdmin(req);
     return mailboxOptions();
   });
 }

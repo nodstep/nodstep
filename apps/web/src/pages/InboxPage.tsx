@@ -272,7 +272,7 @@ function Item({ item, onDone, highlight }: { item: InboxItemDto; onDone: (what?:
             {item.blockedByRule
               ? item.mayRetry
                 ? `A company rule stopped this job at "${item.stepName}", so nothing more was done. Trying again only helps once the rule is changed under Rules. Otherwise cancel the job.`
-                : `A company rule stopped this job at "${item.stepName}", so nothing more was done. If the rule should allow it, ask someone who may change rules. If not, cancel the job.`
+                : `A company rule stopped this job at "${item.stepName}", so nothing more was done. If the rule should allow it, ask a system admin to change it. If not, cancel the job.`
               : 'Fix the cause, then try the step again. Steps before it are not repeated. If the job is no longer needed, cancel it.'}
           </p>
           {error && <p className="error">{error}</p>}

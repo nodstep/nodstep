@@ -150,7 +150,7 @@ const workflow = (name: string, action: string, params: object, approval: boolea
 
 /** Publish the workflow, and have `who` start a job of it and approve it where asked. */
 async function save(definition: object): Promise<string> {
-  const saved = await manager.post('/api/workflows', definition);
+  const saved = await admin.post('/api/workflows', definition);
   expect(saved.status, JSON.stringify(saved.body)).toBe(201);
   return saved.body.id as string;
 }

@@ -5,7 +5,7 @@
  */
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { Ajv } from 'ajv';
-import { BLOCKED_BY_RULE, fieldName, idListAllows, mayWorkOnWorkflow, WorkflowDefinitionSchema, type Actor as WorkflowActor } from '@nodstep/shared';
+import { BLOCKED_BY_RULE, fieldName, idListAllows, WorkflowDefinitionSchema, type Actor as WorkflowActor } from '@nodstep/shared';
 import { audit } from '../audit';
 import type { AuthContext } from '../auth/session';
 import { db, type Tx } from '../db/client';
@@ -14,6 +14,7 @@ import type { ApprovalStepInput } from '../engine/runners/approval';
 import type { JobContext, JobRow } from '../engine/types';
 import { HttpError } from '../errors';
 import { fileList, storeFiles, type UploadedFile } from './request-files';
+import { NOT_A_WORKFLOW_ADMIN } from './workflow-access';
 
 const ajv = new Ajv({ allErrors: true, strict: false, coerceTypes: false });
 
@@ -103,9 +104,7 @@ export async function startJob(auth: AuthContext, workflowId: string, trigger: T
  * themselves and no email leaves the system.
  */
 export async function startTestRun(auth: AuthContext, workflowId: string, versionId: string, trigger: TriggerInput): Promise<JobRow> {
-  if (!mayWorkOnWorkflow(auth.permissions, 'draft', workflowId) && !mayWorkOnWorkflow(auth.permissions, 'publish', workflowId)) {
-    throw new HttpError(403, 'None of your groups may test this workflow.');
-  }
+  if (!auth.permissions.system.admin) throw new HttpError(403, NOT_A_WORKFLOW_ADMIN);
   return db.transaction(async (tx) => {
     const [version] = await tx.select().from(workflowVersions).where(and(eq(workflowVersions.id, versionId), eq(workflowVersions.workflowId, workflowId)));
     if (!version) throw new HttpError(404, 'Version not found.');
@@ -346,9 +345,9 @@ export async function retryJob(auth: AuthContext, jobId: string): Promise<void> 
     const job = await lockJob(tx, jobId);
     if (!mayManage(auth, job)) throw new HttpError(403, 'You cannot retry this job.');
     if (job.status !== 'failed' || !job.currentNodeId) throw new HttpError(409, 'Only a failed job can be retried.');
-    // Trying a step a rule stopped only helps once the rule changes, which takes someone who may change rules.
-    if (job.error?.startsWith(BLOCKED_BY_RULE) && auth.permissions.rules.approve.length === 0) {
-      throw new HttpError(403, 'A company rule stopped this step. Someone who may change rules can try it again after changing the rule.');
+    // Trying a step a rule stopped only helps once the rule changes, which takes a system admin.
+    if (job.error?.startsWith(BLOCKED_BY_RULE) && !auth.permissions.system.admin) {
+      throw new HttpError(403, 'A company rule stopped this step. A system admin can try it again after changing the rule.');
     }
     // A person has chosen to run an interrupted action again.
     await tx

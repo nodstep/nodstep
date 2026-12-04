@@ -15,7 +15,7 @@ import { db } from '../db/client';
 import { jobs, sharedMailboxes, triggerDeliveries, triggerSources, users, workflows } from '../db/schema';
 import type { JobRow } from '../engine/types';
 import { HttpError } from '../errors';
-import { requireWorkflowWork } from './workflow-access';
+import { requireWorkflowAdmin } from './workflow-access';
 import { appUrl } from '../gateway/outbound';
 import { startJob, type TriggerInput } from './jobs';
 
@@ -47,20 +47,12 @@ export function previewRuns(cron: string, timezone: string, count = 3): string[]
   return runs;
 }
 
-/** A trigger starts real jobs on its own, so setting one up is putting the workflow into use. */
-const requireTriggerWork = (auth: AuthContext, workflowId: string) => requireWorkflowWork(auth, ['publish'], workflowId);
-
 /**
- * A trigger's jobs run as its owner, with the owner's permissions. Others who
- * may publish the workflow can pause or delete it, but only the owner or a
- * system admin may change it, turn it on or run it.
+ * A trigger starts real jobs on its own, so setting one up is putting the
+ * workflow into use: for system admins only. Its jobs run as the person who
+ * set it up, with their permissions.
  */
-async function requireTriggerOwner(auth: AuthContext, source: { workflowId: string; ownerUserId: string }): Promise<void> {
-  await requireTriggerWork(auth, source.workflowId);
-  if (source.ownerUserId !== auth.user.id && !auth.permissions.system.admin) {
-    throw new HttpError(403, 'This trigger runs as the person who set it up, so only they or a system admin can change it, turn it on or run it. You can pause or delete it.');
-  }
-}
+const requireTriggerWork = (auth: AuthContext, workflowId: string) => requireWorkflowAdmin(auth, workflowId);
 
 export interface MailboxUse {
   triggerId: string;
@@ -170,9 +162,7 @@ export async function updateTrigger(auth: AuthContext, id: string, input: unknow
   const body = UpdateTriggerSchema.parse(input);
   const [source] = await db.select().from(triggerSources).where(eq(triggerSources.id, id));
   if (!source) throw new HttpError(404, 'Trigger not found.');
-  const pauseOnly = Object.keys(body).length === 1 && body.status === 'paused';
-  if (pauseOnly) await requireTriggerWork(auth, source.workflowId);
-  else await requireTriggerOwner(auth, source);
+  await requireTriggerWork(auth, source.workflowId);
   const cron = body.cron ?? source.cron;
   const timezone = body.timezone ?? source.timezone ?? config.TIMEZONE;
   const status = body.status ?? source.status;
@@ -233,7 +223,7 @@ export async function fireTrigger(source: SourceRow, data: unknown, extra: Parti
 export async function fireNow(auth: AuthContext, id: string): Promise<JobRow> {
   const [source] = await db.select().from(triggerSources).where(eq(triggerSources.id, id));
   if (!source) throw new HttpError(404, 'Trigger not found.');
-  await requireTriggerOwner(auth, source);
+  await requireTriggerWork(auth, source.workflowId);
   if (source.kind === 'mailbox') throw new HttpError(400, 'A mailbox trigger runs when mail arrives. To try the workflow, use a test run.');
   return fireTrigger(source, { firedBy: auth.user.email, manual: true });
 }

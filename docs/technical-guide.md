@@ -111,10 +111,11 @@ definition.
 | `retired` | The workflow has been taken out of use. |
 | `discarded` | A draft that was replaced or discarded. |
 
-- **Approving a draft** makes it the active version. It requires the **May put
-  into use** permission for that workflow. When **Admin → Settings →
-  Workflows** requires a second person (`WORKFLOW_SEPARATE_APPROVER=on`), the
-  author of a draft cannot approve it.
+- **Approving a draft** makes it the active version. Only a system admin may
+  do it, as only system admins write, test, retire and delete workflows and
+  set up their triggers. When **Admin → Settings → Workflows** requires a
+  second person (`WORKFLOW_SEPARATE_APPROVER=on`), the author of a draft
+  cannot approve it: another system admin must.
 - **Drafts written by AI** (from **Workflows → New workflow**, or a change
   request in plain words) and manual edits in the web UI are always saved as
   drafts.
@@ -170,7 +171,7 @@ transient error is retried automatically up to three times in a row (after 5
 and 30 seconds); a failure caused by a rule, a permission or invalid
 parameters is not retried. The requester, and anyone who may see all jobs, can
 retry a failed job or cancel an unfinished one. A step that a hard rule
-stopped can be retried only by someone who may approve rules.
+stopped can be retried only by a system admin, who may change rules.
 
 A **test run** executes a version, draft or not, against typed text or the
 request of a past job. Approvals pass by themselves, waits end at once, and
@@ -206,9 +207,9 @@ no limit.
 
 When a person answers a question an AI step could not resolve, one model call
 drafts a general rule from the decision and lists any existing rules it would
-contradict. The draft is only a proposal: it changes nothing until someone
-permitted to approve rules of that scope accepts it, optionally with edited
-wording or a different scope.
+contradict. The draft is only a proposal: it changes nothing until a system
+admin accepts it, optionally with edited wording or a different scope. System
+admins are emailed when a proposal is waiting.
 
 ### Groups and permissions
 
@@ -216,14 +217,15 @@ Groups are managed under **Admin → Groups**. A user's permissions are the unio
 of the permissions of all their groups; a narrower group never removes access
 granted by another.
 
+Writing workflows, testing them, putting them into use (approving a version,
+retiring, deleting, and setting up triggers) and adding, changing and
+approving rules are for **system admins only**. No group can give them.
+
 | Permission | Values | Meaning |
 | --- | --- | --- |
 | `workflows.start` | `*` or workflow ids | **May start**: use the workflow. The allocator offers only these. |
 | `workflows.approve` | `*` or workflow ids | **May approve steps**: decide approval steps of its jobs. |
-| `workflows.draft` | `*` or workflow ids | **May draft and test**: change drafts and run tests. `*` also allows new workflows. |
-| `workflows.publish` | `*` or workflow ids | **May put into use**: approve drafts, retire the workflow, and set up its triggers. |
 | `actions.read` / `actions.write` | `*` or action names | Which actions jobs started by members may call, by class. |
-| `rules.approve` | list of scopes | Which scopes of rules members may create, change and approve. |
 | `jobs.view` | `own` or `all` | Own jobs (plus jobs they are asked to act on or have acted on), or all jobs. |
 
 A job always runs with the permissions of its requester as they are at the
@@ -233,7 +235,7 @@ A new installation has two editable groups:
 
 | Group (internal name) | Permissions |
 | --- | --- |
-| Business manager (`business_manager`) | Everything on every workflow, every action, rules at every scope, all jobs. |
+| Business manager (`business_manager`) | May start every workflow and approve its steps, may call every action, sees all jobs. |
 | Staff (`staff`) | May start every workflow, may call every action (writes still need an approval), own jobs only. New users join it by default. |
 
 Workflow definitions name groups by their internal name, for example
@@ -1409,7 +1411,7 @@ to this step was actually approved in this job.
 | Task | Command or endpoint |
 | --- | --- |
 | Load files from the command line | `pnpm workflow:load <file.json> [...]` (activates each version; `TENANT=<id>` when several companies are hosted). In Docker, copy the file into the container first: `docker compose cp <file>.json app:/tmp/`, then `docker compose exec app node dist/scripts/load-workflow.js /tmp/<file>.json`. |
-| Import through the API | `POST /api/workflows` with the file as the body, signed in with **May draft and test** and **May put into use**. Invalid files answer `400` with an `issues` list. |
+| Import through the API | `POST /api/workflows` with the file as the body, signed in as a system admin. Invalid files answer `400` with an `issues` list. |
 | JSON Schema | `docs/workflow.schema.json`, also served at `GET /api/workflow-schema`. Regenerate with `pnpm --filter @nodstep/api schema:generate`. |
 
 The JSON Schema describes the format only; the [validation
@@ -1753,8 +1755,9 @@ pages.
       the company** off for sensitive systems.
 - [ ] Give connectors the narrowest credentials their actions need, and
       classify every action deliberately.
-- [ ] Review group permissions, especially `actions.write`, `workflows.publish`
-      and `rules.approve`, and who is a system admin.
+- [ ] Review group permissions, especially `actions.write` and
+      `workflows.approve`, and who is a system admin: system admins also
+      write workflows, put them into use and approve rules.
 - [ ] Consider requiring a second person to approve workflow versions.
 - [ ] Run the application with a database role that does not own the
       `audit_log` table and has only `INSERT` and `SELECT` on it. The

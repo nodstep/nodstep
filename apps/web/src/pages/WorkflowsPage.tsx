@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { changeWords, clip, mayWorkOnWorkflow, ruleKind, ruleTitle, tierOf, tierRef, WORKFLOW_PERMISSIONS, type Permissions } from '@nodstep/shared';
+import { changeWords, clip, ruleKind, ruleTitle, tierOf, tierRef, WORKFLOW_PERMISSIONS } from '@nodstep/shared';
 import type { AiModelsDto, JobSummaryDto, RuleDto, StepDiff, StepLine, WorkflowDefinition, WorkflowDto, WorkflowSummaryDto, WorkflowVersionDto } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
@@ -10,10 +10,8 @@ import { TriggersPanel } from './TriggersPanel';
 const stateOf = (w: WorkflowSummaryDto) =>
   w.proposed ? 'Proposed, not approved yet' : w.retired ? 'Retired' : w.draftVersionId ? 'Active, with a draft waiting' : 'Active';
 
-/** Every workflow, for the people who may draft them or put them into use, and the ways to add one. */
-export function WorkflowsPage({ permissions }: { permissions: Permissions }) {
-  // A new workflow needs drafting on all workflows.
-  const mayWriteNew = mayWorkOnWorkflow(permissions, 'draft');
+/** Every workflow, for the system admins who write them and put them into use, and the way to add one. */
+export function WorkflowsPage() {
   const navigate = useNavigate();
   const ai = useAiConnected();
   const [workflows, setWorkflows] = useState<WorkflowSummaryDto[] | null>(null);
@@ -25,8 +23,7 @@ export function WorkflowsPage({ permissions }: { permissions: Permissions }) {
 
   useEffect(() => {
     api<WorkflowSummaryDto[]>('GET', '/api/workflows')
-      // Only the workflows this person may work on: the others they can only start, from Jobs or Inbox.
-      .then((list) => setWorkflows(list.filter((w) => w.canDraft || w.canPublish)))
+      .then(setWorkflows)
       .catch((err: unknown) => setError(errorMessage(err)));
   }, []);
 
@@ -48,7 +45,7 @@ export function WorkflowsPage({ permissions }: { permissions: Permissions }) {
     <>
       <div className="row">
         <h1>Workflows</h1>
-        {!describing && mayWriteNew && (
+        {!describing && (
           <button className="primary" disabled={!ai} onClick={() => setDescribing(true)}>
             New workflow
           </button>
@@ -56,8 +53,9 @@ export function WorkflowsPage({ permissions }: { permissions: Permissions }) {
       </div>
       <p className="muted">
         A workflow is a way of handling one kind of request, step by step: what the AI reads or drafts, who approves, and what is sent. The
-        AI writes it from your description; you check the steps and try it with a test run, and someone who may put it into use approves
-        it. Only then can people use it.
+        AI writes it from your description; you check the steps, try it with a test run, and approve it. Only then can people use it.
+        Writing, testing and approving workflows is for system admins; under Groups you choose who may start each one and decide its
+        approval steps.
       </p>
       {!ai && <NoAiNote what="Writing a workflow" />}
       {error && <p className="error">{error}</p>}
@@ -86,7 +84,7 @@ export function WorkflowsPage({ permissions }: { permissions: Permissions }) {
         </form>
       )}
 
-      {empty && <p className="muted">{mayWriteNew ? 'No workflows yet. Describe one with New workflow.' : 'No workflows you may work on yet.'}</p>}
+      {empty && <p className="muted">No workflows yet. Describe one with New workflow.</p>}
       {workflows && workflows.length > 0 && (
         <>
           <h2>Your workflows</h2>
@@ -121,8 +119,8 @@ export function WorkflowsPage({ permissions }: { permissions: Permissions }) {
 
 const CHANGE_LABEL = { added: 'Added', removed: 'Removed', changed: 'Changed', unchanged: 'Unchanged' } as const;
 
-/** One workflow: its steps, its draft with a diff, change requests, test runs and versions. */
-export function WorkflowPage({ canApproveRules, isAdmin }: { canApproveRules: boolean; isAdmin: boolean }) {
+/** One workflow, for the system admins who write it: its steps, its draft with a diff, change requests, test runs and versions. */
+export function WorkflowPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const ai = useAiConnected();
@@ -273,7 +271,7 @@ export function WorkflowPage({ canApproveRules, isAdmin }: { canApproveRules: bo
       {discarded && (
         <p className="callout note">
           This workflow is not in use: its draft, version {discarded.version}, was discarded before it was ever approved, so nobody can start it.
-          {workflow.canDraft && ' To bring it back, ask for a change or change the definition by hand below. Either writes a new draft from the discarded one, for approval.'}
+          {' '}To bring it back, ask for a change or change the definition by hand below. Either writes a new draft from the discarded one, for approval.
         </p>
       )}
 
@@ -321,17 +319,13 @@ export function WorkflowPage({ canApproveRules, isAdmin }: { canApproveRules: bo
             </>
           )}
           <p className="muted">
-            {workflow.canPublish
-              ? 'Nothing uses this version until it is approved. You can test it first, below.'
-              : 'Nothing uses this version until someone who may put this workflow into use approves it. You can test it first, below.'}
-            {workflow.canPublish && !workflow.mayApproveDraft && ' You wrote this version, and your company asks for someone else to approve it.'}
+            Nothing uses this version until it is approved. You can test it first, below.
+            {!workflow.mayApproveDraft && ' You wrote this version, and your company asks for another system admin to approve it.'}
           </p>
           <div className="actions">
-            {workflow.canPublish && (
-              <button className="primary" disabled={busy !== '' || !workflow.mayApproveDraft} onClick={() => void decide('activate')}>
-                Approve version {draft.version}
-              </button>
-            )}
+            <button className="primary" disabled={busy !== '' || !workflow.mayApproveDraft} onClick={() => void decide('activate')}>
+              Approve version {draft.version}
+            </button>
             <button className="danger" disabled={busy !== ''} onClick={() => void decide('discard')}>
               Discard
             </button>
@@ -351,50 +345,46 @@ export function WorkflowPage({ canApproveRules, isAdmin }: { canApproveRules: bo
           <h2>Retired (version {retired.version})</h2>
           <p className="muted">
             Nobody can start this workflow, and its schedules, events and shared mailboxes are paused. Its jobs and history are kept.
-            {workflow.canPublish ? ' Put it back into use to let people start it again; turn its triggers back on below.' : ''}
+            {' '}Put it back into use to let people start it again; turn its triggers back on below.
           </p>
           <StepLines steps={retired.steps} ruleValues={ruleValues} />
-          {workflow.canPublish && (
-            <div className="actions">
-              <button className="primary" disabled={busy !== ''} onClick={reuse}>
-                Put back into use
-              </button>
-            </div>
-          )}
+          <div className="actions">
+            <button className="primary" disabled={busy !== ''} onClick={reuse}>
+              Put back into use
+            </button>
+          </div>
         </section>
       )}
 
-      {workflow.canDraft && (
-        <form className="panel" onSubmit={askForChange}>
-          <h2>Ask for a change</h2>
-          <label>
-            Say what should be different, in your own words
-            <textarea
-              rows={3}
-              value={request}
-              onChange={(e) => setRequest(e.target.value)}
-              placeholder="Have a manager confirm the reply before it is sent."
-              required
-            />
-          </label>
-          <p className="muted">The AI writes a new draft and shows you what changed. Nothing changes until you approve it.</p>
-          {!ai && <NoAiNote what="Changing a workflow" />}
-          <div className="actions">
-            <button className="primary" disabled={busy !== '' || !ai}>
-              {busy === 'change' ? 'Drafting…' : 'Draft the change'}
-            </button>
-          </div>
-        </form>
-      )}
+      <form className="panel" onSubmit={askForChange}>
+        <h2>Ask for a change</h2>
+        <label>
+          Say what should be different, in your own words
+          <textarea
+            rows={3}
+            value={request}
+            onChange={(e) => setRequest(e.target.value)}
+            placeholder="Have a manager confirm the reply before it is sent."
+            required
+          />
+        </label>
+        <p className="muted">The AI writes a new draft and shows you what changed. Nothing changes until you approve it.</p>
+        {!ai && <NoAiNote what="Changing a workflow" />}
+        <div className="actions">
+          <button className="primary" disabled={busy !== '' || !ai}>
+            {busy === 'change' ? 'Drafting…' : 'Draft the change'}
+          </button>
+        </div>
+      </form>
 
-      <WhoMay workflow={workflow} isAdmin={isAdmin} />
+      <WhoMay workflow={workflow} />
 
-      <WorkflowRules workflowId={workflow.id} rules={rules} steps={(draft ?? active)?.steps ?? []} canApproveRules={canApproveRules} />
+      <WorkflowRules workflowId={workflow.id} rules={rules} steps={(draft ?? active)?.steps ?? []} />
 
-      {(testable ?? discarded) && workflow.canDraft && (
+      {(testable ?? discarded) && (
         <StepModels key={'models-' + (testable ?? discarded)!.id} workflowId={workflow.id} base={(testable ?? discarded)!.definition} isDraft={!!draft} onSaved={load} />
       )}
-      {(testable ?? discarded) && workflow.canDraft && (
+      {(testable ?? discarded) && (
         <EditDefinition key={(testable ?? discarded)!.id} workflowId={workflow.id} base={(testable ?? discarded)!.definition} isDraft={!!draft} onSaved={load} />
       )}
 
@@ -437,7 +427,7 @@ export function WorkflowPage({ canApproveRules, isAdmin }: { canApproveRules: bo
         </form>
       )}
 
-      {(active || retired) && workflow.canPublish && <TriggersPanel workflowId={workflow.id} />}
+      {(active || retired) && <TriggersPanel workflowId={workflow.id} />}
 
       <h2>Versions</h2>
       <table>
@@ -464,7 +454,7 @@ export function WorkflowPage({ canApproveRules, isAdmin }: { canApproveRules: bo
         </tbody>
       </table>
 
-      {active && workflow.canPublish && (
+      {active && (
         <section className="panel">
           <h2>Retire this workflow</h2>
           <p className="muted">
@@ -479,25 +469,23 @@ export function WorkflowPage({ canApproveRules, isAdmin }: { canApproveRules: bo
         </section>
       )}
 
-      {workflow.canPublish && (
-        <section className="panel">
-          <h2>Delete this workflow</h2>
-          {workflow.jobs > 0 ? (
-            <p className="muted">
-              This workflow cannot be deleted: {workflow.jobs === 1 ? '1 job was run with it, and its record is kept.' : workflow.jobs + ' jobs were run with it, and their records are kept.'}
-              {retired ? ' It is retired, so nobody can start it.' : ' Retire it instead, so nobody can start it.'}
-            </p>
-          ) : (
-            <p className="muted">No job has been run with this workflow, so it can be deleted. Its versions, its triggers and its test runs go with it.</p>
-          )}
-          {deleteError && <p className="error">{deleteError}</p>}
-          <div className="actions">
-            <button className="danger" disabled={busy !== '' || workflow.jobs > 0} onClick={() => void remove()}>
-              {busy === 'delete' ? 'Deleting…' : 'Delete this workflow'}
-            </button>
-          </div>
-        </section>
-      )}
+      <section className="panel">
+        <h2>Delete this workflow</h2>
+        {workflow.jobs > 0 ? (
+          <p className="muted">
+            This workflow cannot be deleted: {workflow.jobs === 1 ? '1 job was run with it, and its record is kept.' : workflow.jobs + ' jobs were run with it, and their records are kept.'}
+            {retired ? ' It is retired, so nobody can start it.' : ' Retire it instead, so nobody can start it.'}
+          </p>
+        ) : (
+          <p className="muted">No job has been run with this workflow, so it can be deleted. Its versions, its triggers and its test runs go with it.</p>
+        )}
+        {deleteError && <p className="error">{deleteError}</p>}
+        <div className="actions">
+          <button className="danger" disabled={busy !== '' || workflow.jobs > 0} onClick={() => void remove()}>
+            {busy === 'delete' ? 'Deleting…' : 'Delete this workflow'}
+          </button>
+        </div>
+      </section>
     </>
   );
 }
@@ -512,7 +500,7 @@ function ruleScope(rule: RuleDto, steps: StepLine[]): string {
 }
 
 /** The rules that apply to this workflow: its own, its steps', and the company-wide ones. */
-function WorkflowRules({ workflowId, rules, steps, canApproveRules }: { workflowId: string; rules: RuleDto[]; steps: StepLine[]; canApproveRules: boolean }) {
+function WorkflowRules({ workflowId, rules, steps }: { workflowId: string; rules: RuleDto[]; steps: StepLine[] }) {
   const applies = (r: RuleDto) => r.scopeType === 'global' || r.scopeRef === workflowId || (r.scopeRef ?? '').startsWith(workflowId + '/');
   const order = { workflow: 0, node: 1, global: 2, action: 3 } as const;
   const shown = rules
@@ -546,13 +534,7 @@ function WorkflowRules({ workflowId, rules, steps, canApproveRules }: { workflow
         </table>
       )}
       <p className="muted">
-        {canApproveRules ? (
-          <>
-            To change an amount or add a rule, go to <Link to="/rules">Rules</Link>.
-          </>
-        ) : (
-          'Rules are changed on the Rules page, by people whose group may approve rules.'
-        )}
+        To change an amount or add a rule, go to <Link to="/rules">Rules</Link>.
       </p>
     </>
   );
@@ -710,8 +692,8 @@ function EditDefinition({ workflowId, base, isDraft, onSaved }: { workflowId: st
   );
 }
 
-/** Which groups may do what with this workflow, worked out from the groups each time the page opens. */
-function WhoMay({ workflow, isAdmin }: { workflow: WorkflowDto; isAdmin: boolean }) {
+/** Which groups may start this workflow and decide its steps, worked out from the groups each time the page opens. */
+function WhoMay({ workflow }: { workflow: WorkflowDto }) {
   return (
     <section className="panel">
       <h2>Who may do what</h2>
@@ -735,14 +717,8 @@ function WhoMay({ workflow, isAdmin }: { workflow: WorkflowDto; isAdmin: boolean
         </tbody>
       </table>
       <p className="muted small">
-        System admins may do all of these. Rights add up: a person may do what any of their groups may.{' '}
-        {isAdmin ? (
-          <>
-            Change this under <Link to="/groups">Groups</Link>.
-          </>
-        ) : (
-          'A system admin changes this under Groups.'
-        )}
+        System admins may do both, and only they write, test and put this workflow into use. Rights add up: a person may do what any of
+        their groups may. Change this under <Link to="/groups">Groups</Link>.
       </p>
       {workflow.checks.length > 0 && (
         <div className="callout">

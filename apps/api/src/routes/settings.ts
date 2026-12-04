@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { MODEL_TIERS, type AiModelsDto, type FetchedModels, type ModelTestResults, type SettingsDto, type UpdateStatusDto } from '@nodstep/shared';
-import { requireSystemAdmin, requireUser } from '../auth/session';
+import { requireSystemAdmin } from '../auth/session';
 import { availableProviders, currentDefaultModel, tierModels } from '../model';
 import { currentModelList, fetchModelList, getSettings, resetSection, saveFileSettings, saveGeneral, saveModel, saveUpdateSettings, saveWorkflowSettings, testModel } from '../services/settings';
 import { updateStatus } from '../services/updates';
@@ -14,9 +14,9 @@ const originOf = (req: FastifyRequest): string | undefined => (typeof req.header
 /** Everything a system admin sets up in the web UI. Email has its own routes. */
 export async function settingsRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/settings', async (req): Promise<SettingsDto> => (await requireSystemAdmin(req), getSettings()));
-  // For anyone choosing the model of a workflow step: which models can be called. No keys, only whether they are set.
+  // For a system admin choosing the model of a workflow step: which models can be called. No keys, only whether they are set.
   app.get('/api/ai-models', async (req): Promise<AiModelsDto> => {
-    requireUser(req);
+    await requireSystemAdmin(req);
     const models = await currentModelList();
     // Without what follows in brackets, such as "(most capable)".
     const nameOf = (id: string) => models.find((m) => m.id === id)?.label.replace(/ \(.*\)$/, '') ?? id;

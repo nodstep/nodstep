@@ -94,9 +94,9 @@ beforeEach(async () => {
 describe('a new workflow described in plain words', () => {
   it('is drafted by the AI and waits for approval before anyone can use it', async () => {
     useTestModel();
-    const res = await manager.post('/api/workflows/describe', { description: 'When someone asks for office supplies, read what they need and confirm it with them.' });
+    const res = await admin.post('/api/workflows/describe', { description: 'When someone asks for office supplies, read what they need and confirm it with them.' });
     expect(res.status).toBe(201);
-    const workflow = (await manager.get('/api/workflows/' + res.body.id)).body as WorkflowDto;
+    const workflow = (await admin.get('/api/workflows/' + res.body.id)).body as WorkflowDto;
     expect(workflow.name).toBe('Office supplies');
     expect(workflow.draftVersionId).toBeTruthy();
     // Not in use until approved.
@@ -106,7 +106,7 @@ describe('a new workflow described in plain words', () => {
 
   it('says plainly when no AI model is connected', async () => {
     await withoutAiKey(async () => {
-      const res = await manager.post('/api/workflows/describe', { description: 'When someone asks for office supplies, confirm it with them.' });
+      const res = await admin.post('/api/workflows/describe', { description: 'When someone asks for office supplies, confirm it with them.' });
       expect(res.status).toBe(409);
       expect(res.body.error).toContain('No AI model is connected');
     });

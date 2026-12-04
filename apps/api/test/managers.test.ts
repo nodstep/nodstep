@@ -38,7 +38,7 @@ beforeEach(async () => {
 
 /** A workflow with one approval step that asks `approver`. */
 async function workflow(approver: object, extra: object = {}): Promise<string> {
-  const res = await manager.post('/api/workflows', {
+  const res = await admin.post('/api/workflows', {
     name: 'Leave request',
     description: 'Time off, approved by one person.',
     definition: {
@@ -166,34 +166,32 @@ describe('the requester and their own request', () => {
 });
 
 describe('a workflow page', () => {
-  it('says which groups may start, approve, draft and put the workflow into use, and warns about the groups its steps ask', async () => {
+  it('says which groups may start the workflow and approve its steps, and warns about the groups its steps ask', async () => {
     await admin.post('/api/roles', { name: 'Empty', permissions: groups.staff!.permissions });
     const id = await workflow({ manager: true, otherwise: 'Empty' });
-    const page = (await manager.get('/api/workflows/' + id)).body as WorkflowDto;
+    const page = (await admin.get('/api/workflows/' + id)).body as WorkflowDto;
     expect(page.access).toEqual({
       start: expect.arrayContaining(['Business manager', 'Staff']),
       approve: ['Business manager'],
-      draft: ['Business manager'],
-      publish: ['Business manager'],
     });
     expect(page.checks).toEqual(['Step "Approve the leave" asks the group "Empty", which has nobody in it.']);
 
     await admin.patch('/api/users/' + ids.mei, { roleIds: [groups.staff!.id, ((await admin.get('/api/roles')).body as RoleDto[]).find((g) => g.name === 'Empty')!.id] });
-    const after = (await manager.get('/api/workflows/' + id)).body as WorkflowDto;
+    const after = (await admin.get('/api/workflows/' + id)).body as WorkflowDto;
     expect(after.checks).toEqual([
       'Step "Approve the leave" asks the group "Empty", but that group may not approve this workflow, so its members cannot decide. Tick "May approve steps" for it under Groups.',
     ]);
   });
 
-  it('lists a group that may draft only this workflow under draft, and not under the others', async () => {
+  it('lists a group that may approve only this workflow under approve, and not under start', async () => {
     const id = await workflow({ requester: true });
     await admin.post('/api/roles', {
-      name: 'Writers',
-      permissions: { ...groups.staff!.permissions, workflows: { start: [], approve: [], draft: [id], publish: [] } },
+      name: 'Deciders',
+      permissions: { ...groups.staff!.permissions, workflows: { start: [], approve: [id] } },
     });
-    const page = (await manager.get('/api/workflows/' + id)).body as WorkflowDto;
-    expect(page.access.draft).toEqual(expect.arrayContaining(['Business manager', 'Writers']));
-    expect([...page.access.start, ...page.access.approve, ...page.access.publish]).not.toContain('Writers');
+    const page = (await admin.get('/api/workflows/' + id)).body as WorkflowDto;
+    expect(page.access.approve).toEqual(expect.arrayContaining(['Business manager', 'Deciders']));
+    expect(page.access.start).not.toContain('Deciders');
   });
 
   it('will not rename or delete a group that workflow steps name, and says which workflows', async () => {
@@ -206,7 +204,7 @@ describe('a workflow page', () => {
   });
 
   it('refuses a step whose otherwise group does not exist', async () => {
-    const res = await manager.post('/api/workflows', {
+    const res = await admin.post('/api/workflows', {
       name: 'Bad',
       description: 'Names a missing group.',
       definition: {
