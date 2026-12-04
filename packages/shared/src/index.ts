@@ -536,6 +536,13 @@ export interface NextActionDto {
   params: { label: string; value: unknown; later?: string }[];
 }
 
+/** A step that will act in another system as the person who approves, with their own key. */
+export interface ActsAsYouDto {
+  step: string;
+  /** The connector's name, such as "erp". */
+  system: string;
+}
+
 export interface InboxItemDto {
   /** "failed": a job of this person's (or one they may see) stopped, and can be tried again. */
   kind: 'approval' | 'escalation' | 'failed';
@@ -553,6 +560,8 @@ export interface InboxItemDto {
   show?: { label: string; value: unknown }[];
   /** Approve mode: what the steps that change or send something will do once this is approved. */
   next?: NextActionDto[];
+  /** Approve mode: the steps that will act in another system as the approver, with their own key. */
+  actsAsYou?: ActsAsYouDto[];
   /** Approve mode: the object the approver may edit before approving. */
   editable?: Record<string, unknown> | null;
   /** Provide-input mode: JSON Schema of the fields to fill in. */

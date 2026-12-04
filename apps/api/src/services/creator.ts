@@ -80,6 +80,8 @@ Normally a node has one edge for each outcome, and steps run one after another. 
 
 Paths read earlier results: {{trigger.subject}}, {{trigger.text}} (the requester's own words), {{trigger.quoted}} (forwarded or quoted content), {{requester.name}}, {{requester.email}}, {{nodes.<id>.output.<field>}}, {{rules.<name>}}. A node may only read nodes that run before it. "{{a ?? b}}" takes the first that has a value. A list item is read by its position: {{nodes.<id>.output.items.0}}.
 
+An action of another system acts there as the requester, with their own key. When the request says the person who approved a step does the next thing in that system ("once the manager approves, it is validated in the manager's name"), add "actAs": { "approverOf": "<approval id>" } to that action node: it then acts as the person who approved that approval (mode "approve"), which must come before it on every path, reached by its "approved" edge. Only actions of another system and "download_file" can have "actAs". Leave it out otherwise.
+
 An action of another system may return files, such as a PDF. Its output then has "files", a list of { "id", "filename", "contentType", "size" }. An email action attaches them with { "type": "file", "file": "{{nodes.<id>.output.files.0.id}}" }, or "{{nodes.<id>.output.files}}" for all of them. A file is attached, never its link, when the action returned the file itself. When an action returns only a link to a file, add a "download_file" step right after it, with "url" the link and "connector" the name of the connector the link came from, written out (the part before the dot in the action's name, never a {{path}}); its output has "files" the same way.
 
 ${creatorHints().join('\n\n')}
@@ -135,7 +137,7 @@ async function issuesOf(raw: Raw, request: DraftRequest): Promise<{ definition?:
   if (!parsed.success) return { issues: parsed.error.issues.slice(0, 10).map((i) => i.path.join('.') + ': ' + i.message) };
 
   const granted = await grantedActions(request.workflowId);
-  const actions = Object.fromEntries((await actionDescriptions()).map((t) => [t.name, { class: granted.has(t.name) ? ('read' as const) : t.class }]));
+  const actions = Object.fromEntries((await actionDescriptions()).map((t) => [t.name, { class: granted.has(t.name) ? ('read' as const) : t.class, usesKeys: t.usesKeys }]));
   const issues = validateWorkflow(parsed.data, actions);
   issues.push(...(await missingActors(parsed.data)));
   if (!raw.name.trim()) issues.push('"name" is empty.');

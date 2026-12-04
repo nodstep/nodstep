@@ -5,7 +5,7 @@
  * from the same definition the engine runs.
  */
 import { tierOf } from './settings';
-import type { NextActionDto } from './index';
+import type { ActsAsYouDto, NextActionDto } from './index';
 import { MAX_FOR_EACH, type Actor, type WorkflowNode } from './workflow';
 
 export interface ExplainNames {
@@ -63,6 +63,17 @@ export function nextActionLines(next: NextActionDto[] | undefined): string[] {
       ...a.params.map((p) => '    ' + p.label + ': ' + (p.later ?? plainText(p.value, '    '))),
     ]),
   ];
+}
+
+/** The steps that will act as the approver, as lines of plain text for an email or a chat message. */
+export function actsAsYouLines(steps: ActsAsYouDto[] | undefined): string[] {
+  if (!steps?.length) return [];
+  return ['', ...steps.map(actsAsYouText)];
+}
+
+/** "If you approve, the step "Validate the order" will act in erp as you, with your own key." */
+export function actsAsYouText(step: ActsAsYouDto): string {
+  return 'If you approve, the step "' + step.step + '" will act in ' + step.system + ' as you, with your own key.';
 }
 
 /** A path into the job's data, for example "nodes.read.output.amount", in words. */

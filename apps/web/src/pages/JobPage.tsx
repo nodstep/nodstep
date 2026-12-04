@@ -324,13 +324,19 @@ function Step({ step, names, dryRun, ended, requester }: { step: StepDto; names:
 /** A company value such as "purchase_approval_limit = 1000" reads "Purchase approval limit: 1000". */
 /**
  * Whose key an action of another system was called with, as recorded in its
- * trace: the requester's own, so that system shows them as the one who acted,
- * or the connector's shared credentials.
+ * trace: the requester's own, or the approver's the step acts as, so that
+ * system shows them as the one who acted; or the connector's shared credentials.
  */
 function actedAsNote(trace: unknown, requester: string): string | null {
-  const record = trace as { actedAs?: unknown; items?: { actedAs?: unknown }[] } | null;
-  const used = new Set([record?.actedAs, ...(Array.isArray(record?.items) ? record.items.map((i) => i?.actedAs) : [])].filter((a) => a === 'requester' || a === 'shared'));
+  const record = trace as { actedAs?: unknown; items?: { actedAs?: unknown }[]; actingFor?: { name?: string; approverOf?: string } } | null;
+  const used = new Set(
+    [record?.actedAs, ...(Array.isArray(record?.items) ? record.items.map((i) => i?.actedAs) : [])].filter((a) => a === 'requester' || a === 'approver' || a === 'shared'),
+  );
   if (used.size === 0) return null;
+  if (used.has('approver')) {
+    const by = record?.actingFor;
+    return 'Done with ' + (by?.name ?? 'the approver') + "'s own key (approver of “" + (by?.approverOf ?? 'an earlier step') + '”).';
+  }
   if (used.size > 1) return 'Done partly with ' + requester + "'s own key and partly with the shared credentials.";
   return used.has('requester') ? 'Done with ' + requester + "'s own key." : 'Done with the shared credentials.';
 }

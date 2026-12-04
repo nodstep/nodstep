@@ -18,7 +18,7 @@ import { loadUserPermissions } from '../services/users';
 import type { ActedAs } from '../services/connector-oauth';
 import type { ActionDefinition, ActionIdentity } from './connector';
 import { actionNames } from './builtin';
-import { allActions, findAction } from './registry';
+import { allActions, findAction, type RegisteredAction } from './registry';
 
 /** An action's plain name, such as "Email people outside the company"; a connector's action keeps its own name. */
 const titleOf = (name: string): string => actionNames.action(name) ?? name;
@@ -50,14 +50,17 @@ export function withoutEmptyOptionals(value: unknown, schema: unknown): unknown 
   return kept;
 }
 
+/** Whether an action calls another system with a person's key, so a step can act as an approver with it. */
+const usesKeys = (t: RegisteredAction): boolean => t.remote || t.definition.name === 'download_file';
+
 /** Every known action in full, for the workflow creator. */
-export async function actionDescriptions(): Promise<(ActionDefinition & { fileParams: string[] })[]> {
-  return (await allActions()).map((t) => ({ ...t.definition, fileParams: t.fileParams }));
+export async function actionDescriptions(): Promise<(ActionDefinition & { fileParams: string[]; usesKeys: boolean })[]> {
+  return (await allActions()).map((t) => ({ ...t.definition, fileParams: t.fileParams, usesKeys: usesKeys(t) }));
 }
 
 /** Every known action and its class, for the workflow validator. */
 export async function actionCatalogue(): Promise<Record<string, ActionInfo>> {
-  return Object.fromEntries((await allActions()).map((t) => [t.definition.name, { class: t.definition.class }]));
+  return Object.fromEntries((await allActions()).map((t) => [t.definition.name, { class: t.definition.class, usesKeys: usesKeys(t) }]));
 }
 
 export interface GateCall {
@@ -196,6 +199,9 @@ export async function callAction(given: GateCall): Promise<GateResult> {
     actedAs = used;
   };
   const acted = () => (actedAs ? { actedAs } : {});
+  // In the audit log, an approver the step acted as is named: the requester stays the one who asked.
+  const by = call.identity.actingFor;
+  const audited = () => ({ ...acted(), ...(actedAs === 'approver' && by ? { approver: { id: by.userId, name: by.name, email: by.email }, approverOf: by.approverOf } : {}) });
   if (action.repeatable) {
     const answer = await found.call(sent, call.identity, { nodeId: call.nodeId, onCredentials });
     return { result: await keep(answer), rules: applied, ...acted() };
@@ -240,7 +246,7 @@ export async function callAction(given: GateCall): Promise<GateResult> {
         actor: { id: call.identity.userId, email: call.identity.email },
         action: 'action.write_executed',
         object: 'job:' + call.identity.jobId,
-        detail: { action: action.name, node: call.nodeId, ...(call.item === undefined ? {} : { item: call.item }), params: call.params, ...acted() },
+        detail: { action: action.name, node: call.nodeId, ...(call.item === undefined ? {} : { item: call.item }), params: call.params, ...audited() },
       });
     }
   } catch (err) {
