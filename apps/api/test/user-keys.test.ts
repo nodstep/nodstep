@@ -180,7 +180,7 @@ describe("people's own keys: administration", () => {
     expect((await giveKey('erp', 'mei@acme.test', MEI_KEY)).status).toBe(200);
 
     expect((await connector('erp')).userKeys).toEqual([
-      { userId: meiId, name: 'Mei', email: 'mei@acme.test', headerNames: ['Authorization'], setBy: 'admin@acme.test', setAt: expect.any(String) },
+      { userId: meiId, name: 'Mei', email: 'mei@acme.test', headerNames: ['Authorization'], signIn: null, setBy: 'admin@acme.test', setAt: expect.any(String) },
     ]);
     expect((await connector('erp')).userCredentials).toBe('fallback');
     const people = (await admin.get('/api/users')).body as UserDto[];

@@ -267,7 +267,7 @@ function PeopleKeys({ connector, busy, run }: { connector: ConnectorDto; busy: b
   const [form, setForm] = useState<{ replacing: ConnectorUserKeyDto | null } | null>(null);
   const remove = async (key: ConnectorUserKeyDto) => {
     const sure = await askConfirm(
-      'Remove ' + key.name + "'s own key for " + connector.name + '? ' +
+      'Remove ' + key.name + "'s own " + (key.signIn ? 'sign-in' : 'key') + ' for ' + connector.name + '? ' +
         (connector.userCredentials === 'required'
           ? 'Their jobs then stop at any step that uses ' + connector.name + ' until they have a key again.'
           : 'Their jobs then use the shared credentials.'),
@@ -275,6 +275,12 @@ function PeopleKeys({ connector, busy, run }: { connector: ConnectorDto; busy: b
     );
     if (sure) await run(() => api('DELETE', '/api/connectors/' + connector.id + '/user-keys/' + key.userId));
   };
+  const how = (key: ConnectorUserKeyDto): string =>
+    !key.signIn
+      ? 'Key in ' + key.headerNames.join(', ')
+      : key.signIn.ended
+        ? 'Their sign-in has ended: they sign in again'
+        : 'Signed in themselves' + (key.signIn.renewsItself ? '' : " (can't be renewed)");
   return (
     <div className="stack">
       <h3 className="sub">People's own keys</h3>
@@ -282,6 +288,24 @@ function PeopleKeys({ connector, busy, run }: { connector: ConnectorDto; busy: b
         When a person has their own key here, the jobs they request use it to call {connector.name}, so {connector.name} records them as the one who acted and applies their own
         permissions there. Nodstep's groups, rules and approvals still come first. Each value is stored encrypted and is never shown again.
       </p>
+      {connector.type === 'mcp' && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={connector.peopleSignIn}
+            disabled={busy}
+            onChange={(e) => void run(() => api('PATCH', '/api/connectors/' + connector.id, { peopleSignIn: e.target.checked }))}
+          />{' '}
+          Each person may sign in at the server's sign-in page themselves, on their account page
+        </label>
+      )}
+      {connector.type === 'mcp' && (
+        <p className="muted small">
+          {connector.peopleSignIn
+            ? 'A sign-in is made by the person it is for, so nobody needs their password. Nodstep renews it by itself, so it does not run out like a key. Sign-ins already made stay if you turn this off; remove them below.'
+            : 'For a server with its own sign-in page: each person signs in as themselves, and Nodstep renews the sign-in by itself, so it does not run out like a key.'}
+        </p>
+      )}
       {connector.userKeys.length === 0 ? (
         <p className="muted small">Nobody has a key of their own yet.</p>
       ) : (
@@ -289,7 +313,7 @@ function PeopleKeys({ connector, busy, run }: { connector: ConnectorDto; busy: b
           <thead>
             <tr>
               <th>Person</th>
-              <th>Header</th>
+              <th>How</th>
               <th>Given</th>
               <th />
             </tr>
@@ -300,14 +324,16 @@ function PeopleKeys({ connector, busy, run }: { connector: ConnectorDto; busy: b
                 <td>
                   {key.name} <span className="muted small">{key.email}</span>
                 </td>
-                <td>{key.headerNames.join(', ')}</td>
+                <td className={key.signIn?.ended ? 'error' : undefined}>{how(key)}</td>
                 <td className="muted small">
-                  by {key.setBy} on {formatDate(key.setAt, true)}
+                  {key.signIn ? '' : 'by ' + key.setBy + ' '}on {formatDate(key.setAt, true)}
                 </td>
                 <td className="actions">
-                  <button className="link" disabled={busy} onClick={() => setForm({ replacing: key })}>
-                    Replace
-                  </button>
+                  {!key.signIn && (
+                    <button className="link" disabled={busy} onClick={() => setForm({ replacing: key })}>
+                      Replace
+                    </button>
+                  )}
                   <button className="link" disabled={busy} onClick={() => void remove(key)}>
                     Remove
                   </button>
@@ -404,6 +430,13 @@ function UserKeyForm({
         The key of their own user in {connector.name}, made there for them. Only this key is sent for their jobs: the shared credentials are not added, and are not tried if{' '}
         {connector.name} refuses it.
       </p>
+      {connector.type === 'mcp' && (
+        <p className="muted small">
+          {connector.peopleSignIn
+            ? "To use the server's sign-in page instead, the person signs in themselves on their account page. Nobody can sign in for someone else."
+            : "To use the server's sign-in page instead, turn on \"Each person may sign in\" above: the person then signs in themselves on their account page. Nobody can sign in for someone else."}
+        </p>
+      )}
       {error && <p className="error">{error}</p>}
       <div className="actions">
         <button className="primary" disabled={!userId || !value}>

@@ -182,26 +182,32 @@ function answered(address: string, err: unknown): unknown {
   return Object.assign(new Error(message), { code });
 }
 
-/** How the connector signs in: `keyOf` names the person whose own key it uses, if it is not the shared one. */
+/**
+ * How the connector signs in: `keyOf` names the person whose own credentials
+ * it uses, if they are not the shared ones; `signedIn` says those are a
+ * sign-in the person made themselves rather than a key an admin gave.
+ */
 export interface RemoteOptions {
   keyOf?: string;
+  signedIn?: boolean;
 }
 
 /**
- * A person's own key turned down: say whose, so an admin knows which key to
- * replace. Trying again would not help, and the shared credentials are never
- * used instead.
+ * A person's own key or sign-in turned down: say whose, so the right person
+ * puts it right. The shared credentials are never used instead. The status
+ * stays on the error, so a refused sign-in can be renewed and tried once more.
  */
-const ownKeyRefused = (address: string, keyOf: string, status: number): StepError => {
+const ownKeyRefused = (address: string, options: RemoteOptions, status: number): StepError => {
   let host = address;
   try {
     host = new URL(address).host;
   } catch {
     // Keep the address as given.
   }
-  return new StepError(
-    host + ' did not accept ' + keyOf + '\'s own key (it said ' + status + '). A system admin can replace it under People\'s own keys on the Connectors page.',
-  );
+  const message = options.signedIn
+    ? host + ' did not accept the sign-in of ' + options.keyOf + ' (it said ' + status + '). They can sign in again on their account page.'
+    : host + ' did not accept ' + options.keyOf + '\'s own key (it said ' + status + '). A system admin can replace it under People\'s own keys on the Connectors page.';
+  return Object.assign(new StepError(message), { code: status });
 };
 
 /* ---------- MCP ---------- */
@@ -219,7 +225,7 @@ function mcpConnector(settings: unknown, secrets: ConnectorSecrets | null, optio
     } catch (err) {
       const said = answered(url, err);
       const status = (said as { code?: unknown } | null)?.code;
-      if (options.keyOf !== undefined && (status === 401 || status === 403)) throw ownKeyRefused(url, options.keyOf, status);
+      if (options.keyOf !== undefined && (status === 401 || status === 403)) throw ownKeyRefused(url, options, status);
       throw reachable(url, said);
     } finally {
       await client.close().catch(() => undefined);
@@ -345,7 +351,7 @@ function httpConnector(settings: unknown, secrets: ConnectorSecrets | null, remo
       }
       const text = (await response.text()).slice(0, MAX_RESPONSE_CHARS);
       if (!response.ok) {
-        if (remote.keyOf !== undefined && (response.status === 401 || response.status === 403)) throw ownKeyRefused(baseUrl, remote.keyOf, response.status);
+        if (remote.keyOf !== undefined && (response.status === 401 || response.status === 403)) throw ownKeyRefused(baseUrl, remote, response.status);
         const message = 'The system answered ' + response.status + (text ? ': ' + text.slice(0, 300) : '');
         // A server fault may pass; a rejected request will not.
         if (response.status >= 500 || response.status === 429) throw new Error(message);

@@ -7,19 +7,20 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import type { AuditEntryDto, ConnectorDto } from '@nodstep/shared';
+import type { AuditEntryDto, ConnectorDto, MyConnectorDto, UserDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
 import { config } from '../src/config';
 import { db, pool } from '../src/db/client';
-import { connectors } from '../src/db/schema';
+import { connectors, connectorUserCredentials } from '../src/db/schema';
 import type { ActionIdentity } from '../src/actions/connector';
 import { findAction } from '../src/actions/registry';
-import { KEEP_SIGNED_IN_MS, keepSignInsAlive } from '../src/services/connector-oauth';
+import { KEEP_SIGNED_IN_MS, keepSignInsAlive, signInHeaders } from '../src/services/connector-oauth';
 import { Client, company, resetDb } from './helpers';
 
 let app: FastifyInstance;
 let admin: Client;
 let mei: Client;
+let sam: Client;
 let server: Server;
 let base: string;
 let mcpUrl: string;
@@ -129,7 +130,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetDb();
-  ({ admin, mei } = await company(app));
+  ({ admin, mei, sam } = await company(app));
   valid = new Set();
   refreshTokens = new Set();
   issued = 0;
@@ -148,11 +149,11 @@ const list = async (): Promise<ConnectorDto> => ((await admin.get('/api/connecto
 const add = async (): Promise<string> => ((await admin.post('/api/connectors', { type: 'mcp', name: 'erp', settings: { url: mcpUrl } })).body as { id: string }).id;
 const begin = async (id: string): Promise<URL> => new URL(((await admin.post('/api/connectors/' + id + '/sign-in')).body as { url: string }).url);
 /** Where the browser lands after the server sent it back, as the page reads it. */
-const answer = async (client: Client, query: Record<string, string>): Promise<URLSearchParams> => {
+const answer = async (client: Client, query: Record<string, string>, page = '/connectors'): Promise<URLSearchParams> => {
   const res = await client.download(CALLBACK + '?' + new URLSearchParams(query).toString());
   expect(res.status).toBe(302);
   const to = new URL(String(res.headers.location), 'http://nodstep');
-  expect(to.pathname + to.hash).toBe('/connectors');
+  expect(to.pathname + to.hash).toBe(page);
   return to.searchParams;
 };
 const signIn = async (): Promise<string> => {
@@ -418,5 +419,174 @@ describe('signing in to an MCP server on its own sign-in page', () => {
     expect((await list()).oauthClient).toBeNull();
     // An HTTP connector has no sign-in page.
     expect((await admin.post('/api/connectors', { type: 'http', name: 'rest', settings: { baseUrl: mcpUrl, actions: [{ name: 'a', method: 'GET', path: '/a' }] }, oauthClient: { clientId: 'x' } })).status).toBe(400);
+  });
+});
+
+/* ---------- A person's own sign-in ---------- */
+
+/** A step a person requested: it acts there as them where they have their own sign-in. */
+const as = async (client: Client): Promise<ActionIdentity> => {
+  const { user } = (await client.get('/api/me')).body as { user: { id: string; email: string; name: string } };
+  return { userId: user.id, email: user.email, name: user.name, jobId: '', jobNumber: 0 };
+};
+const whoamiAs = async (client: Client) => (await findAction('erp.whoami'))!.call({}, await as(client), {});
+const mine = async (client: Client): Promise<MyConnectorDto[]> => (await client.get('/api/me/connectors')).body as MyConnectorDto[];
+const beginMine = async (client: Client, id: string): Promise<URL> => {
+  const res = await client.post('/api/me/connectors/' + id + '/sign-in');
+  expect(res.status).toBe(200);
+  return new URL((res.body as { url: string }).url);
+};
+/** A person signs in on the server's page and lands on their account page. */
+const signInAs = async (client: Client, id: string): Promise<void> => {
+  const page = await beginMine(client, id);
+  expect((await answer(client, { code: 'good-code', state: page.searchParams.get('state')! }, '/account')).get('signed_in')).toBe('erp');
+};
+const openToPeople = async (id: string) => expect((await admin.patch('/api/connectors/' + id, { peopleSignIn: true })).status).toBe(200);
+const auditLog = async () => (await admin.get('/api/audit-log')).body as AuditEntryDto[];
+
+describe("a person's own sign-in", () => {
+  it('is made by the person themselves, where a system admin allows it, and their steps act with it', async () => {
+    const id = await signIn();
+    // Not open to people yet: nothing to show them, and nothing to start.
+    expect(await mine(mei)).toEqual([]);
+    expect((await mei.post('/api/me/connectors/' + id + '/sign-in')).status).toBe(403);
+    expect((await mei.patch('/api/connectors/' + id, { peopleSignIn: true })).status).toBe(403);
+    await openToPeople(id);
+    expect((await list()).peopleSignIn).toBe(true);
+    expect((await auditLog()).find((e) => e.action === 'connector.updated')!.detail).toMatchObject({ peopleSignIn: true });
+    expect(await mine(mei)).toEqual([{ connectorId: id, name: 'erp', url: mcpUrl, maySignIn: true, own: null }]);
+
+    const page = await beginMine(mei, id);
+    // Nodstep's registration at the sign-in service serves her too: no second one.
+    expect(registrations).toHaveLength(1);
+    expect(page.searchParams.get('client_id')).toBe('client-1');
+    const state = page.searchParams.get('state')!;
+    // Only she can finish it: the half-finished sign-in is hers.
+    expect((await answer(admin, { code: 'good-code', state }, '/account')).get('sign_in_failed')).toContain('not started here');
+    expect((await answer(sam, { code: 'good-code', state }, '/account')).get('sign_in_failed')).toContain('not started here');
+    expect((await answer(mei, { code: 'good-code', state }, '/account')).get('signed_in')).toBe('erp');
+    const herToken = 'at-' + issued;
+
+    expect(await whoamiAs(mei)).toMatchObject({ token: herToken });
+    // Anyone else still acts with the shared sign-in.
+    expect(await whoamiAs(sam)).toMatchObject({ token: 'at-1' });
+    // A download from the server is signed in as her too.
+    const [row] = await db.select().from(connectors).where(eq(connectors.id, id));
+    expect(await signInHeaders(row!, { userId: (await as(mei)).userId, name: 'Mei' })).toEqual({ Authorization: 'Bearer ' + herToken });
+
+    const meiId = (await as(mei)).userId;
+    expect((await list()).userKeys).toEqual([
+      { userId: meiId, name: 'Mei', email: 'mei@acme.test', headerNames: [], signIn: { renewsItself: true, ended: false }, setBy: 'mei@acme.test', setAt: expect.any(String) },
+    ]);
+    expect((await mine(mei))[0]!.own).toMatchObject({ kind: 'sign-in', renewsItself: true, ended: false });
+    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.email === 'mei@acme.test')!.ownKeys).toEqual(['erp']);
+    expect((await auditLog()).find((e) => e.action === 'connector.user_signed_in')!.detail).toEqual({
+      name: 'erp',
+      user: 'mei@acme.test',
+      signInService: base,
+      renewsItself: true,
+      replacedHeaders: [],
+    });
+    // Her tokens are in no response, not in the audit log, and not readable in the database.
+    expect(JSON.stringify([await list(), await mine(mei), await auditLog()])).not.toContain(herToken);
+    const [stored] = await db.select().from(connectorUserCredentials).where(eq(connectorUserCredentials.userId, meiId));
+    expect(stored!.configEncrypted).not.toContain(herToken);
+
+    // Turned off: hers stays until removed, and she can still end it, but not start another.
+    await admin.patch('/api/connectors/' + id, { peopleSignIn: false });
+    expect((await mine(mei))[0]).toMatchObject({ maySignIn: false, own: { kind: 'sign-in' } });
+    expect((await mei.post('/api/me/connectors/' + id + '/sign-in')).status).toBe(403);
+    expect(await mine(sam)).toEqual([]);
+  });
+
+  it("renews itself, and when it ends her steps stop rather than use the shared account", async () => {
+    const id = await signIn();
+    await openToPeople(id);
+    await signInAs(mei, id);
+    const signedInAt = issued;
+
+    // The server withdraws her token: renewed with her own renewal token, and the call goes through.
+    valid.delete('at-' + signedInAt);
+    expect(await whoamiAs(mei)).toMatchObject({ token: 'at-' + (signedInAt + 1) });
+    expect(tokenRequests.at(-1)!.get('refresh_token')).toBe('rt-' + signedInAt);
+
+    // Kept alive when idle, with the connector's own.
+    const dayLater = Date.now() + KEEP_SIGNED_IN_MS + 1000;
+    expect(await keepSignInsAlive(dayLater)).toEqual({ renewed: ['erp', 'erp (as Mei)'], ended: [], failed: [] });
+
+    // Her renewal is refused: hers ends, and only hers.
+    const herToken = (await whoamiAs(mei)) as { token: string };
+    valid.delete(herToken.token);
+    refreshTokens.delete('rt-' + herToken.token.slice(3));
+    const ended = 'The sign-in of Mei for "erp" has ended. They sign in again on their account page.';
+    await expect(whoamiAs(mei)).rejects.toThrow(ended);
+    await expect(whoamiAs(mei)).rejects.toThrow(ended);
+    expect(await whoamiAs(sam)).toMatchObject({ login: 'ada' });
+    expect((await list()).userKeys[0]!.signIn).toEqual({ renewsItself: false, ended: true });
+    expect((await mine(mei))[0]!.own).toMatchObject({ kind: 'sign-in', ended: true });
+
+    // Signing in again puts it right.
+    await signInAs(mei, id);
+    expect(await whoamiAs(mei)).toMatchObject({ token: 'at-' + issued });
+
+    // Signed out: her steps use the shared sign-in again, as for anyone without their own.
+    expect((await mei.call('DELETE', '/api/me/connectors/' + id + '/sign-in')).status).toBe(200);
+    expect((await mei.call('DELETE', '/api/me/connectors/' + id + '/sign-in')).status).toBe(404);
+    expect((await list()).userKeys).toEqual([]);
+    expect(await whoamiAs(mei)).toMatchObject({ login: 'ada' });
+    expect((await auditLog()).find((e) => e.action === 'connector.user_signed_out')!.detail).toEqual({ name: 'erp', user: 'mei@acme.test' });
+  });
+
+  it("replaces an admin's key and is replaced by one, and a new address forgets it", async () => {
+    const id = await signIn();
+    await openToPeople(id);
+    const meiId = (await as(mei)).userId;
+    valid.add('pasted');
+    await admin.call('PUT', '/api/connectors/' + id + '/user-keys/' + meiId, { headers: { Authorization: 'Bearer pasted' } });
+    expect((await mine(mei))[0]!.own).toMatchObject({ kind: 'key' });
+
+    // Started, not finished: her key keeps working meanwhile.
+    const page = await beginMine(mei, id);
+    expect(await whoamiAs(mei)).toMatchObject({ token: 'pasted' });
+    expect((await list()).userKeys[0]!.headerNames).toEqual(['Authorization']);
+    // An admin's key is not hers to remove.
+    expect((await mei.call('DELETE', '/api/me/connectors/' + id + '/sign-in')).status).toBe(200);
+    expect(await whoamiAs(mei)).toMatchObject({ token: 'pasted' });
+    expect((await answer(mei, { code: 'good-code', state: page.searchParams.get('state')! }, '/account')).get('sign_in_failed')).toContain('not started here');
+
+    await signInAs(mei, id);
+    expect(await whoamiAs(mei)).toMatchObject({ token: 'at-' + issued });
+    expect((await list()).userKeys[0]).toMatchObject({ headerNames: [], signIn: { ended: false } });
+    expect((await auditLog()).find((e) => e.action === 'connector.user_signed_in')!.detail).toMatchObject({ replacedHeaders: ['Authorization'] });
+
+    // An admin's key replaces her sign-in, and an admin can remove either.
+    await admin.call('PUT', '/api/connectors/' + id + '/user-keys/' + meiId, { headers: { Authorization: 'Bearer pasted' } });
+    expect(await whoamiAs(mei)).toMatchObject({ token: 'pasted' });
+    await signInAs(mei, id);
+    expect((await admin.call('DELETE', '/api/connectors/' + id + '/user-keys/' + meiId)).status).toBe(200);
+    expect((await mine(mei))[0]!.own).toBeNull();
+
+    // A new address, even on the same server: her sign-in was made for the old one.
+    await signInAs(mei, id);
+    await admin.patch('/api/connectors/' + id, { settings: { url: mcpUrl + '?site=2' } });
+    expect((await list()).userKeys).toEqual([]);
+    expect((await auditLog()).find((e) => e.action === 'connector.updated')!.detail).toMatchObject({ userSignInsRemoved: ['mei@acme.test'] });
+  });
+
+  it("counts as nothing until it is finished, and tells a person when the server has no sign-in page", async () => {
+    const id = await signIn();
+    await openToPeople(id);
+    await beginMine(mei, id);
+    expect((await list()).userKeys).toEqual([]);
+    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.email === 'mei@acme.test')!.ownKeys).toEqual([]);
+    expect(await whoamiAs(mei)).toMatchObject({ token: 'at-1' });
+    // Where each person's own is needed, the step says she can sign in herself.
+    await admin.patch('/api/connectors/' + id, { userCredentials: 'required' });
+    await expect(whoamiAs(mei)).rejects.toThrow('They can sign in to it on their account page');
+
+    offerSignIn = false;
+    const none = await mei.post('/api/me/connectors/' + id + '/sign-in');
+    expect(none.status).toBe(400);
+    expect((none.body as { error: string }).error).toContain('A system admin can give you a key of your own instead.');
   });
 });

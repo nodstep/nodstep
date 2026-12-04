@@ -1,13 +1,21 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { AiClassificationDto, ConnectorDto } from '@nodstep/shared';
-import { requireSystemAdmin } from '../auth/session';
+import type { AiClassificationDto, ConnectorDto, MyConnectorDto } from '@nodstep/shared';
+import { requireSystemAdmin, requireUser } from '../auth/session';
 import { HttpError } from '../errors';
 import { appUrl } from '../gateway/outbound';
 import { requireAiModel, sharedModel } from '../model';
 import { classifyActionsWithAi } from '../services/classify-actions';
-import { beginConnectorSignIn, finishConnectorSignIn, OAUTH_CALLBACK_PATH } from '../services/connector-oauth';
-import { classifyAction, createConnector, deleteConnector, listConnectors, removeUserKey, setFileParams, setUserKey, syncActions, updateConnector } from '../services/connectors';
+import {
+  beginConnectorSignIn,
+  beginPersonSignIn,
+  endPersonSignIn,
+  finishConnectorSignIn,
+  finishPersonSignIn,
+  isPersonSignIn,
+  OAUTH_CALLBACK_PATH,
+} from '../services/connector-oauth';
+import { classifyAction, createConnector, deleteConnector, listConnectors, myConnectors, removeUserKey, setFileParams, setUserKey, syncActions, updateConnector } from '../services/connectors';
 
 const IdParam = z.object({ id: z.string().uuid() });
 const UserKeyParams = z.object({ id: z.string().uuid(), userId: z.string().uuid() });
@@ -75,15 +83,22 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * The MCP server's sign-in page sends the browser back here. The tokens are
-   * kept, the connector's actions are read, and the admin lands on the
-   * Connectors page again, with a note saying how it went.
+   * The MCP server's sign-in page sends the browser back here. For the
+   * connector's own sign-in the tokens are kept, the connector's actions are
+   * read, and the admin lands on the Connectors page again; for a person's own
+   * sign-in they land on their account page. Either way with a note saying how
+   * it went.
    */
   app.get(OAUTH_CALLBACK_PATH, async (req, reply) => {
-    const back = (params: Record<string, string>) => reply.redirect('/connectors?' + new URLSearchParams(params).toString());
+    const answer = z.object({ state: z.string().optional(), code: z.string().optional(), error: z.string().optional(), error_description: z.string().optional() }).parse(req.query);
+    const personal = isPersonSignIn(answer.state);
+    const back = (params: Record<string, string>) => reply.redirect((personal ? '/account?' : '/connectors?') + new URLSearchParams(params).toString());
     try {
+      if (personal) {
+        const connector = await finishPersonSignIn(requireUser(req).user, answer);
+        return back({ signed_in: connector.name });
+      }
       const auth = await requireSystemAdmin(req);
-      const answer = z.object({ state: z.string().optional(), code: z.string().optional(), error: z.string().optional(), error_description: z.string().optional() }).parse(req.query);
       const connector = await finishConnectorSignIn(auth.user, answer);
       await syncActions(connector.id, auth.user);
       return back({ signed_in: connector.name });
@@ -91,6 +106,24 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
       if (!(err instanceof HttpError)) req.log.error({ err }, 'A connector sign-in could not be finished');
       return back({ sign_in_failed: err instanceof HttpError ? err.message : 'The sign-in could not be finished. Try again.' });
     }
+  });
+
+  /* ---------- A person's own sign-ins, on their account page ---------- */
+
+  /** The systems this person may sign in to themselves, and what Nodstep holds for them there. Never a key or token. */
+  app.get('/api/me/connectors', async (req): Promise<MyConnectorDto[]> => myConnectors(requireUser(req).user.id));
+
+  /** Start this person's own sign-in at the server's sign-in page. Answers with that page's address, for the browser to open. */
+  app.post('/api/me/connectors/:id/sign-in', async (req): Promise<{ url: string }> => {
+    const auth = requireUser(req);
+    return { url: await beginPersonSignIn(auth.user, IdParam.parse(req.params).id) };
+  });
+
+  /** End this person's own sign-in. A key a system admin gave them stays. */
+  app.delete('/api/me/connectors/:id/sign-in', async (req) => {
+    const auth = requireUser(req);
+    await endPersonSignIn(auth.user, IdParam.parse(req.params).id);
+    return { ok: true };
   });
 
   /**

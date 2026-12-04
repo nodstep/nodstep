@@ -108,6 +108,8 @@ export const UpdateConnectorSchema = z
     downloadHosts: z.array(DownloadHostSchema).max(20, 'List at most 20 hosts.').optional(),
     /** What a call does for a requester with no key of their own. */
     userCredentials: UserCredentialsSchema.optional(),
+    /** Each person may sign in at an MCP server's own sign-in page themselves, on their account page. */
+    peopleSignIn: z.boolean().optional(),
   })
   .strict();
 
@@ -132,11 +134,29 @@ export interface ConnectorUserKeyDto {
   userId: string;
   name: string;
   email: string;
-  /** The names of the headers. Their values are never returned. */
+  /** The names of the headers a system admin gave. Their values are never returned. Empty for a sign-in. */
   headerNames: string[];
-  /** Email of the system admin who gave the key. */
+  /**
+   * Set when the person signed in at the server's sign-in page themselves:
+   * whether Nodstep renews it by itself, and whether it has ended. The tokens
+   * are never returned.
+   */
+  signIn: { renewsItself: boolean; ended: boolean } | null;
+  /** Email of the system admin who gave the key, or of the person who signed in. */
   setBy: string;
   setAt: string;
+}
+
+/** A system a person may sign in to themselves, as shown on their account page. */
+export interface MyConnectorDto {
+  connectorId: string;
+  name: string;
+  /** The address of the server, for the person to recognise it. */
+  url: string;
+  /** A system admin lets people sign in to it themselves now. Off: an existing sign-in can only be ended. */
+  maySignIn: boolean;
+  /** What Nodstep holds for them now: nothing, a key a system admin gave, or their own sign-in. */
+  own: { kind: 'key'; at: string } | { kind: 'sign-in'; at: string; renewsItself: boolean; ended: boolean } | null;
 }
 
 /** A connector action that workflows can use, as shown to the people who build workflows. */
@@ -179,6 +199,8 @@ export interface ConnectorDto {
   userCredentials: UserCredentials;
   /** The people a system admin gave a key of their own for this system. Only the header names are returned, never the values. */
   userKeys: ConnectorUserKeyDto[];
+  /** Each person may sign in at the server's own sign-in page themselves, on their account page. MCP only. */
+  peopleSignIn: boolean;
   /**
    * What still needs the connector's actions: the names of the workflows in use, or
    * waiting for approval, that call one, and the numbers of the unfinished jobs that do.

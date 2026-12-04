@@ -14,6 +14,7 @@ import type { DbOrTx, Tx } from '../db/client';
 import { connectorUserCredentials, connectors, emailChanges, loginTokens, roles, sessions, userRoles, users, workflows, workflowVersions } from '../db/schema';
 import { HttpError } from '../errors';
 import { audit } from '../audit';
+import { ownKind, userSecrets } from './connector-oauth';
 import { sendMail } from '../mailer';
 
 export const normalizeEmail = (email: string): string => email.trim().toLowerCase();
@@ -79,7 +80,7 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
     )
     .orderBy(asc(roles.name));
   const keyRows = await dbOrTx
-    .select({ userId: connectorUserCredentials.userId, connector: connectors.name })
+    .select({ userId: connectorUserCredentials.userId, connector: connectors.name, configEncrypted: connectorUserCredentials.configEncrypted })
     .from(connectorUserCredentials)
     .innerJoin(connectors, eq(connectors.id, connectorUserCredentials.connectorId))
     .where(inArray(connectorUserCredentials.userId, userRows.map((u) => u.id)))
@@ -97,7 +98,8 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
     hasPassword: u.passwordHash !== null,
     invited: u.invitedAt !== null,
     slackName: u.slackUserId ? (u.slackName ?? u.slackUserId) : null,
-    ownKeys: keyRows.filter((k) => k.userId === u.id).map((k) => k.connector),
+    // A sign-in started and never finished is nothing yet.
+    ownKeys: keyRows.filter((k) => k.userId === u.id && ownKind(userSecrets(k))).map((k) => k.connector),
   }));
 }
 

@@ -55,10 +55,12 @@ async function maintain(): Promise<void> {
       // Once a day: the models the providers offer, so new ones can be chosen and retired ones in use are warned about.
       await ensureSettings();
       if (await refreshModelListIfDue()) log('Fetched the list of AI models from the providers.');
-      // Renew connector sign-ins nothing has used for a day, so they do not end while idle.
+      // Renew sign-ins, the connectors' and people's own, that nothing has used for a day, so they do not end while idle.
       const signIns = await keepSignInsAlive();
-      if (signIns.renewed.length) log('Renewed the sign-in of idle connectors: ' + signIns.renewed.join(', '));
-      if (signIns.ended.length) log('The sign-in has ended for: ' + signIns.ended.join(', ') + '. A system admin signs in again on the Connectors page.');
+      if (signIns.renewed.length) log('Renewed idle sign-ins: ' + signIns.renewed.join(', '));
+      if (signIns.ended.length) {
+        log('The sign-in has ended for: ' + signIns.ended.join(', ') + '. A system admin signs in again on the Connectors page; a person signs in again on their account page.');
+      }
       if (signIns.failed.length) console.error(logPrefix() + 'Could not renew the sign-in of: ' + signIns.failed.join(', '));
     },
     { onError: report('Maintenance failed') },

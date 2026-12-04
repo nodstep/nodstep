@@ -679,11 +679,18 @@ export const connectors = pgTable('connectors', {
    * system: use the connector's shared credentials, or stop the step.
    */
   userCredentials: text('user_credentials').$type<'fallback' | 'required'>().notNull().default('fallback'),
+  /**
+   * Each person may sign in at the MCP server's own sign-in page themselves,
+   * on their account page, to get credentials of their own. Off until a
+   * system admin turns it on.
+   */
+  peopleSignIn: boolean('people_sign_in').notNull().default(false),
   createdAt: createdAt(),
 });
 
 /**
- * A person's own credentials for a connector, given by a system admin. A
+ * A person's own credentials for a connector: a key a system admin gave, or a
+ * sign-in the person made themselves at the server's sign-in page. A
  * job this person requested calls the system with these instead of the
  * connector's shared ones, so the other system records them as the one who
  * acted and applies their own permissions there.
@@ -698,9 +705,9 @@ export const connectorUserCredentials = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    /** The headers, encrypted at rest. Never shown again, and never placed in prompts or traces. */
+    /** The headers or the sign-in, encrypted at rest. Never shown again, and never placed in prompts or traces. */
     configEncrypted: text('config_encrypted').notNull(),
-    /** Email of the system admin who gave them. */
+    /** Email of the system admin who gave them, or of the person who signed in. */
     setBy: text('set_by').notNull(),
     createdAt: createdAt(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
