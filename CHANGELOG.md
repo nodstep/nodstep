@@ -7,6 +7,14 @@ are called out here.
 
 ## Unreleased
 
+- **People can sign in to a connector themselves.** For an MCP server with
+  its own sign-in page, a system admin can tick "Each person may sign in at
+  the server's sign-in page themselves" under People's own keys. Each person
+  then signs in from their account page, and the jobs they request act on
+  that server as them. Nodstep renews their sign-in by itself, so it does not
+  expire the way a pasted key does. If a person's sign-in ends, their steps
+  stop and tell them to sign in again; the shared account is never used in
+  their place. Adds a database column, applied on start.
 - **Connector sign-ins stay signed in while idle.** The worker renews a
   sign-in at a server's own sign-in page once a day, even when no job has
   called that server. Sign-in services end a sign-in whose renewal goes

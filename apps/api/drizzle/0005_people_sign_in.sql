@@ -1,0 +1,1 @@
+ALTER TABLE "connectors" ADD COLUMN "people_sign_in" boolean DEFAULT false NOT NULL;

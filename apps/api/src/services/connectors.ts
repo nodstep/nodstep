@@ -8,15 +8,16 @@ import {
   UserKeySchema,
   type ConnectorDto,
   type ConnectorUserKeyDto,
+  type MyConnectorDto,
   type WorkflowDefinition,
 } from '@nodstep/shared';
 import { audit, type Actor } from '../audit';
 import { db, type DbOrTx } from '../db/client';
 import { connectors, connectorUserCredentials, actionDefinitions, jobs, users, workflows, workflowVersions } from '../db/schema';
 import { HttpError } from '../errors';
-import { connectorClient, storedSecrets, type StoredSecrets, type StoredUserSecrets } from './connector-oauth';
+import { connectorClient, ownKind, storedSecrets, userSecrets, type StoredSecrets, type StoredUserSecrets } from './connector-oauth';
 import { canTakeFile } from './job-files';
-import { decryptSecrets, encryptSecrets } from './secrets';
+import { encryptSecrets } from './secrets';
 
 type ConnectorRow = typeof connectors.$inferSelect;
 type Use = ConnectorDto['usedBy'];
@@ -88,6 +89,7 @@ export async function listConnectors(): Promise<ConnectorDto[]> {
       downloadHosts: c.downloadHosts,
       userCredentials: c.userCredentials,
       userKeys: keys.get(c.id) ?? [],
+      peopleSignIn: c.peopleSignIn,
       usedBy: use.get(c.name) ?? { workflows: [], jobs: [] },
       actions: actions
         .filter((t) => t.connectorId === c.id)
@@ -104,7 +106,11 @@ export async function listConnectors(): Promise<ConnectorDto[]> {
     }));
 }
 
-/** People's own keys, keyed by connector id: who, which headers, and who gave them. Never the values. */
+/**
+ * People's own keys and sign-ins, keyed by connector id: who, which headers or
+ * whether it is a sign-in, and who gave them. Never the values or tokens. A
+ * sign-in started and never finished is nothing yet, and is left out.
+ */
 async function userKeys(): Promise<Map<string, ConnectorUserKeyDto[]>> {
   const rows = await db
     .select({ key: connectorUserCredentials, name: users.name, email: users.email })
@@ -113,17 +119,46 @@ async function userKeys(): Promise<Map<string, ConnectorUserKeyDto[]>> {
     .orderBy(asc(users.name));
   const keys = new Map<string, ConnectorUserKeyDto[]>();
   for (const { key, name, email } of rows) {
+    const secrets = userSecrets(key);
+    const kind = ownKind(secrets);
+    if (!kind) continue;
     const list = keys.get(key.connectorId) ?? keys.set(key.connectorId, []).get(key.connectorId)!;
     list.push({
       userId: key.userId,
       name,
       email,
-      headerNames: Object.keys(decryptSecrets<StoredUserSecrets>(key.configEncrypted)?.headers ?? {}),
+      headerNames: kind === 'key' ? Object.keys(secrets.headers!) : [],
+      signIn: kind === 'key' ? null : { renewsItself: Boolean(secrets.oauth?.tokens?.refresh_token), ended: kind === 'ended' },
       setBy: key.setBy,
       setAt: key.updatedAt.toISOString(),
     });
   }
   return keys;
+}
+
+/**
+ * The systems a person may sign in to themselves, for their account page:
+ * the active MCP connectors a system admin opened to it, and any other where
+ * they still have a sign-in, so they can end it.
+ */
+export async function myConnectors(userId: string): Promise<MyConnectorDto[]> {
+  const rows = await db.select().from(connectors).where(eq(connectors.type, 'mcp')).orderBy(asc(connectors.name));
+  const own = await db.select().from(connectorUserCredentials).where(eq(connectorUserCredentials.userId, userId));
+  return rows.flatMap((c): MyConnectorDto[] => {
+    const mine = own.find((o) => o.connectorId === c.id);
+    const secrets = mine ? userSecrets(mine) : {};
+    const kind = ownKind(secrets);
+    const at = mine?.updatedAt.toISOString() ?? '';
+    const ownDto: MyConnectorDto['own'] =
+      kind === 'key'
+        ? { kind: 'key', at }
+        : kind
+          ? { kind: 'sign-in', at, renewsItself: Boolean(secrets.oauth?.tokens?.refresh_token), ended: kind === 'ended' }
+          : null;
+    const open = c.peopleSignIn && c.status === 'active';
+    if (!open && ownDto?.kind !== 'sign-in') return [];
+    return [{ connectorId: c.id, name: c.name, url: addressOf(c.settings), maySignIn: open, own: ownDto }];
+  });
 }
 
 /**
@@ -333,19 +368,35 @@ export async function updateConnector(actor: Actor, connectorId: string, input: 
   if (body.filesMayLeave !== undefined && body.filesMayLeave !== connector.filesMayLeave) set.filesMayLeave = body.filesMayLeave;
   if (body.downloadHosts !== undefined && !sameJson(body.downloadHosts, connector.downloadHosts)) set.downloadHosts = body.downloadHosts;
   if (body.userCredentials !== undefined && body.userCredentials !== connector.userCredentials) set.userCredentials = body.userCredentials;
+  if (body.peopleSignIn !== undefined && body.peopleSignIn !== connector.peopleSignIn) {
+    if (connector.type !== 'mcp') throw new HttpError(400, 'Only an MCP connector signs in at a sign-in page.');
+    set.peopleSignIn = body.peopleSignIn;
+  }
   if (Object.keys(set).length === 0) return;
   // Moved to another server: people's own keys were given for the old one, and are never sent to the new one.
-  const movedServer = set.settings !== undefined && originOf(addressOf(connector.settings)) !== originOf(addressOf(set.settings));
-  const userKeysRemoved = await db.transaction(async (tx) => {
+  // A new address on the same server keeps their keys; their sign-ins were made for the old address, and go.
+  const newAddress = set.settings !== undefined && addressOf(connector.settings) !== addressOf(set.settings);
+  const movedServer = newAddress && originOf(addressOf(connector.settings)) !== originOf(addressOf(set.settings!));
+  const { userKeysRemoved, signInsRemoved } = await db.transaction(async (tx) => {
     await tx.update(connectors).set(set).where(eq(connectors.id, connectorId));
-    if (!movedServer) return [];
-    const gone = await tx
-      .delete(connectorUserCredentials)
-      .where(eq(connectorUserCredentials.connectorId, connectorId))
-      .returning({ userId: connectorUserCredentials.userId });
-    if (gone.length === 0) return [];
-    const people = await tx.select({ email: users.email }).from(users).where(inArray(users.id, gone.map((g) => g.userId)));
-    return people.map((p) => p.email).sort();
+    const removed = { keys: [] as string[], signIns: [] as string[] };
+    if (newAddress) {
+      for (const row of await tx.select().from(connectorUserCredentials).where(eq(connectorUserCredentials.connectorId, connectorId))) {
+        const secrets = userSecrets(row);
+        const kind = ownKind(secrets);
+        const keep: StoredUserSecrets = movedServer || !secrets.headers ? {} : { headers: secrets.headers };
+        if (ownKind(keep)) {
+          if (secrets.oauth) await tx.update(connectorUserCredentials).set({ configEncrypted: encryptSecrets(keep) }).where(eq(connectorUserCredentials.id, row.id));
+          continue;
+        }
+        await tx.delete(connectorUserCredentials).where(eq(connectorUserCredentials.id, row.id));
+        if (kind === 'key') removed.keys.push(row.userId);
+        else if (kind) removed.signIns.push(row.userId);
+      }
+    }
+    const emails = async (ids: string[]) =>
+      ids.length ? (await tx.select({ email: users.email }).from(users).where(inArray(users.id, ids))).map((p) => p.email).sort() : [];
+    return { userKeysRemoved: await emails(removed.keys), signInsRemoved: await emails(removed.signIns) };
   });
   await audit(db, {
     actor,
@@ -364,7 +415,9 @@ export async function updateConnector(actor: Actor, connectorId: string, input: 
       ...(set.filesMayLeave !== undefined ? { filesMayLeave: set.filesMayLeave } : {}),
       ...(set.downloadHosts !== undefined ? { downloadHosts: set.downloadHosts } : {}),
       ...(set.userCredentials !== undefined ? { userCredentials: set.userCredentials } : {}),
+      ...(set.peopleSignIn !== undefined ? { peopleSignIn: set.peopleSignIn } : {}),
       ...(userKeysRemoved.length ? { userKeysRemoved } : {}),
+      ...(signInsRemoved.length ? { userSignInsRemoved: signInsRemoved } : {}),
     },
   });
   // A change of address, actions or credentials may change what the connector offers.

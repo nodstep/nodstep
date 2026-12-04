@@ -4,11 +4,12 @@ import {
   permissionLines,
   roleLabel,
   type MeDto,
+  type MyConnectorDto,
   type MySlackDto,
   type SlackLinkOwnerDto,
   type WorkflowSummaryDto,
 } from '@nodstep/shared';
-import { api, errorMessage } from '../api';
+import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
 
 export function HomePage({ me }: { me: MeDto }) {
@@ -28,6 +29,7 @@ export function HomePage({ me }: { me: MeDto }) {
       </p>
       <EmailSection me={me} />
       <SlackLinkSection />
+      <SystemSignInsSection />
       <PasswordSection hasPassword={me.hasPassword} />
       <h2>What you can do</h2>
       <table>
@@ -41,6 +43,105 @@ export function HomePage({ me }: { me: MeDto }) {
         </tbody>
       </table>
     </>
+  );
+}
+
+/**
+ * Other systems you sign in to yourself, where a system admin allows it. Jobs
+ * you request then act there as you, with your own permissions, instead of
+ * with the shared account. The server's sign-in page sends you back here.
+ */
+function SystemSignInsSection() {
+  const [systems, setSystems] = useState<MyConnectorDto[] | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result] = useState(() => {
+    const query = new URLSearchParams(window.location.search);
+    const answer = { ok: query.get('signed_in'), failed: query.get('sign_in_failed') };
+    if (answer.ok || answer.failed) window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+    return answer;
+  });
+  const load = () =>
+    api<MyConnectorDto[]>('GET', '/api/me/connectors')
+      .then(setSystems)
+      .catch((err: unknown) => setError(errorMessage(err)));
+  useEffect(() => {
+    void load();
+  }, []);
+
+  if (!systems || (systems.length === 0 && !result.ok && !result.failed && !error)) return null;
+
+  const signIn = async (system: MyConnectorDto) => {
+    setBusy(true);
+    setError('');
+    try {
+      // Leaves this page for the server's sign-in page; the server sends the browser back here when it is done.
+      window.location.href = (await api<{ url: string }>('POST', '/api/me/connectors/' + system.connectorId + '/sign-in')).url;
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  };
+  const signOut = async (system: MyConnectorDto) => {
+    const after = system.own?.kind === 'sign-in' && system.maySignIn ? ' You can sign in again at any time.' : '';
+    if (!(await askConfirm('Sign out of ' + system.name + '? Jobs you request then stop acting there as you.' + after, { confirmLabel: 'Sign out' }))) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api('DELETE', '/api/me/connectors/' + system.connectorId + '/sign-in');
+      await load();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className={'panel' + (result.ok || result.failed ? ' highlight' : '')}>
+      <h2>Other systems</h2>
+      <p className="muted small">
+        Sign in to a system here, and the jobs you request act there as you, with what you may do there. Nodstep's rules and approvals still
+        come first. You sign in on that system's own page: Nodstep never sees your password there.
+      </p>
+      {result.ok && <p className="callout note">Signed in to {result.ok}. Jobs you request now act there as you.</p>}
+      {result.failed && <p className="error">{result.failed}</p>}
+      {error && <p className="error">{error}</p>}
+      {systems.length > 0 && (
+        <table>
+          <tbody>
+            {systems.map((system) => (
+              <tr key={system.connectorId}>
+                <th scope="row">
+                  {system.name} <span className="muted small">{system.url}</span>
+                </th>
+                <td>
+                  {system.own === null
+                    ? 'Not signed in.'
+                    : system.own.kind === 'key'
+                      ? 'A system admin gave you a key of your own here on ' + formatDate(system.own.at) + '. Signing in replaces it.'
+                      : system.own.ended
+                        ? 'Your sign-in has ended. Jobs that act here as you stop until you sign in again.'
+                        : 'Signed in on ' + formatDate(system.own.at) + '.' + (system.own.renewsItself ? ' Nodstep keeps it renewed.' : ' It ends when the system says so; then sign in again.')}
+                </td>
+                <td className="actions">
+                  {system.maySignIn && (
+                    <button className={system.own?.kind === 'sign-in' && !system.own.ended ? '' : 'primary'} disabled={busy} onClick={() => void signIn(system)}>
+                      {system.own?.kind === 'sign-in' ? 'Sign in again' : 'Sign in'}
+                    </button>
+                  )}
+                  {system.own?.kind === 'sign-in' && (
+                    <button disabled={busy} onClick={() => void signOut(system)}>
+                      Sign out
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }
 
