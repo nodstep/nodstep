@@ -1,9 +1,6 @@
 # `docker compose up` brings up a working instance at http://localhost:3000.
 # No .env file is needed: a system admin sets everything up in the web UI.
 # A .env file next to this one can still preset values; see .env.example.
-#
-# The app and worker use the image published with each release. To run the
-# code in this folder instead, use `docker compose up --build`.
 services:
   postgres:
     image: postgres:16-alpine
@@ -29,9 +26,8 @@ services:
       - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
 
   app:
-    # Changed with each release, to the version being released.
-    image: &image ghcr.io/nodstep/nodstep:0.5.0
     build: .
+    image: nodstep
     environment: &app-env
       DATABASE_URL: postgres://nodstep:${POSTGRES_PASSWORD:-nodstep}@postgres:5432/nodstep
       APP_URL: ${APP_URL:-http://localhost:${PORT:-3000}}
@@ -92,7 +88,7 @@ services:
     restart: unless-stopped
 
   worker:
-    image: *image
+    image: nodstep
     command: ["node", "dist/worker.js"]
     environment: *app-env
     volumes: *app-data

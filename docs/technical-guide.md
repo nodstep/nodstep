@@ -44,8 +44,7 @@ engine, not the AI model, decides which step runs next.
 | Data folder | Holds the encryption key for stored credentials and the one-time setup code, outside the database. Shared by the API server and the worker. | — |
 
 One Docker image contains both the API server and the worker. The Compose file
-runs it twice: once as `app` and once as `worker`. Each release publishes the
-image as `ghcr.io/nodstep/nodstep`, for amd64 and arm64.
+runs it twice: once as `app` and once as `worker`.
 
 The worker runs four job loops concurrently, checks schedules every
 20 seconds, and polls mailboxes every `IMAP_POLL_SECONDS` (30 by default). A
@@ -279,17 +278,13 @@ triggers reject `UPDATE`, `DELETE` and `TRUNCATE`.
 ```bash
 git clone https://github.com/nodstep/nodstep.git
 cd nodstep
-docker compose up
+docker compose up --build
 ```
 
-Docker downloads the published image of the release named in
-`docker-compose.yml`. When Nodstep is ready, the terminal shows the address to
-open and the [setup code](#first-run-setup-and-the-setup-code). To use another
-port, set `PORT`, for example `PORT=8080 docker compose up`. No `.env` file is
+When Nodstep is ready, the terminal shows the address to open and the
+[setup code](#first-run-setup-and-the-setup-code). To use another port, set
+`PORT`, for example `PORT=8080 docker compose up --build`. No `.env` file is
 needed.
-
-To run the code in the folder instead, such as a change of your own or the
-latest `main`, build the image locally with `docker compose up --build`.
 
 The Compose file starts four services:
 
@@ -297,7 +292,7 @@ The Compose file starts four services:
 | --- | --- | --- |
 | `postgres` | `postgres:16-alpine` | The database, on the `pgdata` volume. Not published outside Docker. |
 | `mailpit` | `axllent/mailpit` | A mail catcher for trying Nodstep out, published on `127.0.0.1:8025` only. |
-| `app` | `ghcr.io/nodstep/nodstep`, or built from `Dockerfile` with `--build` | The API server and web UI, on `PORT` (3000). Applies migrations at start. Health check: `GET /api/health`. |
+| `app` | built from `Dockerfile` | The API server and web UI, on `PORT` (3000). Applies migrations at start. Health check: `GET /api/health`. |
 | `worker` | the same image | Runs jobs and polling. Starts after `app` is healthy. |
 
 `app` and `worker` share the `nodstep-data` volume, mounted at `/app/data`.
@@ -592,11 +587,8 @@ reveal the stored credentials.
 
 ```bash
 git pull
-docker compose up -d
+docker compose up -d --build
 ```
-
-`git pull` brings a `docker-compose.yml` that names the new release, and
-Docker downloads its image. If you build the image yourself, add `--build`.
 
 Migrations run automatically when `app` starts; the worker starts only once
 `app` is healthy. With several companies hosted, every company's database is

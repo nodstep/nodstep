@@ -92,11 +92,10 @@ as Ollama on your own computers; a provider bills model usage separately.
 ```bash
 git clone https://github.com/nodstep/nodstep.git
 cd nodstep
-docker compose up
+docker compose up --build
 ```
 
-Docker downloads the ready-made Nodstep image. Once Nodstep is running, the
-terminal shows:
+Once Nodstep is running, the terminal shows:
 
 ```text
 Open http://localhost:3000 and enter this setup code:
