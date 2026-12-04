@@ -456,8 +456,8 @@ Nodstep can create the first system admin.
 
 - At first start, the server generates a code (four groups of four characters),
   keeps it in the data folder and, once it is ready, writes it to the log with
-  the address to open. With `docker compose up`, that is the terminal. Spaces, hyphens and
-  letter case do not matter when it is typed.
+  the address to open. With `docker compose up`, that is the terminal. Spaces,
+  hyphens and letter case do not matter when it is typed.
 - `SETUP_CODE` sets a code of your own instead. `SETUP_CODE=off` asks for no
   code; use it only where nobody else can reach the server before setup is
   complete.
