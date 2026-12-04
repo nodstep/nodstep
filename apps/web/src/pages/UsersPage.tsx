@@ -13,6 +13,8 @@ interface Draft {
   managerId: string;
   /** yyyy-mm-dd, or empty for no expiry. */
   expires: string;
+  /** New users only: email the invitation now, or hold it back until Nodstep is ready. */
+  sendInvitation: boolean;
 }
 
 
@@ -37,6 +39,8 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
   const [invite, setInvite] = useState<(InvitationLinkDto & { name: string; copied: boolean }) | null>(null);
   /** What happened to the invitation just sent: delivered, held in the mail catcher, or not sent at all. */
   const [sent, setSent] = useState<{ name: string; email: string; delivery: SignInMethodsDto['delivery']; again?: boolean } | null>(null);
+  /** The name of someone just added without an invitation. */
+  const [held, setHeld] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -66,6 +70,7 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
       isAdmin: u.isAdmin,
       managerId: u.managerId ?? '',
       expires: toDay(u.expiresAt),
+      sendInvitation: false,
     });
   };
 
@@ -93,11 +98,16 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
           isAdmin: draft.isAdmin,
           managerId: draft.managerId || null,
           expiresAt: toExpiry(draft.expires),
+          sendInvitation: draft.sendInvitation,
         });
-        // Say where the invitation went. Without email, the link to pass on is made at once.
-        const { delivery } = await api<SignInMethodsDto>('GET', '/api/auth/methods');
-        setSent({ name: created.name, email: created.email, delivery });
-        if (delivery.kind === 'log') await copyLink(created);
+        if (draft.sendInvitation) {
+          // Say where the invitation went. Without email, the link to pass on is made at once.
+          const { delivery } = await api<SignInMethodsDto>('GET', '/api/auth/methods');
+          setSent({ name: created.name, email: created.email, delivery });
+          if (delivery.kind === 'log') await copyLink(created);
+        } else {
+          setHeld(created.name);
+        }
       }
       const wasSelf = draft.id === meId;
       setDraft(null);
@@ -123,17 +133,23 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
     }
   };
 
-  /** Email the invitation again, with a new link; earlier links stop working. */
+  /** Email the invitation, the first one or again with a new link; earlier links stop working. */
   const resend = async (u: UserDto) => {
-    if (!(await askConfirm('Email a new invitation to ' + u.name + ' at ' + u.email + '? Any earlier invitation link for them stops working.', { confirmLabel: 'Resend', danger: false }))) return;
+    const question = u.invited
+      ? 'Email a new invitation to ' + u.name + ' at ' + u.email + '? Any earlier invitation link for them stops working.'
+      : 'Email the invitation to ' + u.name + ' at ' + u.email + '? With it they choose their password and can sign in.';
+    if (!(await askConfirm(question, { confirmLabel: u.invited ? 'Resend' : 'Send', danger: false }))) return;
     setError('');
     setInvite(null);
     setSent(null);
+    setHeld(null);
     try {
       await api('POST', `/api/users/${u.id}/resend-invitation`);
       const { delivery } = await api<SignInMethodsDto>('GET', '/api/auth/methods');
-      setSent({ name: u.name, email: u.email, delivery, again: true });
+      setSent({ name: u.name, email: u.email, delivery, again: u.invited });
       if (delivery.kind === 'log') await copyLink(u);
+      // Someone not invited before now is.
+      else if (!u.invited) await load();
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -142,6 +158,7 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
   const copyLink = async (u: UserDto) => {
     setError('');
     setInvite(null);
+    setHeld(null);
     try {
       const made = await api<InvitationLinkDto>('POST', `/api/users/${u.id}/invitation-link`);
       let copied = false;
@@ -152,6 +169,8 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
         // The link is on the page to copy by hand.
       }
       setInvite({ ...made, name: u.name, copied });
+      // A link made for someone not invited before counts as their invitation.
+      if (!u.invited) await load();
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -169,15 +188,34 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
           onClick={() => {
             setFormError('');
             setSent(null);
+            setHeld(null);
             setInvite(null);
             // New users start in the default groups, such as Staff.
-            setDraft({ id: null, name: '', email: '', status: 'active', roleIds: roles.filter((r) => r.isDefault).map((r) => r.id), isAdmin: false, managerId: '', expires: '' });
+            setDraft({
+              id: null,
+              name: '',
+              email: '',
+              status: 'active',
+              roleIds: roles.filter((r) => r.isDefault).map((r) => r.id),
+              isAdmin: false,
+              managerId: '',
+              expires: '',
+              sendInvitation: true,
+            });
           }}
         >
-          Invite user
+          Add user
         </button>
       </div>
       {error && <p className="error">{error}</p>}
+      {held && (
+        <p className="callout note">
+          Added {held}. No invitation was sent. When you are ready, use Send invitation next to their name.{' '}
+          <button className="link" onClick={() => setHeld(null)}>
+            Close
+          </button>
+        </p>
+      )}
       {sent && (
         <p className="callout note">
           {sent.delivery.kind === 'inbox' ? (
@@ -224,7 +262,7 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
 
       {draft && (
         <form className="panel" onSubmit={save}>
-          <h2>{draft.id ? `Edit ${draft.name} (${draft.email})` : 'Invite a user'}</h2>
+          <h2>{draft.id ? `Edit ${draft.name} (${draft.email})` : 'Add a user'}</h2>
           <div className="grid">
             <label>
               Name
@@ -285,13 +323,27 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
             ))}
             {draft.roleIds.length === 0 && !draft.isAdmin && <p className="muted small">Choose at least one group, or make the user a system admin.</p>}
           </fieldset>
+          {!draft.id && (
+            <>
+              <label className="check">
+                <input type="checkbox" checked={draft.sendInvitation} onChange={(e) => setDraft({ ...draft, sendInvitation: e.target.checked })} />
+                Send the invitation now
+              </label>
+              {!draft.sendInvitation && (
+                <p className="muted small">
+                  They are added without being told, for example while Nodstep is still being set up. They can already email the AI, if their
+                  address is allowed under Settings, in Email. When you are ready, use Send invitation next to their name.
+                </p>
+              )}
+            </>
+          )}
           <p className="muted">
-            Inviting someone, or changing their groups or system admin tick, is recorded in the audit log and emailed to all system admins.
+            Adding someone, or changing their groups or system admin tick, is recorded in the audit log and emailed to all system admins.
           </p>
           {formError && <p className="error">{formError}</p>}
           <div className="actions">
             <button className="primary" disabled={busy || (draft.roleIds.length === 0 && !draft.isAdmin)}>
-              {draft.id ? 'Save changes' : 'Send invitation'}
+              {draft.id ? 'Save changes' : draft.sendInvitation ? 'Add and send invitation' : 'Add user'}
             </button>
             <button type="button" onClick={() => setDraft(null)}>
               Cancel
@@ -323,7 +375,7 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
               <td>{users.find((m) => m.id === u.managerId)?.name ?? ''}</td>
               <td>
                 <span className={`badge ${u.status}`}>{u.status === 'active' ? 'Active' : 'Disabled'}</span>
-                {!u.hasPassword && <div className="muted small">Has not chosen a password yet</div>}
+                {!u.hasPassword && <div className="muted small">{u.invited ? 'Has not chosen a password yet' : 'Not invited yet'}</div>}
                 {u.slackName && <div className="muted small">Slack: {u.slackName}</div>}
                 {u.ownKeys.length > 0 && <div className="muted small">Own keys: {u.ownKeys.join(', ')}</div>}
               </td>
@@ -336,7 +388,7 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
                   <>
                     <br />
                     <button className="link" onClick={() => void resend(u)}>
-                      Resend invitation
+                      {u.invited ? 'Resend invitation' : 'Send invitation'}
                     </button>
                     <br />
                     <button className="link" onClick={() => void copyLink(u)}>

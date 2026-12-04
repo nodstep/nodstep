@@ -36,6 +36,8 @@ export const users = pgTable('users', {
   name: text('name').notNull(),
   /** scrypt hash of the person's password. Null until they choose one. */
   passwordHash: text('password_hash'),
+  /** When an invitation was first emailed or a link made for them. Null while an admin holds it back. */
+  invitedAt: ts('invited_at'),
   status: text('status').$type<'active' | 'disabled'>().notNull().default('active'),
   /** Optional expiry, after which the account is disabled automatically. */
   expiresAt: ts('expires_at'),

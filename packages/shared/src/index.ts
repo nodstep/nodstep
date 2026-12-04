@@ -164,6 +164,8 @@ export interface UserDto {
   roles: { id: string; name: string }[];
   /** False until they choose a password, from their invitation or "Forgot your password?". */
   hasPassword: boolean;
+  /** False while an admin has added them but not yet sent an invitation or made a link for them. */
+  invited: boolean;
   /** Their name in Slack, once they have linked their Slack account. */
   slackName: string | null;
   /** The connectors a system admin gave them a key of their own for, by name. */
