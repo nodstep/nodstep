@@ -8,7 +8,7 @@
  * approval that can be decided with a plain yes or no has buttons; anything
  * that needs values typed or changed is decided in Nodstep itself.
  */
-import { fieldName, nextActionLines, plainText } from '@nodstep/shared';
+import { actsAsYouLines, fieldName, nextActionLines, plainText } from '@nodstep/shared';
 import { db } from '../../db/client';
 import { messages } from '../../db/schema';
 import type { Notice, Person } from '../../engine/actors';
@@ -51,6 +51,7 @@ function approvalLines(input: ApprovalStepInput, link: string): string[] {
     '',
     ...input.show.map((item) => plain(item.label + ': ' + plainText(item.value))),
     ...nextActionLines(input.next).map(plain),
+    ...actsAsYouLines(input.actsAsYou).map(plain),
     ...(input.editable
       ? ['', input.mode === 'approve' ? 'You can change:' : 'Already known:', ...Object.entries(input.editable).map(([k, v]) => plain('  ' + (properties[k]?.title ?? fieldName(k)) + ': ' + plainText(v, '  ')))]
       : []),

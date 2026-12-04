@@ -32,6 +32,7 @@ import { StepError } from '../engine/types';
 import { HttpError } from '../errors';
 import { appUrl } from '../gateway/outbound';
 import { remoteConnector, type RemoteConnector } from '../actions/remote';
+import type { ActionIdentity } from '../actions/connector';
 import { guardedFetch } from './guarded-fetch';
 import { decryptSecrets, encryptSecrets } from './secrets';
 
@@ -309,14 +310,22 @@ async function accessToken(connectorId: string, name: string, refused?: string):
 
 /* ---------- A person's own credentials ---------- */
 
-/** The person a call is made for: the requester of the job. */
+/** The person a call is made for: the requester of the job, or the approver the step acts as. */
 export interface Requester {
   userId: string;
   name: string;
+  /** Set when the step acts as the person who approved this approval step (its name): their own key only. */
+  approverOf?: string;
 }
 
-/** Whose credentials a call used: the requester's own, or the connector's shared ones. */
-export type ActedAs = 'requester' | 'shared';
+/** The person whose key a call of the step uses: the approver it acts as, otherwise the requester. */
+export function personFor(identity: ActionIdentity): Requester {
+  const by = identity.actingFor;
+  return by ? { userId: by.userId, name: by.name, approverOf: by.approverOf } : { userId: identity.userId, name: identity.name };
+}
+
+/** Whose credentials a call used: the requester's own, the approver's own, or the connector's shared ones. */
+export type ActedAs = 'requester' | 'approver' | 'shared';
 
 /** What a person's own credentials hold, encrypted. */
 export interface StoredUserSecrets {
@@ -340,6 +349,16 @@ const noOwnKey = (requester: Requester, name: string): string =>
   name +
   '", and this system acts only with each person\'s own key. A system admin can add one under People\'s own keys on the Connectors page.';
 
+/** Why a call is refused when the step acts as an approver who has no key of their own. Never the shared account instead: it would hide who approved. */
+const noApproverKey = (approver: Requester, name: string): string =>
+  'This step acts as ' +
+  approver.name +
+  ', who approved "' +
+  approver.approverOf +
+  '", but they have no key of their own for "' +
+  name +
+  '". The shared account is not used in their place. A system admin can add one under People\'s own keys on the Connectors page; then try the job again.';
+
 type CallableRow = Pick<ConnectorRow, 'id' | 'name' | 'type' | 'settings' | 'configEncrypted' | 'userCredentials'>;
 
 /**
@@ -351,7 +370,8 @@ type CallableRow = Pick<ConnectorRow, 'id' | 'name' | 'type' | 'settings' | 'con
  */
 export async function connectorFor(row: CallableRow, requester: Requester): Promise<{ actedAs: ActedAs; client: RemoteConnector }> {
   const own = await requesterHeaders(row.id, requester.userId);
-  if (own) return { actedAs: 'requester', client: remoteConnector(row.type, row.settings, { headers: own }, { keyOf: requester.name }) };
+  if (own) return { actedAs: requester.approverOf ? 'approver' : 'requester', client: remoteConnector(row.type, row.settings, { headers: own }, { keyOf: requester.name }) };
+  if (requester.approverOf) throw new StepError(noApproverKey(requester, row.name));
   if (row.userCredentials === 'required') throw new StepError(noOwnKey(requester, row.name));
   return { actedAs: 'shared', client: connectorClient(row) };
 }
@@ -369,6 +389,7 @@ export async function signInHeaders(
   if (requester) {
     const own = await requesterHeaders(row.id, requester.userId);
     if (own) return own;
+    if (requester.approverOf) throw new StepError(noApproverKey(requester, row.name));
     if (row.userCredentials === 'required') throw new StepError(noOwnKey(requester, row.name));
   }
   const secrets = storedSecrets(row);

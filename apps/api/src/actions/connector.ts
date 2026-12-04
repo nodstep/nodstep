@@ -20,6 +20,12 @@ export interface ActionIdentity {
   name: string;
   jobId: string;
   jobNumber: number;
+  /**
+   * Set when the step acts as the person who approved an earlier approval step ("approverOf" is
+   * that step's name): a call of another system uses their own key instead of the requester's.
+   * Every check of the platform is still made for the requester.
+   */
+  actingFor?: { userId: string; name: string; email: string; approverOf: string };
 }
 
 export interface Connector {

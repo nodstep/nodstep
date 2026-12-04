@@ -14,7 +14,7 @@ async function catalogueFor(workflowId: string | null) {
   if (workflowId) {
     for (const rule of await hardRulesFor(workflowId, '')) {
       if (rule.constraint.type === 'auto_execute' && rule.scopeType === 'workflow' && catalogue[rule.constraint.action]) {
-        catalogue[rule.constraint.action] = { class: 'read' };
+        catalogue[rule.constraint.action] = { ...catalogue[rule.constraint.action], class: 'read' };
       }
     }
   }

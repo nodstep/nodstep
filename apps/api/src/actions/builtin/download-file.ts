@@ -1,3 +1,4 @@
+import { personFor } from '../../services/connector-oauth';
 import { downloadFile } from '../../services/downloads';
 import type { BuiltinAction } from './types';
 
@@ -52,5 +53,6 @@ export const downloadFileAction: BuiltinAction = {
       jobId: identity.jobId,
       nodeId: options.nodeId ?? '',
       requester: { id: identity.userId, email: identity.email, name: identity.name },
+      keyOf: personFor(identity),
     }),
 };

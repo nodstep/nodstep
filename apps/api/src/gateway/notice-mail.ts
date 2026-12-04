@@ -3,7 +3,7 @@
  * request for information, or a question from the AI. A reply to one of
  * these is how a person decides or answers by email.
  */
-import { fieldName, nextActionLines, plainText } from '@nodstep/shared';
+import { actsAsYouLines, fieldName, nextActionLines, plainText } from '@nodstep/shared';
 import type { Notice, Person } from '../engine/actors';
 import type { ApprovalStepInput } from '../engine/runners/approval';
 import type { JobRow } from '../engine/types';
@@ -32,6 +32,7 @@ function describe(input: ApprovalStepInput, link: string): string[] {
     '',
     ...input.show.map((item) => item.label + ': ' + plainText(item.value)),
     ...nextActionLines(input.next),
+    ...actsAsYouLines(input.actsAsYou),
     ...(input.editable
       ? ['', input.mode === 'approve' ? 'You can change:' : 'Already known:', ...Object.entries(input.editable).map(([k, v]) => '  ' + (properties[k]?.title ?? fieldName(k)) + ': ' + plainText(v, '  '))]
       : []),

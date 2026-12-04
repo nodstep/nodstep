@@ -53,7 +53,8 @@ function detail(node: WorkflowNode, stepName: (id: string) => string | undefined
         (names.action?.(node.action) ?? node.action) +
         (node.forEach ? ', once for each item of a list' : '') +
         (to ? ', to ' + to : '') +
-        (plain(params.subject) ? ': “' + clip(params.subject, 80) + '”' : '')
+        (plain(params.subject) ? ': “' + clip(params.subject, 80) + '”' : '') +
+        (node.actAs ? ', as the person who approved ' + (stepName(node.actAs.approverOf) ?? '“' + node.actAs.approverOf + '”') : '')
       );
     }
     case 'approval':
@@ -226,6 +227,7 @@ const CHANGE_WORDS: Record<string, string> = {
   includeFiles: 'whether the AI reads files from other systems',
   params: 'what the action is given',
   action: 'the action',
+  actAs: 'who it acts as',
   approver: 'who decides',
   requesterMayDecide: 'whether the requester may decide',
   title: 'the question asked',

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { changeWords, clip, ruleKind, ruleTitle, tierOf, tierRef, WORKFLOW_PERMISSIONS } from '@nodstep/shared';
-import type { AiModelsDto, JobSummaryDto, RuleDto, StepDiff, StepLine, WorkflowDefinition, WorkflowDto, WorkflowSummaryDto, WorkflowVersionDto } from '@nodstep/shared';
+import { ancestorsOf, changeWords, clip, ruleKind, ruleTitle, tierOf, tierRef, WORKFLOW_PERMISSIONS } from '@nodstep/shared';
+import type { ActionNode, AiModelsDto, ConnectorActionSummaryDto, JobSummaryDto, RuleDto, StepDiff, StepLine, WorkflowDefinition, WorkflowDto, WorkflowSummaryDto, WorkflowVersionDto } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
 import { encodeFiles, FilePicker, filesFit, NoAiNote, StepLines, useAiConnected } from '../components';
@@ -385,6 +385,9 @@ export function WorkflowPage() {
         <StepModels key={'models-' + (testable ?? discarded)!.id} workflowId={workflow.id} base={(testable ?? discarded)!.definition} isDraft={!!draft} onSaved={load} />
       )}
       {(testable ?? discarded) && (
+        <StepIdentities key={'acts-' + (testable ?? discarded)!.id} workflowId={workflow.id} base={(testable ?? discarded)!.definition} isDraft={!!draft} onSaved={load} />
+      )}
+      {(testable ?? discarded) && (
         <EditDefinition key={(testable ?? discarded)!.id} workflowId={workflow.id} base={(testable ?? discarded)!.definition} isDraft={!!draft} onSaved={load} />
       )}
 
@@ -623,6 +626,100 @@ function StepModels({ workflowId, base, isDraft, onSaved }: { workflowId: string
             {busy ? 'Checking…' : 'Save as draft'}
           </button>
           <button type="button" disabled={busy || !changed.length} onClick={() => (setModels(original), setRound((r) => r + 1))}>
+            Undo my changes
+          </button>
+        </div>
+      </form>
+    </details>
+  );
+}
+
+/**
+ * Who each step that calls another system acts as there: the requester, or
+ * the person who approved an earlier approval step, with their own key.
+ * Saving makes a draft, approved like any other change; the server checks
+ * the choice however the workflow is changed.
+ */
+function StepIdentities({ workflowId, base, isDraft, onSaved }: { workflowId: string; base: WorkflowDefinition; isDraft: boolean; onSaved: () => Promise<void> }) {
+  const [remote, setRemote] = useState<Set<string> | null>(null);
+  const original = Object.fromEntries(base.nodes.flatMap((n) => (n.type === 'action' ? [[n.id, n.actAs?.approverOf ?? '']] : [])));
+  const [choices, setChoices] = useState<Record<string, string>>(original);
+  const [round, setRound] = useState(0);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<ConnectorActionSummaryDto[]>('GET', '/api/connector-actions')
+      .then((actions) => setRemote(new Set(actions.map((a) => a.name))))
+      .catch(() => setRemote(new Set()));
+  }, []);
+  if (!remote) return null;
+  // The approvals that come before a step and ask for a decision: the people it could act as.
+  const approvalsBefore = (id: string) => {
+    const before = ancestorsOf(base, id);
+    return base.nodes.filter((n) => n.type === 'approval' && n.mode === 'approve' && before.has(n.id));
+  };
+  // Only steps that call another system with a person's key, and that have an approval before them.
+  const steps = base.nodes.filter(
+    (n): n is ActionNode => n.type === 'action' && (remote.has(n.action) || n.action === 'download_file') && (approvalsBefore(n.id).length > 0 || !!n.actAs),
+  );
+  if (!steps.length) return null;
+  const changed = steps.filter((n) => choices[n.id] !== original[n.id]);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const definition = {
+      ...base,
+      nodes: base.nodes.map((n) => {
+        if (n.type !== 'action' || !(n.id in choices)) return n;
+        const { actAs: _old, ...rest } = n;
+        return choices[n.id] ? { ...rest, actAs: { approverOf: choices[n.id]! } } : rest;
+      }),
+    };
+    setBusy(true);
+    setError('');
+    try {
+      await api('POST', '/api/workflows/' + workflowId + '/edit', { definition, note: 'Changed who these steps act as: ' + changed.map((n) => n.name).join(', ') + '.' });
+      await onSaved();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <details className="panel">
+      <summary>Who each step acts as</summary>
+      <form onSubmit={save}>
+        <p className="muted">
+          A step that calls another system acts there as the person who asked, with their own key where they have one. It can act instead
+          as the person who approved an earlier approval step, so that system shows them as the one who did it: for example, the manager
+          who approved an order validates it. That person needs a key of their own; without one the step stops, and the shared account is
+          not used in their place. The approval request tells them before they decide. Saving makes a draft{isDraft ? ' from the draft above' : ''}, to be approved like any other change.
+        </p>
+        <div className="stack">
+          {steps.map((n) => (
+            <label key={n.id + round}>
+              {n.name}
+              <select value={choices[n.id] ?? ''} onChange={(e) => setChoices((c) => ({ ...c, [n.id]: e.target.value }))}>
+                <option value="">The person who asked</option>
+                {approvalsBefore(n.id).map((a) => (
+                  <option key={a.id} value={a.id}>
+                    The person who approves “{a.name}”
+                  </option>
+                ))}
+                {/* A choice the form would not offer, such as a step written by hand, is kept until another is made. */}
+                {original[n.id] && !approvalsBefore(n.id).some((a) => a.id === original[n.id]) && <option value={original[n.id]}>The approver of “{original[n.id]}” (named in the workflow)</option>}
+              </select>
+            </label>
+          ))}
+        </div>
+        {error && <p className="error prewrap">{error}</p>}
+        <div className="actions">
+          <button className="primary" disabled={busy || !changed.length}>
+            {busy ? 'Checking…' : 'Save as draft'}
+          </button>
+          <button type="button" disabled={busy || !changed.length} onClick={() => (setChoices(original), setRound((r) => r + 1))}>
             Undo my changes
           </button>
         </div>

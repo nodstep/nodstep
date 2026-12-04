@@ -66,6 +66,35 @@ describe('workflow validator', () => {
     expect(validateWorkflow(def([approval('a'), ai('b')], [{ from: 'a', to: 'b', when: 'timeout' }]))[0]).toMatch(/needs timeoutAfter/);
   });
 
+  it('lets a step act as an approver only after that approval, by its "approved" edge, and only for a call of another system', () => {
+    const keyed = { ...actions, 'erp.validate': { class: 'read' as const, usesKeys: true } };
+    const validate = (id: string, approverOf: string, action = 'erp.validate') => ({ id, type: 'action', name: id, action, params: {}, actAs: { approverOf } });
+    expect(validateWorkflow(def([approval('ok'), validate('v', 'ok')], [{ from: 'ok', to: 'v', when: 'approved' }]), keyed)).toEqual([]);
+    // "download_file" uses the connector's key too.
+    expect(actions.download_file).toMatchObject({ usesKeys: true });
+    expect(actions.send_email).toMatchObject({ usesKeys: false });
+
+    expect(validateWorkflow(def([approval('ok'), validate('v', 'nope')], [{ from: 'ok', to: 'v', when: 'approved' }]), keyed)).toEqual([
+      'Node "v": "actAs" names "nope", which is not a step of this workflow.',
+    ]);
+    const input = { ...approval('ask'), mode: 'provide_input', inputSchema: { type: 'object', properties: {} } };
+    expect(validateWorkflow(def([input, validate('v', 'ask')], [{ from: 'ask', to: 'v' }]), keyed)[0]).toMatch(/not an approval step that asks for a decision/);
+    expect(validateWorkflow(def([ai('a'), validate('v', 'a')], [{ from: 'a', to: 'v' }]), keyed)[0]).toMatch(/not an approval step/);
+
+    // A path around the approval, and a path after a rejection or a timeout, are refused.
+    const around = def(
+      [{ id: 'c', type: 'condition', name: 'c', expression: true }, approval('ok'), validate('v', 'ok')],
+      [{ from: 'c', to: 'ok', when: 'true' }, { from: 'c', to: 'v', when: 'false' }, { from: 'ok', to: 'v', when: 'approved' }],
+    );
+    expect(validateWorkflow(around, keyed)).toEqual(['Node "v": it acts as the approver of "ok", but it can be reached without passing "ok". Every path to it must pass that approval.']);
+    const rejected = def([approval('ok'), validate('v', 'ok')], [{ from: 'ok', to: 'v', when: 'rejected' }]);
+    expect(validateWorkflow(rejected, keyed)[0]).toMatch(/can be reached when "ok" is rejected or times out/);
+
+    // An action that uses nobody's key has nobody to act as.
+    const email = def([approval('ok'), { ...send('s'), actAs: { approverOf: 'ok' } }], [{ from: 'ok', to: 's', when: 'approved' }]);
+    expect(validateWorkflow(email, keyed)).toEqual(['Node "s": "send_email" uses nobody\'s key, so it cannot act as an approver. Only actions of another system and "download_file" can. Remove "actAs".']);
+  });
+
   it('requires a new approval after an AI step or a wait before a write', () => {
     const wait = { id: 'w', type: 'wait', name: 'w', event: 'reply' };
     const afterAi = def([approval('ok'), ai('draft'), send('s')], [{ from: 'ok', to: 'draft', when: 'approved' }, { from: 'draft', to: 's' }]);

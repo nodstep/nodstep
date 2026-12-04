@@ -197,6 +197,19 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "actAs": {
+                    "type": "object",
+                    "properties": {
+                      "approverOf": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "approverOf"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [

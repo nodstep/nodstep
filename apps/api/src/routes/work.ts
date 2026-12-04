@@ -551,6 +551,7 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
         mode: input.mode,
         show: input.show,
         ...(input.next?.length ? { next: input.next } : {}),
+        ...(input.actsAsYou?.length ? { actsAsYou: input.actsAsYou } : {}),
         editable: input.editable,
         inputSchema: input.inputSchema,
       });
