@@ -1,7 +1,7 @@
 /**
  * The settings a system admin manages in the web UI besides email: the
- * address people open, the AI model, and how workflows are approved. Stored and
- * loaded through the settings store; see settings-store.ts.
+ * address people open, the AI model, files and updates. Stored and loaded
+ * through the settings store; see settings-store.ts.
  */
 import {
   DEFAULT_MODELS,
@@ -21,7 +21,6 @@ import {
   providerReady,
   SERVER_PROVIDERS,
   whatToGive,
-  WorkflowSettingsSchema,
   type FetchedModels,
   type ModelOption,
   type ModelProvider,
@@ -106,10 +105,6 @@ registerSection<StoredModel>('model', (v) => {
     ),
   };
 });
-interface StoredWorkflows {
-  separateApprover: boolean;
-}
-registerSection<StoredWorkflows>('workflows', (v) => ({ WORKFLOW_SEPARATE_APPROVER: v.separateApprover ? 'on' : 'off' }));
 interface StoredFiles {
   maxFileMb: number;
   maxJobMb: number;
@@ -176,7 +171,6 @@ export async function getSettings(): Promise<SettingsDto> {
       retired: await retiredModels(list),
     },
     email,
-    workflows: { source: source('workflows'), separateApprover: config.WORKFLOW_SEPARATE_APPROVER === 'on' },
     files: { source: source('files'), maxFileMb: config.FILE_MAX_MB, maxJobMb: config.JOB_FILES_MAX_MB, keepDays: config.JOB_FILES_KEEP_DAYS },
     updates: { source: source('updates'), check: config.UPDATE_CHECK === 'on', fixed: isMultiTenant() },
     todo,
@@ -211,12 +205,6 @@ export async function saveGeneral(actor: Actor, body: unknown, origin: string | 
     }
   }
   await save(actor, 'general', { appUrl: input.appUrl, timezone: input.timezone } satisfies StoredGeneral, input);
-}
-
-/** How workflow versions are approved: whether someone other than the author must approve each one. */
-export async function saveWorkflowSettings(actor: Actor, body: unknown): Promise<void> {
-  const input = WorkflowSettingsSchema.parse(body);
-  await save(actor, 'workflows', { separateApprover: input.separateApprover } satisfies StoredWorkflows, input);
 }
 
 /** How large the files may be that a job keeps from other systems. */

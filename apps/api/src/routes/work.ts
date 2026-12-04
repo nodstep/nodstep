@@ -22,7 +22,6 @@ import {
 } from '@nodstep/shared';
 import { audit } from '../audit';
 import { requireUser, type AuthContext } from '../auth/session';
-import { config } from '../config';
 import { db } from '../db/client';
 import { approvals, connectors, escalations, jobFiles as jobFilesTable, jobs, messageAttachments, messages, requestFiles, roles, stepRuns, users, workflowVersions, workflows } from '../db/schema';
 import type { ApprovalStepInput } from '../engine/runners/approval';
@@ -295,15 +294,12 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
     const auth = requireUser(req);
     const [workflow] = await listWorkflows(auth, IdParam.parse(req.params).id);
     if (!workflow) throw new HttpError(404, 'Workflow not found.');
-    const [draft] = workflow.draftVersionId ? await db.select({ createdBy: workflowVersions.createdBy }).from(workflowVersions).where(eq(workflowVersions.id, workflow.draftVersionId)) : [];
-    const separateApprover = config.WORKFLOW_SEPARATE_APPROVER === 'on';
     return {
       ...workflow,
       ...(await workflowAccess(workflow.id, workflow.definition)),
-      separateApprover,
       jobs: await realJobCount(workflow.id),
       // Said on the page before the button is pressed, rather than refused after.
-      mayApproveDraft: auth.permissions.system.admin && !(separateApprover && draft?.createdBy === auth.user.id),
+      mayApproveDraft: auth.permissions.system.admin,
     };
   });
 
@@ -314,10 +310,9 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workflows', async (req, reply) => {
     const auth = requireUser(req);
     // A file is put into use at once, which only a system admin may do.
-    // Where the company asks for a second person to approve every version, it is saved as a draft instead.
     await requireWorkflowAdmin(auth, null, req.url);
     try {
-      const saved = await saveWorkflow(req.body, auth.user, undefined, { activate: config.WORKFLOW_SEPARATE_APPROVER !== 'on' });
+      const saved = await saveWorkflow(req.body, auth.user, undefined, { activate: true });
       reply.code(201);
       return saved;
     } catch (err) {

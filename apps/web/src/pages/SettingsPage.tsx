@@ -35,7 +35,6 @@ const PAGES = [
   { key: 'model', title: 'AI model' },
   { key: 'email', title: 'Email' },
   { key: 'slack', title: 'Slack' },
-  { key: 'workflows', title: 'Workflows' },
   { key: 'files', title: 'Files' },
   { key: 'general', title: 'Address and time zone' },
   { key: 'updates', title: 'Updates' },
@@ -128,7 +127,6 @@ export function SettingsPage({ installing = false, onFinished }: { installing?: 
       />
     ),
     slack: <SlackSettingsSection />,
-    workflows: <WorkflowSettingsSection settings={settings} save={save} />,
     files: <FileSettingsSection settings={settings} save={save} />,
     general: <GeneralSection settings={settings} save={save} onSaved={onSaved} setUp={setUp} />,
     updates: <UpdateSection settings={settings} save={save} />,
@@ -271,43 +269,6 @@ export function SettingsPage({ installing = false, onFinished }: { installing?: 
           {sections[shown.key]}
         </div>
       </div>
-    </>
-  );
-}
-
-/* ---------- Workflows ---------- */
-
-/** Whether a version must be approved by someone other than the person who wrote it. Not part of the installer. */
-function WorkflowSettingsSection({ settings, save }: SectionProps) {
-  const [separate, setSeparate] = useState(settings.workflows.separateApprover);
-  const { busy, error, note, run } = useAction();
-  return (
-    <>
-      <h2 className="section-title">Workflows</h2>
-      <form
-        className="panel"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run(async () => void (await save('PUT', '/api/settings/workflows', { separateApprover: separate })));
-        }}
-      >
-        <div className="stack">
-          <label className="check">
-            <input type="checkbox" checked={separate} onChange={(e) => setSeparate(e.target.checked)} /> A new version of a workflow must be
-            approved by someone other than the person who wrote it
-          </label>
-          <p className="muted small">
-            A second person then checks every change before people use it. Who may write drafts and who may put them into use is set per group
-            under Groups. Examples added from the Workflows page are in use at once.
-          </p>
-          <Outcome error={error} note={note} />
-          <div className="actions">
-            <button className="primary" disabled={busy}>
-              Save
-            </button>
-          </div>
-        </div>
-      </form>
     </>
   );
 }

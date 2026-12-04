@@ -2,7 +2,7 @@
  * Writing workflows, testing them and putting them into use are for system
  * admins only; so are rules. Groups give only two rights on a workflow: to
  * start it, and to decide its approval steps. A workflow can be retired and
- * put back, and a company can ask for a second admin to approve every version.
+ * put back.
  */
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
@@ -12,7 +12,6 @@ import type { AuditEntryDto, MeDto, RoleDto, TriggerDto, WorkflowDto, WorkflowSu
 import { buildApp } from '../src/app';
 import { db, pool } from '../src/db/client';
 import { roles, workflows } from '../src/db/schema';
-import { refreshSettings } from '../src/services/settings';
 import { addWorkflow, Client, company, makeSystemAdmin, resetDb } from './helpers';
 
 let app: FastifyInstance;
@@ -217,41 +216,7 @@ describe('retiring a workflow', () => {
   });
 });
 
-describe('a second admin approves', () => {
-  it('when the company asks for it, refuses the author and lets another admin approve', async () => {
-    await makeSystemAdmin(admin, sam);
-    expect((await admin.call('PUT', '/api/settings/workflows', { separateApprover: true })).status).toBe(200);
-    await writeDraft(admin, 'Read the request');
-    expect(((await admin.get('/api/workflows/' + purchase)).body as WorkflowDto)).toMatchObject({ separateApprover: true, mayApproveDraft: false });
-    const own = await approve(admin);
-    expect(own.status).toBe(409);
-    expect((own.body as { error: string }).error).toContain('someone else must approve it');
-    expect((await approve(sam)).status).toBe(200);
-
-    // Off again: the author may approve their own draft.
-    await admin.call('PUT', '/api/settings/workflows', { separateApprover: false });
-    await refreshSettings();
-    await writeDraft(admin, 'Read it');
-    expect((await approve(admin)).status).toBe(200);
-  });
-});
-
 describe('found in the security review', () => {
-  it('saves an uploaded workflow file as a draft when a second admin must approve', async () => {
-    await makeSystemAdmin(admin, sam);
-    await admin.call('PUT', '/api/settings/workflows', { separateApprover: true });
-    const page = (await admin.get('/api/workflows/' + purchase)).body as WorkflowDto;
-    const before = page.version;
-    const uploaded = await admin.post('/api/workflows', { name: page.name, description: page.description, definition: page.definition });
-    expect(uploaded.status).toBe(201);
-    expect(uploaded.body).toMatchObject({ id: purchase, draft: true });
-    expect(((await admin.get('/api/workflows/' + purchase)).body as WorkflowDto).version).toBe(before);
-    expect((await approve(admin)).status).toBe(409);
-    expect((await approve(sam)).status).toBe(200);
-    await admin.call('PUT', '/api/settings/workflows', { separateApprover: false });
-    await refreshSettings();
-  });
-
   it('keeps the one-off plans of the past out of the workflow pages', async () => {
     const [plan] = await db.insert(workflows).values({ name: 'Book a courier', kind: 'one_off' }).returning();
     expect((await admin.get('/api/workflows/' + plan!.id + '/versions')).status).toBe(404);
