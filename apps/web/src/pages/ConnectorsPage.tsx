@@ -173,20 +173,18 @@ function Connector({ connector, onChange }: { connector: ConnectorDto; onChange:
             : offered.length + (offered.length === 1 ? ' action: ' : ' actions: ') + count('read') + ' read, ' + count('write') + ' write' + (waiting > 0 ? ', ' + waiting + ' not classified' : '') + '.'}{' '}
           {connector.actions.length > 0 && <Link to={{ pathname: '/actions', hash: '#connector-' + connector.name }}>See its actions</Link>}
         </p>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={connector.filesMayLeave}
-            disabled={busy}
-            onChange={(e) => void run(() => api('PATCH', '/api/connectors/' + connector.id, { filesMayLeave: e.target.checked }))}
-          />{' '}
-          Files from this system may go to other systems and to people outside the company
-        </label>
-        <p className="muted small">
-          Some actions return files, such as a PDF. Workflows can always email them to people inside the company and give them back to this system. Tick this
-          only if they may also be uploaded to your other systems, or emailed to customers and suppliers after an approval. Leave it off for systems with
-          private files, such as payroll or HR.
-        </p>
+        <CheckSetting
+          saved={connector.filesMayLeave}
+          busy={busy}
+          save={(filesMayLeave) => run(() => api('PATCH', '/api/connectors/' + connector.id, { filesMayLeave }))}
+          label="Files from this system may go to other systems and to people outside the company"
+        >
+          <p className="muted small">
+            Some actions return files, such as a PDF. Workflows can always email them to people inside the company and give them back to this system. Tick this
+            only if they may also be uploaded to your other systems, or emailed to customers and suppliers after an approval. Leave it off for systems with
+            private files, such as payroll or HR.
+          </p>
+        </CheckSetting>
         <DownloadHosts connector={connector} busy={busy} save={(downloadHosts) => run(() => api('PATCH', '/api/connectors/' + connector.id, { downloadHosts }))} />
         <PeopleKeys connector={connector} busy={busy} run={run} />
         {waiting > 0 && (
@@ -197,6 +195,44 @@ function Connector({ connector, onChange }: { connector: ConnectorDto; onChange:
         </>
       )}
     </section>
+  );
+}
+
+/** One checkbox setting of a connector, kept until Save is pressed, like the settings on the other pages. */
+function CheckSetting({
+  saved,
+  busy,
+  save,
+  label,
+  children,
+}: {
+  saved: boolean;
+  busy: boolean;
+  save: (value: boolean) => Promise<boolean>;
+  label: string;
+  children?: React.ReactNode;
+}) {
+  const [value, setValue] = useState(saved);
+  // Follows what is stored once it is saved, or changed elsewhere.
+  useEffect(() => setValue(saved), [saved]);
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save(value);
+      }}
+    >
+      <label className="check">
+        <input type="checkbox" checked={value} disabled={busy} onChange={(e) => setValue(e.target.checked)} /> {label}
+      </label>
+      {children}
+      <div className="actions">
+        <button className="primary" disabled={busy || value === saved}>
+          Save
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -289,22 +325,18 @@ function PeopleKeys({ connector, busy, run }: { connector: ConnectorDto; busy: b
         permissions there. Nodstep's groups, rules and approvals still come first. Each value is stored encrypted and is never shown again.
       </p>
       {connector.type === 'mcp' && (
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={connector.peopleSignIn}
-            disabled={busy}
-            onChange={(e) => void run(() => api('PATCH', '/api/connectors/' + connector.id, { peopleSignIn: e.target.checked }))}
-          />{' '}
-          Each person may sign in at the server's sign-in page themselves, on their account page
-        </label>
-      )}
-      {connector.type === 'mcp' && (
-        <p className="muted small">
-          {connector.peopleSignIn
-            ? 'A sign-in is made by the person it is for, so nobody needs their password. Nodstep renews it by itself, so it does not run out like a key. Sign-ins already made stay if you turn this off; remove them below.'
-            : 'For a server with its own sign-in page: each person signs in as themselves, and Nodstep renews the sign-in by itself, so it does not run out like a key.'}
-        </p>
+        <CheckSetting
+          saved={connector.peopleSignIn}
+          busy={busy}
+          save={(peopleSignIn) => run(() => api('PATCH', '/api/connectors/' + connector.id, { peopleSignIn }))}
+          label="Each person may sign in at the server's sign-in page themselves, on their account page"
+        >
+          <p className="muted small">
+            {connector.peopleSignIn
+              ? 'A sign-in is made by the person it is for, so nobody needs their password. Nodstep renews it by itself, so it does not run out like a key. Sign-ins already made stay if you turn this off; remove them below.'
+              : 'For a server with its own sign-in page: each person signs in as themselves, and Nodstep renews the sign-in by itself, so it does not run out like a key.'}
+          </p>
+        </CheckSetting>
       )}
       {connector.userKeys.length === 0 ? (
         <p className="muted small">Nobody has a key of their own yet.</p>
@@ -352,18 +384,38 @@ function PeopleKeys({ connector, busy, run }: { connector: ConnectorDto; busy: b
           </button>
         </p>
       )}
+      <NoKeySetting connector={connector} busy={busy} run={run} />
+    </div>
+  );
+}
+
+/** What a job does for a person with no key of their own, kept until Save is pressed. */
+function NoKeySetting({ connector, busy, run }: { connector: ConnectorDto; busy: boolean; run: (action: () => Promise<unknown>) => Promise<boolean> }) {
+  const saved = connector.userCredentials;
+  const [value, setValue] = useState(saved);
+  // Follows what is stored once it is saved, or changed elsewhere.
+  useEffect(() => setValue(saved), [saved]);
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run(() => api('PATCH', '/api/connectors/' + connector.id, { userCredentials: value }));
+      }}
+    >
       <label>
         When the person who asked has no key of their own here
-        <select
-          value={connector.userCredentials}
-          disabled={busy}
-          onChange={(e) => void run(() => api('PATCH', '/api/connectors/' + connector.id, { userCredentials: e.target.value }))}
-        >
+        <select value={value} disabled={busy} onChange={(e) => setValue(e.target.value as typeof saved)}>
           <option value="fallback">Use the shared credentials above</option>
           <option value="required">Stop the step, and say a key is needed</option>
         </select>
       </label>
-    </div>
+      <div className="actions">
+        <button className="primary" disabled={busy || value === saved}>
+          Save
+        </button>
+      </div>
+    </form>
   );
 }
 
