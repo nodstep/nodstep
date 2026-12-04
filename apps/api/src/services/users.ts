@@ -3,7 +3,7 @@ import {
   ALL_PERMISSIONS,
   DEFAULT_ROLES,
   roleLabel,
-  upgradeWorkflowPermissions,
+  upgradePermissions,
   type Permissions,
   type RoleDto,
   type UserDto,
@@ -55,7 +55,7 @@ export async function listRoles(dbOrTx: DbOrTx): Promise<RoleDto[]> {
     name: r.name,
     builtIn: r.builtIn,
     isDefault: r.isDefault,
-    permissions: { ...r.permissions, workflows: upgradeWorkflowPermissions(r.permissions.workflows) as Permissions['workflows'] },
+    permissions: upgradePermissions(r.permissions) as Permissions,
     memberIds: members.filter((m) => m.roleId === r.id).map((m) => m.userId),
   }));
 }
@@ -113,12 +113,8 @@ export async function loadUserPermissions(dbOrTx: DbOrTx, userId: string): Promi
     .where(eq(userRoles.userId, userId));
   const [user] = await dbOrTx.select({ isAdmin: users.isAdmin }).from(users).where(eq(users.id, userId));
   // A group never grants system authority, whatever its stored document says.
-  const fromGroups = rows.map((r) => ({
-    ...r.permissions,
-    // A group saved before drafting and putting into use were separate.
-    workflows: upgradeWorkflowPermissions(r.permissions.workflows) as Permissions['workflows'],
-    system: { admin: false },
-  }));
+  // A group saved before writing workflows and rules were for system admins only may still name them; they are dropped.
+  const fromGroups = rows.map((r) => ({ ...(upgradePermissions(r.permissions) as Permissions), system: { admin: false } }));
   return user?.isAdmin ? [...fromGroups, ALL_PERMISSIONS] : fromGroups;
 }
 
@@ -245,7 +241,7 @@ export async function assertEmailChangeAllowed(
         ' by email address: ' +
         using.join(', ') +
         '. ' +
-        (change.byAdmin ? 'Change those steps first, then change the address.' : 'Ask someone who may edit workflows to change those steps first.'),
+        (change.byAdmin ? 'Change those steps first, then change the address.' : 'Ask a system admin to change those steps first.'),
     );
   }
 }

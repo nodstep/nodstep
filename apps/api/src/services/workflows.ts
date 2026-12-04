@@ -288,8 +288,7 @@ export async function latestDraft(workflowId: string) {
 }
 
 /**
- * Who may start a workflow, approve its steps, draft and test it, and put it
- * into use, by group, and what is
+ * Who may start a workflow and approve its steps, by group, and what is
  * wrong with whom its steps ask. Worked out each time, so it follows changes
  * to groups and their members.
  */
@@ -301,7 +300,7 @@ export async function workflowAccess(workflowId: string, definition: WorkflowDef
     .innerJoin(users, eq(users.id, userRoles.userId))
     .where(eq(users.status, 'active'));
   const allowed = (kind: keyof WorkflowAccess) => groups.filter((g) => idListAllows(g.permissions.workflows[kind], workflowId)).map((g) => roleLabel(g.name));
-  const access: WorkflowAccess = { start: allowed('start'), approve: allowed('approve'), draft: allowed('draft'), publish: allowed('publish') };
+  const access: WorkflowAccess = { start: allowed('start'), approve: allowed('approve') };
   const checks: string[] = [];
   for (const node of definition?.nodes ?? []) {
     // Approval steps need "may approve"; a question from the AI only needs someone to answer it.

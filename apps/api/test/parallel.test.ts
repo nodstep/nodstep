@@ -27,6 +27,7 @@ import { Client, company, resetDb } from './helpers';
 let app: FastifyInstance;
 let model: MockAdapter;
 let engine: Engine;
+let admin: Client;
 let manager: Client;
 let mei: Client;
 
@@ -40,7 +41,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetDb();
-  ({ manager, mei } = await company(app));
+  ({ admin, manager, mei } = await company(app));
   model = new MockAdapter(() => ({ status: 'result', result: { reply: 'We confirm your order.' }, evidence: [{ field: 'result', source: 'data', quote: 'sample' }], question: '', missing: '', reason: '' }));
   engine = new Engine({ model });
 });
@@ -345,7 +346,7 @@ describe('parallel branches', () => {
   it('runs every branch in a test run', async () => {
     const { id: workflowId } = await saveWorkflow(TWO_SIGN_OFFS, null);
     const [version] = await db.select().from(workflowVersions).where(eq(workflowVersions.workflowId, workflowId));
-    const res = await manager.post('/api/workflows/' + workflowId + '/versions/' + version!.id + '/test-run', { text: 'Please confirm.' });
+    const res = await admin.post('/api/workflows/' + workflowId + '/versions/' + version!.id + '/test-run', { text: 'Please confirm.' });
     expect(res.status).toBeLessThan(300);
     await engine.runUntilIdle();
     const state = (await manager.get('/api/jobs/' + (res.body as JobSummaryDto).id)).body as JobDto;

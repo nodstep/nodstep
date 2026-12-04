@@ -81,6 +81,16 @@ export async function company(app: FastifyInstance) {
   return { admin, manager: signedIn[0]!, mei: signedIn[1]!, sam: signedIn[2]! };
 }
 
+/**
+ * Make a signed-in person a system admin as well, keeping their groups. Only
+ * system admins write workflows and set up triggers, which run as them.
+ */
+export async function makeSystemAdmin(admin: Client, client: Client): Promise<void> {
+  const me = (await client.get('/api/me')).body as { user: { id: string; roles: { id: string }[] } };
+  const res = await admin.patch('/api/users/' + me.user.id, { roleIds: me.user.roles.map((r) => r.id), isAdmin: true });
+  if (res.status !== 200) throw new Error('Could not make them a system admin: ' + JSON.stringify(res.body));
+}
+
 /** A workflow file from test/fixtures/workflows, by its name without ".json". */
 export const fixtureWorkflow = (name: string) =>
   JSON.parse(readFileSync(new URL('./fixtures/workflows/' + name + '.json', import.meta.url), 'utf8')) as { name: string; definition: { nodes: unknown[] } };

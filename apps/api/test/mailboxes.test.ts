@@ -11,7 +11,7 @@ import { testOutbox } from '../src/mailer';
 import { MockAdapter } from '../src/model';
 import { receiveSharedMail } from '../src/services/mailboxes';
 import { saveWorkflow } from '../src/services/workflows';
-import { Client, company, resetDb } from './helpers';
+import { Client, company, resetDb, makeSystemAdmin } from './helpers';
 
 let app: FastifyInstance;
 let model: MockAdapter;
@@ -60,6 +60,8 @@ const TRIGGER = { kind: 'mailbox', name: 'New mail to sales@', text: 'Draft a re
 beforeEach(async () => {
   await resetDb();
   ({ admin, manager, mei } = await company(app));
+  // The business manager sets up the triggers, which only system admins may do; the jobs run as them.
+  await makeSystemAdmin(admin, manager);
   model = new MockAdapter(() => ({ status: 'result', result: { to: 'buyer@customer.test', body: 'Thank you, we will quote shortly.' }, evidence: [{ field: 'result', source: 'data', quote: 'sample' }], question: '', missing: '', reason: '' }));
   engine = new Engine({ model });
   workflowId = (await saveWorkflow(ENQUIRY, null)).id;
@@ -98,8 +100,8 @@ async function setUp(trigger: object = {}, mailbox: object = {}) {
 
 describe('shared mailbox administration', () => {
   it('is for system admins, and never returns the password', async () => {
-    expect((await manager.post('/api/mailboxes', MAILBOX)).status).toBe(403);
-    expect((await manager.get('/api/mailboxes')).status).toBe(403);
+    expect((await mei.post('/api/mailboxes', MAILBOX)).status).toBe(403);
+    expect((await mei.get('/api/mailboxes')).status).toBe(403);
     const created = await admin.post('/api/mailboxes', MAILBOX);
     expect(created.status).toBe(201);
     expect((await admin.post('/api/mailboxes', MAILBOX)).status).toBe(409);

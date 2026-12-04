@@ -252,10 +252,10 @@ describe('change requests, diffs and test runs', () => {
     };
     creator = () => drafted(unattended, 'Reply drafting');
     // Without the rule, the AI's draft is refused: a write needs an approval first.
-    expect((await manager.post('/api/workflows/' + id + '/change-request', { request: 'Send it without asking me.' })).status).toBe(422);
+    expect((await admin.post('/api/workflows/' + id + '/change-request', { request: 'Send it without asking me.' })).status).toBe(422);
 
-    await manager.post('/api/rules', { scopeType: 'workflow', scopeRef: id, constraint: { type: 'auto_execute', action: 'send_email' } });
-    expect((await manager.post('/api/workflows/' + id + '/change-request', { request: 'Send it without asking me.' })).status).toBe(201);
+    await admin.post('/api/rules', { scopeType: 'workflow', scopeRef: id, constraint: { type: 'auto_execute', action: 'send_email' } });
+    expect((await admin.post('/api/workflows/' + id + '/change-request', { request: 'Send it without asking me.' })).status).toBe(201);
     // The AI is told which write may run on its own here.
     const told = model.calls.filter((c) => c.system?.startsWith('You are the workflow creator')).at(-1)!;
     expect(told.messages[0]!.content).toContain('send_email (write, but a rule lets it run without an approval in this workflow)');
@@ -263,24 +263,24 @@ describe('change requests, diffs and test runs', () => {
 
   it('deletes a workflow no real job was run with, and its test runs, triggers and rules', async () => {
     const { id } = await reference();
-    await manager.post('/api/rules', { scopeType: 'workflow', scopeRef: id, constraint: { type: 'auto_execute', action: 'send_email' } });
-    expect(((await manager.get('/api/workflows/' + id)).body as { jobs: number }).jobs).toBe(0);
-    const [version] = (await manager.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
-    const test = await manager.post('/api/workflows/' + id + '/versions/' + version!.id + '/test-run', { text: 'Please reply to this customer.' });
+    await admin.post('/api/rules', { scopeType: 'workflow', scopeRef: id, constraint: { type: 'auto_execute', action: 'send_email' } });
+    expect(((await admin.get('/api/workflows/' + id)).body as { jobs: number }).jobs).toBe(0);
+    const [version] = (await admin.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
+    const test = await admin.post('/api/workflows/' + id + '/versions/' + version!.id + '/test-run', { text: 'Please reply to this customer.' });
     expect(test.status, JSON.stringify(test.body)).toBe(201);
 
     // Only those who may put it into use may delete it, and not while a test run is still going.
     expect((await mei.del('/api/workflows/' + id)).status).toBe(403);
-    const early = await manager.del('/api/workflows/' + id);
+    const early = await admin.del('/api/workflows/' + id);
     expect(early.status).toBe(409);
     expect(early.body.error).toBe('"Reply drafting" cannot be deleted while a test run of it is still in progress. Let it finish, or cancel it, first.');
     await manager.post('/api/jobs/' + (test.body as { id: string }).id + '/cancel');
 
-    expect((await manager.del('/api/workflows/' + id)).status).toBe(200);
+    expect((await admin.del('/api/workflows/' + id)).status).toBe(200);
     expect((await workflowList(manager)).map((w) => w.id)).not.toContain(id);
-    expect((await manager.get('/api/workflows/' + id)).status).toBe(404);
+    expect((await admin.get('/api/workflows/' + id)).status).toBe(404);
     expect((await manager.get('/api/jobs/' + (test.body as { id: string }).id)).status).toBe(404);
-    const rules = (await manager.get('/api/rules')).body as { scopeRef: string | null; status: string }[];
+    const rules = (await admin.get('/api/rules')).body as { scopeRef: string | null; status: string }[];
     expect(rules.filter((r) => r.scopeRef === id).map((r) => r.status)).toEqual(['retired']);
     const audit = (await admin.get('/api/audit-log')).body as { action: string; detail: Record<string, unknown> }[];
     expect(audit.find((e) => e.action === 'workflow.deleted')!.detail).toMatchObject({ workflow: 'Reply drafting', versions: 1, testRuns: 1, rulesRetired: 1 });
@@ -290,37 +290,37 @@ describe('change requests, diffs and test runs', () => {
     const { id } = await reference();
     const started = await mei.post('/api/jobs', { workflowId: id, text: 'Please reply to this customer.' });
     expect(started.status, JSON.stringify(started.body)).toBeLessThan(300);
-    expect(((await manager.get('/api/workflows/' + id)).body as { jobs: number }).jobs).toBe(1);
+    expect(((await admin.get('/api/workflows/' + id)).body as { jobs: number }).jobs).toBe(1);
 
-    const refused = await manager.del('/api/workflows/' + id);
+    const refused = await admin.del('/api/workflows/' + id);
     expect(refused.status).toBe(409);
     expect(refused.body.error).toBe('"Reply drafting" cannot be deleted: 1 job was run with it, and its record is kept. Retire it instead, so nobody can start it.');
     expect((await workflowList(manager)).map((w) => w.id)).toContain(id);
     // Retired, it still cannot go: the job's record needs it.
-    await manager.post('/api/workflows/' + id + '/retire');
-    expect((await manager.del('/api/workflows/' + id)).status).toBe(409);
+    await admin.post('/api/workflows/' + id + '/retire');
+    expect((await admin.del('/api/workflows/' + id)).status).toBe(409);
   });
 
   it('lets a workflow whose only draft was discarded be changed again, from that draft', async () => {
     creator = () => drafted(PLAN);
-    const described = await manager.post('/api/workflows/describe', { description: 'Book a courier when staff ask for one, after they confirm the email.' });
+    const described = await admin.post('/api/workflows/describe', { description: 'Book a courier when staff ask for one, after they confirm the email.' });
     expect(described.status, JSON.stringify(described.body)).toBe(201);
     const id = (described.body as { id: string }).id;
-    const [first] = (await manager.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
-    expect((await manager.post('/api/workflows/' + id + '/versions/' + first!.id + '/discard')).status).toBe(200);
+    const [first] = (await admin.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
+    expect((await admin.post('/api/workflows/' + id + '/versions/' + first!.id + '/discard')).status).toBe(200);
 
     // Nothing in use and no draft: the request builds on the discarded draft, and makes a new one.
     creator = () => drafted(PLAN_WITH_CC);
-    const saved = await manager.post('/api/workflows/' + id + '/change-request', { request: 'Copy accounts on the booking email.' });
+    const saved = await admin.post('/api/workflows/' + id + '/change-request', { request: 'Copy accounts on the booking email.' });
     expect(saved.status, JSON.stringify(saved.body)).toBe(201);
     expect(saved.body).toMatchObject({ version: 2 });
     const told = model.calls.filter((c) => c.system?.startsWith('You are the workflow creator')).at(-1)!;
     expect(told.messages[0]!.content).toContain('Confirm the email');
-    const versions = (await manager.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
+    const versions = (await admin.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
     expect(versions.map((v) => [v.version, v.status])).toEqual([[2, 'draft'], [1, 'discarded']]);
 
     // Approved, it is in use like any other workflow.
-    expect((await manager.post('/api/workflows/' + id + '/versions/' + saved.body.versionId + '/activate')).body).toEqual({ version: 2 });
+    expect((await admin.post('/api/workflows/' + id + '/versions/' + saved.body.versionId + '/activate')).body).toEqual({ version: 2 });
   });
 
   it('turns a change request into a draft that a manager compares, approves or discards', async () => {
@@ -337,76 +337,76 @@ describe('change requests, diffs and test runs', () => {
     creator = () => drafted(changed, 'Reply drafting');
 
     expect((await mei.post('/api/workflows/' + id + '/change-request', { request: 'Have a manager confirm the draft.' })).status).toBe(403);
-    const saved = await manager.post('/api/workflows/' + id + '/change-request', { request: 'Have a manager confirm the draft, and tell the requester when it is sent.' });
+    const saved = await admin.post('/api/workflows/' + id + '/change-request', { request: 'Have a manager confirm the draft, and tell the requester when it is sent.' });
     expect(saved.status).toBe(201);
     expect(saved.body).toMatchObject({ version: 2 });
 
     // The active version is untouched until the draft is approved.
-    const versions = (await manager.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
+    const versions = (await admin.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
     expect(versions.map((v) => [v.version, v.status])).toEqual([[2, 'draft'], [1, 'active']]);
-    expect(versions[0]).toMatchObject({ note: 'Have a manager confirm the draft, and tell the requester when it is sent.', createdBy: 'Bo Boss' });
+    expect(versions[0]).toMatchObject({ note: 'Have a manager confirm the draft, and tell the requester when it is sent.', createdBy: 'Ada Admin' });
     // The AI's new description waits with the draft, and takes effect on approval.
     expect(versions[0]!.description).toBe('Book a courier collection.');
     expect((await workflowList(manager)).find((w) => w.id === id)!.description).not.toBe('Book a courier collection.');
 
-    const diff = (await manager.get('/api/workflows/' + id + '/diff?to=' + saved.body.versionId)).body as StepDiff[];
+    const diff = (await admin.get('/api/workflows/' + id + '/diff?to=' + saved.body.versionId)).body as StepDiff[];
     expect(diff.filter((d) => d.change !== 'unchanged').map((d) => [d.name, d.change, d.changes])).toEqual([
       ['Confirm the draft', 'changed', ['approver']],
       ['Email the reply to the staff member', 'changed', ['next steps']],
       ['Tell the requester it was sent', 'added', []],
     ]);
 
-    expect((await manager.post('/api/workflows/' + id + '/versions/' + saved.body.versionId + '/activate')).body).toEqual({ version: 2 });
+    expect((await admin.post('/api/workflows/' + id + '/versions/' + saved.body.versionId + '/activate')).body).toEqual({ version: 2 });
     expect((await workflowList(manager)).find((w) => w.id === id)!.description).toBe('Book a courier collection.');
-    expect(((await manager.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[]).map((v) => v.status)).toEqual(['active', 'retired']);
+    expect(((await admin.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[]).map((v) => v.status)).toEqual(['active', 'retired']);
 
     // A second request is discarded; a request the creator cannot do is refused.
-    const second = await manager.post('/api/workflows/' + id + '/change-request', { request: 'Remove the last step.' });
-    expect((await manager.post('/api/workflows/' + id + '/versions/' + second.body.versionId + '/discard')).status).toBe(200);
+    const second = await admin.post('/api/workflows/' + id + '/change-request', { request: 'Remove the last step.' });
+    expect((await admin.post('/api/workflows/' + id + '/versions/' + second.body.versionId + '/discard')).status).toBe(200);
     expect((await workflowList(manager)).find((w) => w.id === id)).toMatchObject({ version: 2, draftVersionId: null, proposed: false });
     // A discarded draft was never in use, so it is not called retired.
-    expect(((await manager.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[]).map((v) => v.status)).toEqual(['discarded', 'active', 'retired']);
+    expect(((await admin.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[]).map((v) => v.status)).toEqual(['discarded', 'active', 'retired']);
     creator = () => ({ possible: false, reason: 'There is no action for sending faxes.', name: '', description: '', trigger_examples: [], definition_json: '' });
-    const impossible = await manager.post('/api/workflows/' + id + '/change-request', { request: 'Send it by fax.' });
+    const impossible = await admin.post('/api/workflows/' + id + '/change-request', { request: 'Send it by fax.' });
     expect(impossible.status).toBe(422);
     expect(impossible.body.error).toContain('There is no action for sending faxes.');
   });
 
   it('saves a definition edited by hand as a draft, after the same checks', async () => {
     const { id } = await reference();
-    const [active] = (await manager.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
+    const [active] = (await admin.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
     const edited = { ...active!.definition, nodes: active!.definition.nodes.map((n) => (n.id === 'confirm' ? { ...n, name: 'Check the draft' } : n)) };
     const url = '/api/workflows/' + id + '/edit';
 
     expect((await mei.post(url, { definition: edited, note: 'Rename a step' })).status).toBe(403);
     // Not a workflow at all, and a workflow that refers to a step that does not exist: refused, with every problem listed.
-    const shape = await manager.post(url, { definition: { ...edited, nodes: [] }, note: 'Remove everything' });
+    const shape = await admin.post(url, { definition: { ...edited, nodes: [] }, note: 'Remove everything' });
     expect(shape.status).toBe(422);
     expect(shape.body.error).toContain('nodes');
-    const broken = await manager.post(url, { definition: { ...edited, edges: [...edited.edges, { from: 'send', to: 'nowhere' }] }, note: 'Add a step' });
+    const broken = await admin.post(url, { definition: { ...edited, edges: [...edited.edges, { from: 'send', to: 'nowhere' }] }, note: 'Add a step' });
     expect(broken.status).toBe(422);
     expect(broken.body.error).toContain('nowhere');
-    expect((await manager.post(url, { definition: edited, note: '' })).status).toBe(400);
+    expect((await admin.post(url, { definition: edited, note: '' })).status).toBe(400);
 
-    const saved = await manager.post(url, { definition: edited, note: 'Rename the confirm step' });
+    const saved = await admin.post(url, { definition: edited, note: 'Rename the confirm step' });
     expect(saved.status).toBe(201);
-    const versions = (await manager.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
+    const versions = (await admin.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
     expect(versions.map((v) => [v.version, v.status])).toEqual([[2, 'draft'], [1, 'active']]);
-    expect(versions[0]).toMatchObject({ note: 'Edited by hand: Rename the confirm step', createdBy: 'Bo Boss' });
-    const diff = (await manager.get('/api/workflows/' + id + '/diff?to=' + saved.body.versionId)).body as StepDiff[];
+    expect(versions[0]).toMatchObject({ note: 'Edited by hand: Rename the confirm step', createdBy: 'Ada Admin' });
+    const diff = (await admin.get('/api/workflows/' + id + '/diff?to=' + saved.body.versionId)).body as StepDiff[];
     expect(diff.filter((d) => d.change !== 'unchanged').map((d) => [d.id, d.changes])).toEqual([['confirm', ['name']]]);
   });
 
   it('test-runs a version without sending, asking or deciding anything for real', async () => {
     const { id } = await reference();
-    const [version] = (await manager.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
+    const [version] = (await admin.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[];
     aiStep = (req) =>
       req.system!.includes('Classify that email')
         ? result({ kind: 'enquiry', correspondent_email: 'buyer@customer.test', correspondent_name: null, asks: 'A quote.' })
         : result({ to: 'buyer@customer.test', subject: 'Re: Quote', body: 'Dear customer, here is the quote.' });
 
     expect((await mei.post('/api/workflows/' + id + '/versions/' + version!.id + '/test-run', { text: 'x' })).status).toBe(403);
-    const run = (await manager.post('/api/workflows/' + id + '/versions/' + version!.id + '/test-run', { subject: 'Fwd: Quote', text: 'Please draft a reply.' })).body as { id: string };
+    const run = (await admin.post('/api/workflows/' + id + '/versions/' + version!.id + '/test-run', { subject: 'Fwd: Quote', text: 'Please draft a reply.' })).body as { id: string };
     await engine.runUntilIdle();
 
     const test = await job(manager, run.id);
@@ -424,7 +424,7 @@ describe('change requests, diffs and test runs', () => {
       req.system!.includes('Classify that email')
         ? result({ kind: 'enquiry', correspondent_email: 'buyer@customer.test', correspondent_name: null, asks: 'A price.' })
         : { status: 'needs_human', result: null, evidence: [], question: 'May I quote a price?', missing: 'A rule.', reason: '' };
-    const asked = (await manager.post('/api/workflows/' + id + '/versions/' + version!.id + '/test-run', { text: 'Please draft a reply.' })).body as { id: string };
+    const asked = (await admin.post('/api/workflows/' + id + '/versions/' + version!.id + '/test-run', { text: 'Please draft a reply.' })).body as { id: string };
     await engine.runUntilIdle();
     expect(await job(manager, asked.id)).toMatchObject({
       status: 'completed',

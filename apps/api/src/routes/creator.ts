@@ -12,7 +12,6 @@ import {
   type WorkflowDefinition,
   type WorkflowVersionDto,
   RequestFilesSchema,
-  mayWorkOnWorkflows,
   clip,
 } from '@nodstep/shared';
 import { audit } from '../audit';
@@ -28,7 +27,7 @@ import { allActions } from '../actions/registry';
 import { startTestRun } from '../services/jobs';
 import { decodeFiles, WITH_FILES } from '../services/request-files';
 import { activateDraft, createDraftWorkflow, deleteWorkflow, discardDraft, latestDraft, retireWorkflow, reuseWorkflow, saveDraft } from '../services/workflows';
-import { requireAnyWorkflowWork, requireWorkflowWork, type WorkflowWork } from '../services/workflow-access';
+import { requireWorkflowAdmin } from '../services/workflow-access';
 import { config } from '../config';
 import { mayView } from './work';
 
@@ -37,21 +36,13 @@ const VersionParams = z.object({ id: z.string().uuid(), versionId: z.string().uu
 const Request = z.object({ request: z.string().trim().min(3).max(4000) });
 const Edit = z.object({ definition: z.unknown(), note: z.string().trim().min(3, 'Say in a few words what you changed.').max(500) });
 
-/** Someone who may draft or put into use at least one workflow: what the shared lists (examples, actions) need. */
-async function requireWorkflowWorker(req: Parameters<typeof requireUser>[0]): Promise<AuthContext> {
+/**
+ * The signed-in person, refused unless they are a system admin: only they
+ * write, test and put workflows into use. With an id, that workflow must exist.
+ */
+async function requireWork(req: Parameters<typeof requireUser>[0], workflowId: string | null): Promise<AuthContext> {
   const auth = requireUser(req);
-  if (!mayWorkOnWorkflows(auth.permissions)) {
-    await audit(db, { actor: auth.user, action: 'permission.denied', detail: { required: 'workflows.draft', path: req.url } });
-    throw new HttpError(403, 'None of your groups may draft workflows or put them into use.');
-  }
-  return auth;
-}
-
-/** The signed-in person, refused unless they may do this work on this workflow (or, without an id, on a new one). */
-async function requireWork(req: Parameters<typeof requireUser>[0], kinds: WorkflowWork[] | 'any', workflowId: string | null): Promise<AuthContext> {
-  const auth = requireUser(req);
-  if (kinds === 'any') await requireAnyWorkflowWork(auth, workflowId!, req.url);
-  else await requireWorkflowWork(auth, kinds, workflowId, req.url);
+  await requireWorkflowAdmin(auth, workflowId, req.url);
   // Only workflows are worked on here, never the one-off plans of the past (kept for the jobs they ran).
   if (workflowId) {
     const [workflow] = await db.select({ id: workflows.id }).from(workflows).where(and(eq(workflows.id, workflowId), eq(workflows.kind, 'template')));
@@ -104,7 +95,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
    * saved as a draft, which can be tested and must be approved before use.
    */
   app.post('/api/workflows/describe', async (req, reply) => {
-    const auth = await requireWork(req, ['draft'], null);
+    const auth = await requireWork(req, null);
     const { description } = z.object({ description: z.string().trim().min(10, 'Describe the work in a sentence or two.').max(4000) }).parse(req.body);
     requireAiModel();
     try {
@@ -131,7 +122,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
 
   /** Actions from connectors that workflows can use now: classified by an administrator, and still offered. */
   app.get('/api/connector-actions', async (req): Promise<ConnectorActionSummaryDto[]> => {
-    await requireWorkflowWorker(req);
+    await requireWork(req, null);
     const builtin = new Set(builtinConnector.listActions().map((a) => a.name));
     return (await allActions())
       .filter((a) => a.classified && !builtin.has(a.definition.name))
@@ -141,7 +132,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
 
   /** The actions that ship with Nodstep, what they do, and which workflows here use them. */
   app.get('/api/builtin-actions', async (req): Promise<BuiltinActionDto[]> => {
-    await requireWorkflowWorker(req);
+    await requireWork(req, null);
     const current = await db
       .select({ id: workflows.id, name: workflows.name, definition: workflowVersions.definition })
       .from(workflows)
@@ -169,7 +160,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/workflows/:id/versions', async (req): Promise<WorkflowVersionDto[]> => {
     const { id } = IdParam.parse(req.params);
-    await requireWork(req, 'any', id);
+    await requireWork(req, id);
     const hostsOf = new Map((await db.select().from(connectors)).map((c) => [c.name, connectorHosts(c)]));
     const rows = await db
       .select({ version: workflowVersions, author: users.name })
@@ -194,7 +185,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
   /** Compare two versions node by node. Without `from`, compares with the active version. */
   app.get('/api/workflows/:id/diff', async (req): Promise<StepDiff[]> => {
     const { id } = IdParam.parse(req.params);
-    await requireWork(req, 'any', id);
+    await requireWork(req, id);
     const query = z.object({ from: z.string().uuid().optional(), to: z.string().uuid() }).parse(req.query);
     const to = await loadVersion(id, query.to);
     const [workflow] = await db.select().from(workflows).where(eq(workflows.id, id));
@@ -207,7 +198,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
   /** A change request in plain words. The creator revises the workflow and saves the result as a draft. */
   app.post('/api/workflows/:id/change-request', async (req, reply) => {
     const { id } = IdParam.parse(req.params);
-    const auth = await requireWork(req, ['draft'], id);
+    const auth = await requireWork(req, id);
     const { request } = Request.parse(req.body);
     const [workflow] = await db.select().from(workflows).where(and(eq(workflows.id, id), eq(workflows.kind, 'template')));
     if (!workflow) throw new HttpError(404, 'Workflow not found.');
@@ -239,7 +230,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
    */
   app.post('/api/workflows/:id/edit', async (req, reply) => {
     const { id } = IdParam.parse(req.params);
-    const auth = await requireWork(req, ['draft'], id);
+    const auth = await requireWork(req, id);
     const { definition, note } = Edit.parse(req.body);
     const [workflow] = await db.select().from(workflows).where(and(eq(workflows.id, id), eq(workflows.kind, 'template')));
     if (!workflow) throw new HttpError(404, 'Workflow not found.');
@@ -261,7 +252,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/workflows/:id/versions/:versionId/activate', async (req) => {
     const { id, versionId } = VersionParams.parse(req.params);
-    const auth = await requireWork(req, ['publish'], id);
+    const auth = await requireWork(req, id);
     // Where the company asks for it, someone other than the person who wrote a version approves it.
     if (config.WORKFLOW_SEPARATE_APPROVER === 'on' && (await loadVersion(id, versionId)).createdBy === auth.user.id) {
       throw new HttpError(409, 'You wrote this version, so someone else must approve it. Your company asks for a second person to check every version before it is used.');
@@ -272,14 +263,14 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
   /** Take a workflow out of use. Its history stays; nobody can start it until it is put back into use. Its triggers are paused. */
   app.post('/api/workflows/:id/retire', async (req) => {
     const { id } = IdParam.parse(req.params);
-    const auth = await requireWork(req, ['publish'], id);
+    const auth = await requireWork(req, id);
     return retireWorkflow(auth.user, id);
   });
 
   /** Delete a workflow that no real job was ever run with, and its versions, triggers and test runs. */
   app.delete('/api/workflows/:id', async (req) => {
     const { id } = IdParam.parse(req.params);
-    const auth = await requireWork(req, ['publish'], id);
+    const auth = await requireWork(req, id);
     await deleteWorkflow(auth.user, id);
     return { ok: true };
   });
@@ -287,13 +278,13 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
   /** Put a retired workflow back into use, as it was. Its triggers stay paused until someone turns them on. */
   app.post('/api/workflows/:id/reuse', async (req) => {
     const { id } = IdParam.parse(req.params);
-    const auth = await requireWork(req, ['publish'], id);
+    const auth = await requireWork(req, id);
     return reuseWorkflow(auth.user, id);
   });
 
   app.post('/api/workflows/:id/versions/:versionId/discard', async (req) => {
     const { id, versionId } = VersionParams.parse(req.params);
-    const auth = await requireWork(req, 'any', id);
+    const auth = await requireWork(req, id);
     await discardDraft(auth.user, id, versionId);
     return { ok: true };
   });
@@ -305,8 +296,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
    */
   app.post('/api/workflows/:id/versions/:versionId/test-run', WITH_FILES, async (req, reply) => {
     const { id, versionId } = VersionParams.parse(req.params);
-    // Testing is for those who draft it and those who decide whether to put it into use.
-    const auth = await requireWork(req, 'any', id);
+    const auth = await requireWork(req, id);
     const body = z
       .object({ jobId: z.string().uuid().optional(), subject: z.string().max(300).optional(), text: z.string().trim().max(50_000).optional(), files: RequestFilesSchema })
       .refine((b) => b.jobId || b.text, 'Give a past job or some text to test with.')

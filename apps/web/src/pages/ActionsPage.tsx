@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { BuiltinActionDto, ConnectorActionSummaryDto } from '@nodstep/shared';
+import type { BuiltinActionDto } from '@nodstep/shared';
 import { api, errorMessage } from '../api';
 import { ConnectorActionsSection } from './ConnectorActionsSection';
 
 /**
  * Everything a workflow step can do: the actions built into Nodstep, and
- * those that connectors add from other systems. System admins also set the
- * read or write class of connector actions here.
+ * those that connectors add from other systems, with the read or write class
+ * of each connector action. Only system admins, who write workflows, see it.
  */
-export function ActionsPage({ isAdmin }: { isAdmin: boolean }) {
+export function ActionsPage() {
   const [actions, setActions] = useState<BuiltinActionDto[] | null>(null);
   const [error, setError] = useState('');
 
@@ -104,50 +104,8 @@ export function ActionsPage({ isAdmin }: { isAdmin: boolean }) {
         </section>
       ))}
 
-      {isAdmin ? <ConnectorActionsSection /> : <ConnectorActions />}
+      <ConnectorActionsSection />
     </div>
-  );
-}
-
-/** For the people who build workflows: the connector actions they can use, without the connector settings. */
-function ConnectorActions() {
-  const [actions, setActions] = useState<ConnectorActionSummaryDto[] | null>(null);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    api<ConnectorActionSummaryDto[]>('GET', '/api/connector-actions')
-      .then(setActions)
-      .catch((err: unknown) => setError(errorMessage(err)));
-  }, []);
-
-  return (
-    <>
-      <h2 className="section-title" id="connectors">
-        From connectors
-      </h2>
-      <p className="muted">A connector links Nodstep to another system, such as your ERP, and adds that system's actions. An administrator sets them up.</p>
-      {error && <p className="error">{error}</p>}
-      {actions?.length === 0 && <p className="muted">None yet.</p>}
-      {!!actions?.length && (
-        <section className="panel">
-          <table>
-            <tbody>
-              {actions.map((a) => (
-                <tr key={a.name}>
-                  <td style={{ width: '30%' }}>
-                    <code>{a.name}</code>
-                  </td>
-                  <td>{a.description}</td>
-                  <td className="right nowrap">
-                    <ApprovalBadge actionClass={a.class} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
-    </>
   );
 }
 

@@ -64,9 +64,9 @@ arrives in a shared mailbox.
 
 | | |
 | --- | --- |
-| **Describe a process in plain language** | AI drafts the workflow. It stays a draft until someone with the right permission reviews, tests and approves it. |
+| **Describe a process in plain language** | AI drafts the workflow. It stays a draft until a system admin reviews, tests and approves it. |
 | **Set approval rules** | Decide which requests proceed automatically and which go to a person, a group or the requester's manager. |
-| **Give each team the right access** | Groups decide who may start, approve, change and put each workflow into use. |
+| **Give each team the right access** | Groups decide who may start each workflow and who may approve its steps. Only system admins change workflows and put them into use. |
 | **Connect existing systems** | Add actions from MCP servers and REST APIs, such as looking up an order or updating a spreadsheet. Each action is classified as reading or changing data. |
 | **Change a process safely** | Every change is a new version, tested before it replaces the one in use. |
 | **Review what happened** | Job timelines, received email and an append-only audit log show who did what. |

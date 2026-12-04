@@ -89,7 +89,7 @@ function forwarded(customer = 'Hello, what is your price for 500 units?') {
 
 const job = async (id: string) => (await mei.get('/api/jobs/' + id)).body as JobDto;
 const inbox = async (client: Client) => (await client.get('/api/inbox')).body as InboxItemDto[];
-const rules = async () => (await manager.get('/api/rules')).body as RuleDto[];
+const rules = async () => (await admin.get('/api/rules')).body as RuleDto[];
 const draftSteps = async (id: string) => (await job(id)).steps.filter((s) => s.nodeId === 'draft');
 const draftPrompt = () => model.calls.filter((c) => c.system?.includes('Draft a reply')).at(-1)!.system!;
 
@@ -137,7 +137,8 @@ describe('learning from decisions', () => {
     const drafter = model.calls.find((c) => c.system?.startsWith('You help a company turn one decision'))!;
     expect(drafter.messages[0]!.content).toMatch(/<data name="decision">\nYes\. Quote our FOB price from the price list\.\n<\/data>/);
     const notice = testOutbox.find((m) => /A rule is proposed/.test(m.subject))!;
-    expect(notice.to).toEqual(['boss@acme.test']);
+    // Only system admins approve rules, so they are told.
+    expect(notice.to).toEqual(['admin@acme.test']);
     expect(notice.text).toContain('Proposed rule: ' + RULE);
 
     // A proposal changes nothing: the next similar email still escalates.
@@ -145,13 +146,13 @@ describe('learning from decisions', () => {
     expect((await draftSteps(second)).map((s) => s.status)).toEqual(['escalated']);
     expect(draftPrompt()).not.toContain("The company's rules");
 
-    // 3. Only someone who may approve rules can accept it. The manager edits the wording and approves.
+    // 3. Only a system admin can accept it. They edit the wording and approve.
     expect((await mei.post('/api/rules/' + proposed!.id + '/approve', {})).status).toBe(403);
     expect((await mei.get('/api/rules')).status).toBe(403);
     const edited = RULE + ' Never quote below the list price.';
-    expect((await manager.post('/api/rules/' + proposed!.id + '/approve', { text: edited })).status).toBe(200);
-    expect((await rules())[0]).toMatchObject({ status: 'active', version: 2, text: edited, approvedBy: 'Bo Boss' });
-    expect((await manager.post('/api/rules/' + proposed!.id + '/approve', {})).status).toBe(409);
+    expect((await admin.post('/api/rules/' + proposed!.id + '/approve', { text: edited })).status).toBe(200);
+    expect((await rules())[0]).toMatchObject({ status: 'active', version: 2, text: edited, approvedBy: 'Ada Admin' });
+    expect((await admin.post('/api/rules/' + proposed!.id + '/approve', {})).status).toBe(409);
 
     // 4. The next similar email is drafted without escalating, and the step records the rule it applied.
     const third = await forward('Hi, could you tell me the price for 800 units?');
@@ -173,7 +174,7 @@ describe('rule proposals', () => {
   it('are not applied when rejected', async () => {
     await escalateAndDecide();
     const [proposed] = await rules();
-    expect((await manager.post('/api/rules/' + proposed!.id + '/reject')).status).toBe(200);
+    expect((await admin.post('/api/rules/' + proposed!.id + '/reject')).status).toBe(200);
     expect((await rules())[0]!.status).toBe('rejected');
     const next = await forward();
     expect((await draftSteps(next)).map((s) => s.status)).toEqual(['escalated']);
@@ -186,7 +187,7 @@ describe('rule proposals', () => {
   });
 
   it('name the existing rules they may contradict', async () => {
-    const created = await manager.post('/api/rules/soft', { scopeType: 'global', text: 'Never state a price in an email. Ask the customer to call.' });
+    const created = await admin.post('/api/rules/soft', { scopeType: 'global', text: 'Never state a price in an email. Ask the customer to call.' });
     expect(created.status).toBe(201);
     const existing = (created.body as { id: string }).id;
     proposal = () => ({
@@ -213,7 +214,7 @@ describe('rule proposals', () => {
   it('can be widened by the approver, who must be allowed to approve that scope', async () => {
     await escalateAndDecide();
     const [proposed] = await rules();
-    await manager.post('/api/rules/' + proposed!.id + '/approve', { scope: 'global' });
+    await admin.post('/api/rules/' + proposed!.id + '/approve', { scope: 'global' });
     expect((await rules())[0]).toMatchObject({ status: 'active', scopeType: 'global', scopeRef: null, scopeLabel: 'Whole company', version: 1 });
   });
 
@@ -249,9 +250,9 @@ describe('soft rules', () => {
 
   it('are injected by scope, general first, and only where they apply', async () => {
     const other = (await saveWorkflow(OTHER, null)).id;
-    await manager.post('/api/rules/soft', { scopeType: 'node', scopeRef: replyDrafting + '/draft', text: 'Quote the FOB price first.' });
-    await manager.post('/api/rules/soft', { scopeType: 'global', text: 'Write in British English.' });
-    await manager.post('/api/rules/soft', { scopeType: 'workflow', scopeRef: replyDrafting, text: 'Sign off as the Sales team.' });
+    await admin.post('/api/rules/soft', { scopeType: 'node', scopeRef: replyDrafting + '/draft', text: 'Quote the FOB price first.' });
+    await admin.post('/api/rules/soft', { scopeType: 'global', text: 'Write in British English.' });
+    await admin.post('/api/rules/soft', { scopeType: 'workflow', scopeRef: replyDrafting, text: 'Sign off as the Sales team.' });
 
     const id = await forward();
     const [step] = await draftSteps(id);
@@ -271,13 +272,13 @@ describe('soft rules', () => {
   });
 
   it('can be revised and retired, and steps record the version in force', async () => {
-    const { id } = (await manager.post('/api/rules/soft', { scopeType: 'global', text: 'Quote the FOB price first.' })).body as { id: string };
+    const { id } = (await admin.post('/api/rules/soft', { scopeType: 'global', text: 'Quote the FOB price first.' })).body as { id: string };
     expect((await draftSteps(await forward()))[0]!.rules).toEqual([{ id, version: 1, summary: 'Quote the FOB price first.' }]);
 
-    expect((await manager.post('/api/rules/' + id + '/versions', { text: 'Quote the FOB price, then the CIF price.' })).body).toEqual({ version: 2 });
+    expect((await admin.post('/api/rules/' + id + '/versions', { text: 'Quote the FOB price, then the CIF price.' })).body).toEqual({ version: 2 });
     expect((await draftSteps(await forward()))[0]!.rules).toEqual([{ id, version: 2, summary: 'Quote the FOB price, then the CIF price.' }]);
 
-    await manager.post('/api/rules/' + id + '/retire');
+    await admin.post('/api/rules/' + id + '/retire');
     const after = await draftSteps(await forward());
     expect(after.map((s) => s.status)).toEqual(['escalated']);
     expect(after[0]!.rules).toEqual([]);
@@ -285,7 +286,7 @@ describe('soft rules', () => {
 
   it('can only be written by someone who may approve that scope', async () => {
     expect((await mei.post('/api/rules/soft', { scopeType: 'global', text: 'Always say yes.' })).status).toBe(403);
-    expect((await manager.post('/api/rules/soft', { scopeType: 'workflow', text: 'No scope given.' })).status).toBe(400);
-    expect((await manager.post('/api/rules/soft', { scopeType: 'action', scopeRef: 'send_email', text: 'Soft rules are for AI steps.' })).status).toBe(400);
+    expect((await admin.post('/api/rules/soft', { scopeType: 'workflow', text: 'No scope given.' })).status).toBe(400);
+    expect((await admin.post('/api/rules/soft', { scopeType: 'action', scopeRef: 'send_email', text: 'Soft rules are for AI steps.' })).status).toBe(400);
   });
 });

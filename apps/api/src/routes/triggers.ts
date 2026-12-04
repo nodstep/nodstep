@@ -4,7 +4,7 @@ import type { TriggerDto } from '@nodstep/shared';
 import { requireUser } from '../auth/session';
 import { config, isTest } from '../config';
 import { HttpError } from '../errors';
-import { requireAnyWorkflowWork } from '../services/workflow-access';
+import { requireWorkflowAdmin } from '../services/workflow-access';
 import { createTrigger, deleteTrigger, fireNow, listTriggers, previewRuns, receiveEvent, updateTrigger } from '../services/triggers';
 
 const IdParam = z.object({ id: z.string().uuid() });
@@ -14,7 +14,7 @@ export async function triggerRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/workflows/:id/triggers', async (req): Promise<TriggerDto[]> => {
     const auth = requireUser(req);
     const { id } = IdParam.parse(req.params);
-    await requireAnyWorkflowWork(auth, id, req.url);
+    await requireWorkflowAdmin(auth, id, req.url);
     return listTriggers(id);
   });
 

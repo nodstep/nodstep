@@ -61,7 +61,7 @@ describe('first-run setup', () => {
     expect((await admin.call('PATCH', '/api/users/' + me.user.id, { roleIds: [] })).status).toBe(200);
     const alone = (await admin.get('/api/me')).body;
     expect(alone.permissions.system.admin).toBe(true);
-    expect(alone.permissions.workflows).toEqual({ start: '*', approve: '*', draft: '*', publish: '*' });
+    expect(alone.permissions.workflows).toEqual({ start: '*', approve: '*' });
     expect(alone.permissions.jobs.view).toBe('all');
 
     // Not finished yet: the installer stays open, for the admin only.

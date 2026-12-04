@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { mayWorkOnWorkflows, type MeDto, type SetupStatusDto } from '@nodstep/shared';
+import type { MeDto, SetupStatusDto } from '@nodstep/shared';
 import { api, ApiError, errorMessage, whenSignedOut } from './api';
 import { AuditPage } from './pages/AuditPage';
 import { ConfirmEmailPage } from './pages/ConfirmEmailPage';
@@ -86,8 +86,6 @@ export function App() {
   const installing = session.state === 'installing';
   const { me } = session;
   const isAdmin = me.permissions.system.admin;
-  const canApproveRules = me.permissions.rules.approve.length > 0;
-  const canEditWorkflows = mayWorkOnWorkflows(me.permissions);
   // Someone who only decides, such as a fallback approver, starts nothing: no "Ask the AI" or "New job" for them.
   const start = me.permissions.workflows.start;
   const mayStart = start === '*' || start.length > 0;
@@ -113,9 +111,10 @@ export function App() {
             Inbox
           </NavLink>
           <NavLink to="/jobs">Jobs</NavLink>
-          {canEditWorkflows && <NavLink to="/workflows">Workflows</NavLink>}
-          {(canEditWorkflows || isAdmin) && <NavLink to="/actions">Actions</NavLink>}
-          {canApproveRules && <NavLink to="/rules">Rules</NavLink>}
+          {/* Writing workflows and rules is for system admins; everyone else starts workflows and decides steps. */}
+          {isAdmin && <NavLink to="/workflows">Workflows</NavLink>}
+          {isAdmin && <NavLink to="/actions">Actions</NavLink>}
+          {isAdmin && <NavLink to="/rules">Rules</NavLink>}
           {isAdmin && <AdminMenu />}
         </nav>
         <span className="who">
@@ -133,12 +132,12 @@ export function App() {
         ) : (
         <Routes>
           <Route path="/" element={<InboxPage mayStart={mayStart} />} />
-          <Route path="/jobs" element={<JobsPage showTests={canEditWorkflows} mayStart={mayStart} />} />
+          <Route path="/jobs" element={<JobsPage showTests={isAdmin} mayStart={mayStart} />} />
           <Route path="/jobs/:id" element={<JobPage />} />
-          {canEditWorkflows && <Route path="/workflows" element={<WorkflowsPage permissions={me.permissions} />} />}
-          {canEditWorkflows && <Route path="/workflows/:id" element={<WorkflowPage canApproveRules={canApproveRules} isAdmin={isAdmin} />} />}
-          {(canEditWorkflows || isAdmin) && <Route path="/actions" element={<ActionsPage isAdmin={isAdmin} />} />}
-          {canApproveRules && <Route path="/rules" element={<RulesPage />} />}
+          {isAdmin && <Route path="/workflows" element={<WorkflowsPage />} />}
+          {isAdmin && <Route path="/workflows/:id" element={<WorkflowPage />} />}
+          {isAdmin && <Route path="/actions" element={<ActionsPage />} />}
+          {isAdmin && <Route path="/rules" element={<RulesPage />} />}
           <Route path="/account" element={<HomePage me={me} />} />
           {isAdmin && <Route path="/users" element={<UsersPage meId={me.user.id} onSelfChange={refresh} />} />}
           {isAdmin && <Route path="/groups" element={<GroupsPage onSelfChange={refresh} />} />}

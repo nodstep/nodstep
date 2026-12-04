@@ -74,8 +74,8 @@ beforeEach(async () => {
   await admin.post('/api/roles', { name: 'senior_approver', permissions: managerRole.permissions });
   roleIds = Object.fromEntries(((await admin.get('/api/roles')).body as RoleDto[]).map((r) => [r.name, r.id]));
   senior = await invite('senior@acme.test', 'Sasha Senior', 'senior_approver');
-  await manager.post('/api/rules', { scopeType: 'global', constraint: { type: 'value', name: 'manager_limit', value: 5000 } });
-  await manager.post('/api/rules', { scopeType: 'global', constraint: { type: 'value', name: 'accounts_email', value: 'accounts@acme.test' } });
+  await admin.post('/api/rules', { scopeType: 'global', constraint: { type: 'value', name: 'manager_limit', value: 5000 } });
+  await admin.post('/api/rules', { scopeType: 'global', constraint: { type: 'value', name: 'accounts_email', value: 'accounts@acme.test' } });
 
   workflowIds = {
     'Internal request': (await saveWorkflow(file('internal-request.json'), null)).id,
@@ -295,15 +295,15 @@ describe('the reference workflows', () => {
     extracted = { ...extracted, amount: 4999 };
     const under = await email();
     expect((await job(mei, under.jobId!)).currentStep).toBe('Manager approval');
-    const [limit] = ((await manager.get('/api/rules')).body as RuleDto[]).filter((r) => r.summary.startsWith('manager_limit'));
-    await manager.post('/api/rules/' + limit!.id + '/versions', { constraint: { type: 'value', name: 'manager_limit', value: 20000 } });
+    const [limit] = ((await admin.get('/api/rules')).body as RuleDto[]).filter((r) => r.summary.startsWith('manager_limit'));
+    await admin.post('/api/rules/' + limit!.id + '/versions', { constraint: { type: 'value', name: 'manager_limit', value: 20000 } });
     extracted = { ...extracted, amount: 12000 };
     const raised = await job(mei, (await email()).jobId!);
     expect(raised.currentStep).toBe('Manager approval');
     expect(raised.steps.find((s) => s.nodeId === 'over_limit')!.rules).toMatchObject([{ version: 2, summary: 'manager_limit = 20000' }]);
 
     // Without the rule there is no limit to apply, so the step refuses to run rather than assume "no limit".
-    await manager.post('/api/rules/' + limit!.id + '/retire');
+    await admin.post('/api/rules/' + limit!.id + '/retire');
     const blocked = await job(mei, (await email()).jobId!);
     expect(blocked).toMatchObject({ status: 'failed', error: 'This step needs a rule that is not defined: manager_limit.' });
   });
@@ -472,7 +472,7 @@ describe('the gate', () => {
   });
 
   it('blocks a call that breaks a hard rule, whatever the AI drafted and the approver approved', async () => {
-    const created = await manager.post('/api/rules', {
+    const created = await admin.post('/api/rules', {
       scopeType: 'action',
       scopeRef: 'send_email',
       constraint: {
@@ -485,7 +485,7 @@ describe('the gate', () => {
     expect((await mei.post('/api/rules', { scopeType: 'global', constraint: { type: 'value', name: 'x', value: 1 } })).status).toBe(403);
     // A test that is not one JSONLogic expression is refused, so a typo cannot save a check that does nothing.
     for (const expression of [[1, 2], 'true', { '<': [1, 2], '>': [2, 1] }]) {
-      const bad = await manager.post('/api/rules', { scopeType: 'global', constraint: { type: 'check', message: 'Never.', expression } });
+      const bad = await admin.post('/api/rules', { scopeType: 'global', constraint: { type: 'check', message: 'Never.', expression } });
       expect(bad.status).toBe(400);
     }
 
@@ -521,7 +521,7 @@ describe('the gate', () => {
       },
     };
     // Without a grant, the workflow is not even accepted.
-    expect((await manager.post('/api/workflows', auto)).status).toBe(400);
+    expect((await admin.post('/api/workflows', auto)).status).toBe(400);
 
     // With an approval it is accepted; then a rule grants auto-execution for this action in this workflow.
     const withApproval = {
@@ -533,10 +533,10 @@ describe('the gate', () => {
         edges: [{ from: 'ok', to: 'send', when: 'approved' }],
       },
     };
-    const { id } = (await manager.post('/api/workflows', withApproval)).body as { id: string };
-    expect((await manager.post('/api/rules', { scopeType: 'global', constraint: { type: 'auto_execute', action: 'send_email' } })).status).toBe(400);
-    await manager.post('/api/rules', { scopeType: 'workflow', scopeRef: id, constraint: { type: 'auto_execute', action: 'send_email' } });
-    expect((await manager.post('/api/workflows', auto)).body).toMatchObject({ version: 2 });
+    const { id } = (await admin.post('/api/workflows', withApproval)).body as { id: string };
+    expect((await admin.post('/api/rules', { scopeType: 'global', constraint: { type: 'auto_execute', action: 'send_email' } })).status).toBe(400);
+    await admin.post('/api/rules', { scopeType: 'workflow', scopeRef: id, constraint: { type: 'auto_execute', action: 'send_email' } });
+    expect((await admin.post('/api/workflows', auto)).body).toMatchObject({ version: 2 });
 
     const started = (await mei.post('/api/jobs', { workflowId: id, text: 'go' })).body as JobSummaryDto;
     await engine.runUntilIdle();
@@ -545,7 +545,7 @@ describe('the gate', () => {
     expect(state.steps[0]!.rules).toMatchObject([{ summary: '"Email people outside the company" may run without an approval' }]);
     expect(sentTo('buyer@customer.test')).toHaveLength(1);
     // The grant does not reach other workflows.
-    expect((await manager.post('/api/workflows', { ...auto, name: 'Another' })).status).toBe(400);
+    expect((await admin.post('/api/workflows', { ...auto, name: 'Another' })).status).toBe(400);
   });
 });
 
@@ -799,8 +799,8 @@ describe('email to people outside the company', () => {
   it('stops a test run at the same step, so the test shows what a real run would do', async () => {
     await outsideEmailOff(async () => {
       const id = workflowIds['Reply drafting']!;
-      const [version] = (await manager.get('/api/workflows/' + id + '/versions')).body as { id: string }[];
-      const run = (await manager.post('/api/workflows/' + id + '/versions/' + version!.id + '/test-run', { subject: 'Fwd: Quote', text: FORWARD })).body as { id: string };
+      const [version] = (await admin.get('/api/workflows/' + id + '/versions')).body as { id: string }[];
+      const run = (await admin.post('/api/workflows/' + id + '/versions/' + version!.id + '/test-run', { subject: 'Fwd: Quote', text: FORWARD })).body as { id: string };
       await engine.runUntilIdle();
       const test = await job(manager, run.id);
       expect(test.status).toBe('failed');
@@ -847,7 +847,7 @@ describe('the reference workflows in use', () => {
 
   describe('Purchase request, with rules that code enforces', () => {
     const request = (amount: number | null) => ({ item: 'Label printers', supplier: 'Brother Direct', amount, currency: 'HKD', reason: 'Shipping labels' });
-    const rulesOf = async (id: string) => ((await manager.get('/api/rules')).body as RuleDto[]).filter((r) => r.scopeRef?.startsWith(id));
+    const rulesOf = async (id: string) => ((await admin.get('/api/rules')).body as RuleDto[]).filter((r) => r.scopeRef?.startsWith(id));
 
     it('comes with its rules, scoped to the workflow, and approves within the limit without asking anyone', async () => {
       await useExample('purchase-request');
@@ -927,7 +927,7 @@ describe('the reference workflows in use', () => {
 
       // A business manager raises the limit: the same request is now approved at once.
       const limit = (await rulesOf(workflowIds['Purchase request']!)).find((r) => r.summary.startsWith('purchase_approval_limit'))!;
-      expect((await manager.post('/api/rules/' + limit.id + '/versions', { constraint: { type: 'value', name: 'purchase_approval_limit', value: 5000 } })).status).toBeLessThan(300);
+      expect((await admin.post('/api/rules/' + limit.id + '/versions', { constraint: { type: 'value', name: 'purchase_approval_limit', value: 5000 } })).status).toBeLessThan(300);
       const { jobId } = await email({ subject: 'Printers again', body: 'Two more label printers, HKD 3,480.' });
       expect((await job(mei, jobId!)).status).toBe('completed');
       expect(lastTo('mei@acme.test', /Your purchase is approved/).text).toContain('within the purchase approval limit of 5,000');
@@ -944,12 +944,13 @@ describe('the reference workflows in use', () => {
       expect(state).toMatchObject({ status: 'failed', error: 'Blocked by a rule: Purchases above the company maximum (the Purchase maximum rule) cannot be approved in this workflow. Ask the directors.' });
       expect(sentTo('mei@acme.test', /Your purchase is approved/)).toHaveLength(0);
 
-      // Trying again only helps once the rule changes: the requester may cancel, not retry; a business manager may retry.
+      // Trying again only helps once the rule changes: the requester may cancel, not retry; nor may a business manager, only a system admin.
       const [stopped] = (await inbox(mei)).filter((i) => i.kind === 'failed');
       expect(stopped).toMatchObject({ title: 'Stopped by a rule', blockedByRule: true, mayRetry: false });
       expect((await job(mei, jobId!)).canRetry).toBe(false);
       expect((await mei.post('/api/jobs/' + jobId + '/retry')).status).toBe(403);
-      expect((await inbox(manager)).find((i) => i.kind === 'failed')).toMatchObject({ blockedByRule: true, mayRetry: true });
+      expect((await inbox(manager)).find((i) => i.kind === 'failed')).toMatchObject({ blockedByRule: true, mayRetry: false });
+      expect((await job(admin, jobId!)).canRetry).toBe(true);
       expect((await mei.post('/api/jobs/' + jobId + '/cancel')).status).toBe(200);
     });
 
@@ -1093,7 +1094,7 @@ describe('the reference workflows in use', () => {
   it('the Actions page explains every built-in action and shows which workflows use it', async () => {
     await useExample('order-list');
     expect((await mei.get('/api/builtin-actions')).status).toBe(403);
-    const actions = (await manager.get('/api/builtin-actions')).body as BuiltinActionDto[];
+    const actions = (await admin.get('/api/builtin-actions')).body as BuiltinActionDto[];
     expect(actions.map((t) => t.name).sort()).toEqual(builtinConnector.listActions().map((t) => t.name).sort());
     for (const action of actions) {
       expect(action.title).not.toBe('');

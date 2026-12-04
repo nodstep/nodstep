@@ -10,7 +10,7 @@ import { testOutbox } from '../src/mailer';
 import { MockAdapter } from '../src/model';
 import { nextRun, runDueSchedules } from '../src/services/triggers';
 import { saveWorkflow } from '../src/services/workflows';
-import { Client, company, lastLinkToken, resetDb } from './helpers';
+import { Client, company, lastLinkToken, resetDb, makeSystemAdmin } from './helpers';
 
 let app: FastifyInstance;
 let model: MockAdapter;
@@ -67,6 +67,8 @@ const ORDER = {
 beforeEach(async () => {
   await resetDb();
   ({ admin, manager, mei } = await company(app));
+  // The business manager sets up the triggers, which only system admins may do; the jobs run as them.
+  await makeSystemAdmin(admin, manager);
   model = new MockAdapter(() => ({ status: 'result', result: { to: 'buyer@customer.test', body: 'Your order is confirmed.' }, evidence: [{ field: 'result', source: 'data', quote: 'sample' }], question: '', missing: '', reason: '' }));
   engine = new Engine({ model });
   reportId = (await saveWorkflow(REPORT, null)).id;

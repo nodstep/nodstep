@@ -20,55 +20,56 @@ export const JobViewSchema = z.enum(['own', 'all']);
 export type JobView = z.infer<typeof JobViewSchema>;
 
 /**
- * Groups saved before drafting and putting into use were separate had one
- * "edit" switch for both. Read that as both, for all workflows or none, so
- * nobody gains or loses anything.
+ * Drafting, testing and putting workflows into use, and adding and approving
+ * rules, are reserved to system admins. Groups saved before that could also
+ * hold them ("edit", "draft" and "publish" under workflows, and "rules"): read
+ * such a group without them, keeping everything else, so old groups, old
+ * audit entries and a page still open from before all read as today's shape.
  */
-export function upgradeWorkflowPermissions(value: unknown): unknown {
-  if (!value || typeof value !== 'object' || !('edit' in value) || 'draft' in value) return value;
-  const { edit, ...rest } = value as { edit?: unknown };
-  return { ...rest, draft: edit === true ? '*' : [], publish: edit === true ? '*' : [] };
+export function upgradePermissions(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const { rules: _rules, ...rest } = value as Record<string, unknown>;
+  if (!rest.workflows || typeof rest.workflows !== 'object') return rest;
+  const { edit: _edit, draft: _draft, publish: _publish, ...workflows } = rest.workflows as Record<string, unknown>;
+  return { ...rest, workflows };
 }
 
-export const PermissionsSchema = z
-  .object({
-    /** System authority: settings, users and groups, connectors, audit log. Set only for a system admin, never by a group. */
-    system: z.object({ admin: z.boolean() }).strict(),
-    workflows: z.preprocess(
-      upgradeWorkflowPermissions,
-      z
+/**
+ * What a group allows. Writing, testing and putting workflows into use, and
+ * rules, are not here: only a system admin may do them.
+ */
+export const PermissionsSchema = z.preprocess(
+  upgradePermissions,
+  z
+    .object({
+      /** System authority: settings, users and groups, connectors, workflows and rules, audit log. Set only for a system admin, never by a group. */
+      system: z.object({ admin: z.boolean() }).strict(),
+      workflows: z
         .object({
           start: IdListSchema,
           /** Decide the steps of running jobs. */
           approve: IdListSchema,
-          /** Draft and test workflows: write and change drafts, run tests. "*" also allows new workflows. Nothing reaches real jobs. */
-          draft: IdListSchema,
-          /** Put versions into use, retire workflows, and set up the triggers that start them. */
-          publish: IdListSchema,
         })
         .strict(),
-    ),
-    actions: z.object({ read: IdListSchema, write: IdListSchema }).strict(),
-    rules: z.object({ approve: z.array(RuleScopeSchema) }).strict(),
-    jobs: z.object({ view: JobViewSchema }).strict(),
-  })
-  .strict();
+      actions: z.object({ read: IdListSchema, write: IdListSchema }).strict(),
+      jobs: z.object({ view: JobViewSchema }).strict(),
+    })
+    .strict(),
+);
 export type Permissions = z.infer<typeof PermissionsSchema>;
 
 export const NO_PERMISSIONS: Permissions = {
   system: { admin: false },
-  workflows: { start: [], approve: [], draft: [], publish: [] },
+  workflows: { start: [], approve: [] },
   actions: { read: [], write: [] },
-  rules: { approve: [] },
   jobs: { view: 'own' },
 };
 
-/** What a system admin may do: everything. */
+/** What a system admin may do: everything, including writing workflows, putting them into use, and rules. */
 export const ALL_PERMISSIONS: Permissions = {
   system: { admin: true },
-  workflows: { start: '*', approve: '*', draft: '*', publish: '*' },
+  workflows: { start: '*', approve: '*' },
   actions: { read: '*', write: '*' },
-  rules: { approve: ['global', 'workflow', 'node', 'action'] },
   jobs: { view: 'all' },
 };
 
@@ -84,9 +85,8 @@ export const DEFAULT_ROLES: Record<string, { label: string; permissions: Permiss
     label: 'Business manager',
     permissions: {
       system: { admin: false },
-      workflows: { start: '*', approve: '*', draft: '*', publish: '*' },
+      workflows: { start: '*', approve: '*' },
       actions: { read: '*', write: '*' },
-      rules: { approve: ['global', 'workflow', 'node', 'action'] },
       jobs: { view: 'all' },
     },
   },
@@ -95,10 +95,9 @@ export const DEFAULT_ROLES: Record<string, { label: string; permissions: Permiss
     isDefault: true,
     permissions: {
       system: { admin: false },
-      workflows: { start: '*', approve: [], draft: [], publish: [] },
+      workflows: { start: '*', approve: [] },
       // Staff jobs may call actions; every write still passes an approval node.
       actions: { read: '*', write: '*' },
-      rules: { approve: [] },
       jobs: { view: 'own' },
     },
   },
@@ -119,32 +118,16 @@ export function mergePermissions(list: Permissions[]): Permissions {
       workflows: {
         start: mergeIdList(acc.workflows.start, p.workflows.start),
         approve: mergeIdList(acc.workflows.approve, p.workflows.approve),
-        draft: mergeIdList(acc.workflows.draft, p.workflows.draft),
-        publish: mergeIdList(acc.workflows.publish, p.workflows.publish),
       },
       actions: {
         read: mergeIdList(acc.actions.read, p.actions.read),
         write: mergeIdList(acc.actions.write, p.actions.write),
       },
-      rules: { approve: [...new Set([...acc.rules.approve, ...p.rules.approve])] },
       jobs: { view: JOB_VIEW_RANK[p.jobs.view] > JOB_VIEW_RANK[acc.jobs.view] ? p.jobs.view : acc.jobs.view },
     }),
     NO_PERMISSIONS,
   );
 }
-
-/**
- * May these permissions draft, or put into use, this workflow? Without an
- * id, a new workflow: only "all workflows" allows that.
- */
-export function mayWorkOnWorkflow(p: Permissions, kind: 'draft' | 'publish', workflowId?: string | null): boolean {
-  const list = p.workflows[kind];
-  return workflowId ? idListAllows(list, workflowId) : list === '*';
-}
-
-/** Whether these permissions may draft, or put into use, any workflow at all: what opens the Workflows page. */
-export const mayWorkOnWorkflows = (p: Permissions): boolean =>
-  p.workflows.draft === '*' || p.workflows.draft.length > 0 || p.workflows.publish === '*' || p.workflows.publish.length > 0;
 
 export function idListAllows(list: IdList, id: string): boolean {
   return list === '*' || list.includes(id);
@@ -247,16 +230,14 @@ export function roleLabel(name: string): string {
   return DEFAULT_ROLES[name]?.label ?? name;
 }
 
-const RULE_SCOPE_WORDS: Record<string, string> = { global: 'company-wide', workflow: 'whole workflows', node: 'single steps', action: 'single actions' };
-
 /**
  * What a set of permissions allows, as rows of a table, in the words the
  * Groups page uses. `person` is "you" on your own account page, which also
  * says whether you are a system admin.
  */
 export function permissionLines(saved: Permissions, person: 'you' | 'they' = 'they', workflowNames: Record<string, string> = {}): [string, string][] {
-  // Old audit entries hold permissions in the shape from before drafting and putting into use were separate.
-  const p = { ...saved, workflows: upgradeWorkflowPermissions(saved.workflows) as Permissions['workflows'] };
+  // Old audit entries hold permissions in the shape from before writing workflows and rules were for system admins only.
+  const p = upgradePermissions(saved) as Permissions;
   const list = (ids: IdList, noun: string, names: Record<string, string> = {}) => {
     if (ids === '*') return 'All ' + noun;
     if (!ids.length) return 'None';
@@ -266,13 +247,6 @@ export function permissionLines(saved: Permissions, person: 'you' | 'they' = 'th
     if (!named.length) return others + ' selected ' + (others === 1 ? noun.replace(/s$/, '') : noun);
     return named.join(', ') + (others ? ', and ' + others + ' other' + (others === 1 ? '' : 's') : '');
   };
-  const scopes = p.rules.approve;
-  const rules =
-    scopes.length === 0
-      ? 'None'
-      : Object.keys(RULE_SCOPE_WORDS).every((s) => scopes.includes(s as RuleScope))
-        ? 'All rules'
-        : scopes.map((s) => RULE_SCOPE_WORDS[s] ?? s).join(', ').replace(/^./, (c) => c.toUpperCase());
   // A group never makes anyone a system admin, so only a person's own page says whether they are one.
   return [
     ...(person === 'you' ? [['System admin', p.system.admin ? 'Yes' : 'No'] as [string, string]] : []),
@@ -280,7 +254,6 @@ export function permissionLines(saved: Permissions, person: 'you' | 'they' = 'th
     ...WORKFLOW_PERMISSIONS.map((w): [string, string] => [w.label, list(p.workflows[w.key], 'workflows', workflowNames)]),
     ['Actions that read information', list(p.actions.read, 'actions')],
     ['Actions that change or send something, after approval', list(p.actions.write, 'actions')],
-    ['Add, change and approve rules', rules],
     ['See jobs', p.jobs.view === 'all' ? 'All jobs' : person === 'you'
           ? 'Your own, and the ones you are asked to approve or answer, or have answered'
           : 'Their own, and the ones they are asked to approve or answer, or have answered'],
@@ -317,10 +290,6 @@ export interface WorkflowSummaryDto {
   version: number | null;
   /** Whether the signed-in user may start this workflow. */
   canStart: boolean;
-  /** Whether they may draft and test it: write drafts, ask for changes, run tests. */
-  canDraft: boolean;
-  /** Whether they may put its versions into use, retire it, and set up its triggers. */
-  canPublish: boolean;
   /** Taken out of use: nobody can start it until it is put back into use. */
   retired: boolean;
   /** A draft version waiting for approval, if there is one. */
@@ -355,22 +324,22 @@ export interface WorkflowVersionDto {
 export interface WorkflowAccess {
   start: string[];
   approve: string[];
-  draft: string[];
-  publish: string[];
 }
 
-/** The four workflow permissions, in the words the Groups page and the workflow page both use. */
+/**
+ * The two workflow permissions a group can give, in the words the Groups page
+ * and the workflow page both use. Writing, testing and putting workflows into
+ * use is for system admins only.
+ */
 export const WORKFLOW_PERMISSIONS: { key: keyof WorkflowAccess; label: string; means: string }[] = [
   { key: 'start', label: 'May start', means: 'Use the workflow. The AI only offers people the workflows they may start.' },
-  { key: 'approve', label: 'May approve steps', means: 'Decide the approval steps that ask them.' },
-  { key: 'draft', label: 'May draft and test', means: 'Change drafts and run tests. Nothing reaches real jobs.' },
-  { key: 'publish', label: 'May put into use', means: 'Approve a draft, retire the workflow, and set up what starts it.' },
+  { key: 'approve', label: 'May approve steps', means: 'Decide the approval steps of its jobs that ask them.' },
 ];
 
 export interface WorkflowDto extends WorkflowSummaryDto {
   triggerExamples: string[];
   definition: WorkflowDefinition | null;
-  /** The groups whose members may do each thing with this workflow. System admins may do all of them. */
+  /** The groups whose members may start it and decide its approval steps. System admins may do both, and only they write, test and put it into use. */
   access: WorkflowAccess;
   /** Problems with who its steps ask, in words: an empty group, or one that may not approve this workflow. */
   checks: string[];
@@ -378,7 +347,7 @@ export interface WorkflowDto extends WorkflowSummaryDto {
   jobs: number;
   /** The company asks for a version to be approved by someone other than the person who wrote it. */
   separateApprover: boolean;
-  /** Whether the signed-in user may approve the waiting draft: they may put this workflow into use, and did not write the draft if that matters. */
+  /** Whether the signed-in user may approve the waiting draft: they are a system admin, and did not write the draft if that matters. */
   mayApproveDraft: boolean;
 }
 

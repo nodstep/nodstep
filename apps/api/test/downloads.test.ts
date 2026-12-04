@@ -136,7 +136,7 @@ const labelsWorkflow = (where = 'erp', url = '{{nodes.link.output.url}}') => ({
 });
 
 async function run(definition: object, text = '42'): Promise<JobDto> {
-  const saved = await manager.post('/api/workflows', definition);
+  const saved = await admin.post('/api/workflows', definition);
   expect(saved.status, JSON.stringify(saved.body)).toBe(201);
   const started = (await mei.post('/api/jobs', { workflowId: saved.body.id, text })).body as JobSummaryDto;
   await engine.runUntilIdle();
@@ -265,8 +265,8 @@ describe('approving a workflow that downloads', () => {
   it('shows where it may download from', async () => {
     const erpConnector = await addErp();
     await admin.call('PATCH', '/api/connectors/' + erpConnector.id, { downloadHosts: [{ host: 'files.example.com' }] });
-    const saved = await manager.post('/api/workflows', labelsWorkflow());
-    const versions = (await manager.get('/api/workflows/' + saved.body.id + '/versions')).body as WorkflowVersionDto[];
+    const saved = await admin.post('/api/workflows', labelsWorkflow());
+    const versions = (await admin.get('/api/workflows/' + saved.body.id + '/versions')).body as WorkflowVersionDto[];
     expect(versions[0]!.downloadsFrom).toEqual([{ connector: 'erp', hosts: [new URL(erpUrl).host, 'files.example.com'] }]);
   });
 });
@@ -283,7 +283,7 @@ describe('problems the review found', () => {
 
   it('keeps each file once when a repeated download step is tried again', async () => {
     await addErp();
-    const saved = await manager.post('/api/workflows', {
+    const saved = await admin.post('/api/workflows', {
       name: 'Two files',
       definition: {
         schemaVersion: 1,

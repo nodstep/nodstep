@@ -72,7 +72,7 @@ const tellStep = (to: unknown) => ({
 
 /** A check by the requester, then the step: the check holds the job while a test says how the request came. */
 async function start(to: unknown): Promise<string> {
-  const saved = await manager.post('/api/workflows', {
+  const saved = await admin.post('/api/workflows', {
     name: 'Tell ' + Math.random().toString(36).slice(2, 7),
     definition: {
       schemaVersion: 1,
