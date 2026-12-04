@@ -28,7 +28,6 @@ import { startTestRun } from '../services/jobs';
 import { decodeFiles, WITH_FILES } from '../services/request-files';
 import { activateDraft, createDraftWorkflow, deleteWorkflow, discardDraft, latestDraft, retireWorkflow, reuseWorkflow, saveDraft } from '../services/workflows';
 import { requireWorkflowAdmin } from '../services/workflow-access';
-import { config } from '../config';
 import { mayView } from './work';
 
 const IdParam = z.object({ id: z.string().uuid() });
@@ -253,10 +252,6 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workflows/:id/versions/:versionId/activate', async (req) => {
     const { id, versionId } = VersionParams.parse(req.params);
     const auth = await requireWork(req, id);
-    // Where the company asks for it, someone other than the person who wrote a version approves it.
-    if (config.WORKFLOW_SEPARATE_APPROVER === 'on' && (await loadVersion(id, versionId)).createdBy === auth.user.id) {
-      throw new HttpError(409, 'You wrote this version, so someone else must approve it. Your company asks for a second person to check every version before it is used.');
-    }
     return { version: await activateDraft(auth.user, id, versionId) };
   });
 

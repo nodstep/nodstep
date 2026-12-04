@@ -135,8 +135,6 @@ const EnvSchema = z.object({
    * only to users and to company addresses.
    */
   OUTSIDE_EMAIL: z.enum(['on', 'off']).default('off'),
-  /** On: a workflow version must be approved by someone other than the person who wrote it. */
-  WORKFLOW_SEPARATE_APPROVER: z.enum(['on', 'off']).default('off'),
   /**
    * "on": ask GitHub once a day whether a newer version of Nodstep has been
    * released, and tell system admins. Nothing is sent about this server.
@@ -254,7 +252,6 @@ const COMPANY_KEYS: Key[] = [
   'COMPANY_EMAIL_DOMAINS',
   'COMPANY_EMAIL_ADDRESSES',
   'OUTSIDE_EMAIL',
-  'WORKFLOW_SEPARATE_APPROVER',
   'FILE_MAX_MB',
   'JOB_FILES_MAX_MB',
   'JOB_FILES_KEEP_DAYS',

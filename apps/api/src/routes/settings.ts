@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { MODEL_TIERS, type AiModelsDto, type FetchedModels, type ModelTestResults, type SettingsDto, type UpdateStatusDto } from '@nodstep/shared';
 import { requireSystemAdmin } from '../auth/session';
 import { availableProviders, currentDefaultModel, tierModels } from '../model';
-import { currentModelList, fetchModelList, getSettings, resetSection, saveFileSettings, saveGeneral, saveModel, saveUpdateSettings, saveWorkflowSettings, testModel } from '../services/settings';
+import { currentModelList, fetchModelList, getSettings, resetSection, saveFileSettings, saveGeneral, saveModel, saveUpdateSettings, testModel } from '../services/settings';
 import { updateStatus } from '../services/updates';
 
 const SectionParam = z.object({ section: z.enum(['general', 'model', 'workflows', 'files', 'updates']) });
@@ -36,12 +36,6 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/settings/general', async (req): Promise<SettingsDto> => {
     const auth = await requireSystemAdmin(req);
     await saveGeneral(auth.user, req.body, originOf(req));
-    return getSettings();
-  });
-
-  app.put('/api/settings/workflows', async (req): Promise<SettingsDto> => {
-    const auth = await requireSystemAdmin(req);
-    await saveWorkflowSettings(auth.user, req.body);
     return getSettings();
   });
 

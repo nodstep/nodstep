@@ -17,14 +17,6 @@ const webAddress = z
   .refine((u) => /^https?:\/\/[^/?#]+\/?$/.test(u), 'Give the address only, for example https://nodstep.example.com, with nothing after it.')
   .transform((u) => u.replace(/\/$/, ''));
 
-/** How new workflow versions are approved. */
-export const WorkflowSettingsSchema = z
-  .object({
-    /** A version must be approved by someone other than the person who wrote it. */
-    separateApprover: z.boolean(),
-  })
-  .strict();
-
 /** How large the files are that a job may keep from other systems. */
 export const FileSettingsSchema = z
   .object({
@@ -183,7 +175,6 @@ export interface SettingsDto {
     retired: RetiredModel[];
   };
   email: EmailSettingsDto;
-  workflows: { source: SettingsSource; separateApprover: boolean };
   files: { source: SettingsSource; maxFileMb: number; maxJobMb: number; keepDays: number };
   /** Whether the server asks GitHub once a day for a newer version. `fixed`: several companies are hosted, so whoever runs the server decides. */
   updates: { source: SettingsSource; check: boolean; fixed: boolean };
