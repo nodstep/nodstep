@@ -5,7 +5,7 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
-## Unreleased
+## 0.6.0 (2026-12-05)
 
 - **People can sign in to a connector themselves.** For an MCP server with
   its own sign-in page, a system admin can tick "Each person may sign in at
@@ -32,6 +32,35 @@ are called out here.
   connector's details, right under its name, with the cursor in the first
   field. Before, the form opened at the bottom of a long card, often off
   screen, so pressing Edit seemed to do nothing.
+- On the Connectors page, the "Files from this system may go to other
+  systems" and "Each person may sign in" ticks, and the choice of what to do
+  when a person has no key of their own, each have their own **Save**
+  button, like every other setting. Before, they were saved the moment they
+  were changed.
+- **Add a user without inviting them yet.** The Add user form has a "Send
+  the invitation now" tick. Unticked, the person is added without any email
+  to them, for example while Nodstep is still being set up; they can already
+  email the AI if their address is allowed. The user list says "Not invited
+  yet" and offers **Send invitation**. System admins are still told, and the
+  audit log records it. Adds a database column, applied on start.
+- **Any system admin may approve a workflow version, their own included.**
+  Since only system admins write workflows, the setting that made a second
+  admin approve each version is removed, with its Settings page and the
+  `WORKFLOW_SEPARATE_APPROVER` environment variable. An uploaded workflow
+  file is in use at once.
+- The setup code is printed last in the start-up output, once the server is
+  listening, so it is no longer pushed out of sight by Docker's health
+  checks. The setup page points to the terminal where Nodstep was started.
+- The audit log calls an account disabled at its access expiry date "A
+  user's access expired", instead of "An invitation expired".
+
+### Upgrading
+
+- `WORKFLOW_SEPARATE_APPROVER` is no longer read; remove it from `.env` if
+  it is there. A saved value of the old setting is ignored. Any system admin
+  can now approve a workflow version, including one they wrote.
+- The new database columns are added when the new version starts. Everyone
+  added before this version counts as already invited.
 
 ## 0.5.0 (2026-12-04)
 
