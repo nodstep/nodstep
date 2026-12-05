@@ -479,7 +479,9 @@ describe("a person's own sign-in", () => {
       { userId: meiId, name: 'Mei', email: 'mei@acme.test', headerNames: [], signIn: { renewsItself: true, ended: false }, setBy: 'mei@acme.test', setAt: expect.any(String) },
     ]);
     expect((await mine(mei))[0]!.own).toMatchObject({ kind: 'sign-in', renewsItself: true, ended: false });
-    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.email === 'mei@acme.test')!.ownKeys).toEqual(['erp']);
+    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.email === 'mei@acme.test')!.connectors).toEqual([
+      { name: 'erp', state: 'signed-in', renewsItself: true },
+    ]);
     expect((await auditLog()).find((e) => e.action === 'connector.user_signed_in')!.detail).toEqual({
       name: 'erp',
       user: 'mei@acme.test',
@@ -524,6 +526,10 @@ describe("a person's own sign-in", () => {
     expect(await whoamiAs(sam)).toMatchObject({ login: 'ada' });
     expect((await list()).userKeys[0]!.signIn).toEqual({ renewsItself: false, ended: true });
     expect((await mine(mei))[0]!.own).toMatchObject({ kind: 'sign-in', ended: true });
+    // The user list shows hers has ended, and that Sam, who may sign in too, has not.
+    const people = (await admin.get('/api/users')).body as UserDto[];
+    expect(people.find((u) => u.email === 'mei@acme.test')!.connectors).toEqual([{ name: 'erp', state: 'ended', renewsItself: false }]);
+    expect(people.find((u) => u.email === 'sam@acme.test')!.connectors).toEqual([{ name: 'erp', state: 'none', renewsItself: false }]);
 
     // Signing in again puts it right.
     await signInAs(mei, id);
@@ -578,7 +584,9 @@ describe("a person's own sign-in", () => {
     await openToPeople(id);
     await beginMine(mei, id);
     expect((await list()).userKeys).toEqual([]);
-    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.email === 'mei@acme.test')!.ownKeys).toEqual([]);
+    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.email === 'mei@acme.test')!.connectors).toEqual([
+      { name: 'erp', state: 'none', renewsItself: false },
+    ]);
     expect(await whoamiAs(mei)).toMatchObject({ token: 'at-1' });
     // Where each person's own is needed, the step says she can sign in herself.
     await admin.patch('/api/connectors/' + id, { userCredentials: 'required' });

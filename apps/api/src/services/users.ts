@@ -6,6 +6,7 @@ import {
   upgradePermissions,
   type Permissions,
   type RoleDto,
+  type UserConnectorDto,
   type UserDto,
 } from '@nodstep/shared';
 import { hashToken, newToken } from '../auth/tokens';
@@ -85,6 +86,25 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
     .innerJoin(connectors, eq(connectors.id, connectorUserCredentials.connectorId))
     .where(inArray(connectorUserCredentials.userId, userRows.map((u) => u.id)))
     .orderBy(asc(connectors.name));
+  // Where people may sign in themselves, someone who has not is shown too.
+  const openRows = await dbOrTx
+    .select({ name: connectors.name })
+    .from(connectors)
+    .where(and(eq(connectors.type, 'mcp'), eq(connectors.peopleSignIn, true), eq(connectors.status, 'active')))
+    .orderBy(asc(connectors.name));
+  const connectorsOf = (userId: string): UserConnectorDto[] => {
+    const own = keyRows.flatMap((k): UserConnectorDto[] => {
+      if (k.userId !== userId) return [];
+      const secrets = userSecrets(k);
+      const kind = ownKind(secrets);
+      // A sign-in started and never finished is nothing yet.
+      if (!kind) return [];
+      const state = kind === 'sign-in' ? 'signed-in' : kind;
+      return [{ name: k.connector, state, renewsItself: state === 'signed-in' && Boolean(secrets.oauth?.tokens?.refresh_token) }];
+    });
+    const none = openRows.filter((c) => !own.some((o) => o.name === c.name)).map((c): UserConnectorDto => ({ name: c.name, state: 'none', renewsItself: false }));
+    return [...own, ...none].sort((a, b) => a.name.localeCompare(b.name));
+  };
   return userRows.map((u) => ({
     id: u.id,
     email: u.email,
@@ -98,8 +118,7 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
     hasPassword: u.passwordHash !== null,
     invited: u.invitedAt !== null,
     slackName: u.slackUserId ? (u.slackName ?? u.slackUserId) : null,
-    // A sign-in started and never finished is nothing yet.
-    ownKeys: keyRows.filter((k) => k.userId === u.id && ownKind(userSecrets(k))).map((k) => k.connector),
+    connectors: connectorsOf(u.id),
   }));
 }
 
