@@ -184,8 +184,8 @@ describe("people's own keys: administration", () => {
     ]);
     expect((await connector('erp')).userCredentials).toBe('fallback');
     const people = (await admin.get('/api/users')).body as UserDto[];
-    expect(people.find((u) => u.email === 'mei@acme.test')!.ownKeys).toEqual(['erp']);
-    expect(people.find((u) => u.email === 'sam@acme.test')!.ownKeys).toEqual([]);
+    expect(people.find((u) => u.email === 'mei@acme.test')!.connectors).toEqual([{ name: 'erp', state: 'key', renewsItself: false }]);
+    expect(people.find((u) => u.email === 'sam@acme.test')!.connectors).toEqual([]);
 
     // The key is in no API response, not in the audit log, and not readable in the database.
     expect(JSON.stringify(await list())).not.toContain('mei-own-key');

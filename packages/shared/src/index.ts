@@ -168,8 +168,20 @@ export interface UserDto {
   invited: boolean;
   /** Their name in Slack, once they have linked their Slack account. */
   slackName: string | null;
-  /** The connectors a system admin gave them a key of their own for, by name. */
-  ownKeys: string[];
+  /**
+   * Where they act as themselves, by connector name: a key a system admin
+   * gave, their own sign-in (renewed by Nodstep or not), a sign-in that has
+   * ended, or none yet where people may sign in themselves.
+   */
+  connectors: UserConnectorDto[];
+}
+
+/** A person's own key or sign-in for one connector, as the user list shows it. */
+export interface UserConnectorDto {
+  name: string;
+  state: 'key' | 'signed-in' | 'ended' | 'none';
+  /** Signed in, and Nodstep renews the sign-in by itself. */
+  renewsItself: boolean;
 }
 
 /** Whose an emailed sign-in link is, shown before they choose a password. */

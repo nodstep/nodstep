@@ -15,6 +15,11 @@ are called out here.
   expire the way a pasted key does. If a person's sign-in ends, their steps
   stop and tell them to sign in again; the shared account is never used in
   their place. Adds a database column, applied on start.
+- The Users page has a **Connectors** column showing, for each person, the
+  connectors where they act as themselves: with a key from a system admin,
+  signed in (and whether Nodstep can renew it), or with a sign-in that has
+  ended. Where people may sign in themselves, it also shows who has not
+  signed in yet.
 - **Connector sign-ins stay signed in while idle.** The worker renews a
   sign-in at a server's own sign-in page once a day, even when no job has
   called that server. Sign-in services end a sign-in whose renewal goes

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { mayEmailTheAi, roleLabel, type InvitationLinkDto, type RoleDto, type SettingsDto, type SignInMethodsDto, type UserDto } from '@nodstep/shared';
+import { mayEmailTheAi, roleLabel, type InvitationLinkDto, type RoleDto, type SettingsDto, type SignInMethodsDto, type UserConnectorDto, type UserDto } from '@nodstep/shared';
 import { askConfirm } from '../confirm';
 import { api, errorMessage, formatDate } from '../api';
 
@@ -19,6 +19,18 @@ interface Draft {
 
 
 /** The account stays usable until the end of the chosen day. */
+/** How a person acts in one connector: with their own key or sign-in, or not yet. */
+const connectorState = (c: UserConnectorDto): string =>
+  c.state === 'key'
+    ? 'Key from a system admin'
+    : c.state === 'signed-in'
+      ? c.renewsItself
+        ? 'Signed in'
+        : "Signed in (can't be renewed)"
+      : c.state === 'ended'
+        ? 'Sign-in ended'
+        : 'Not signed in';
+
 const toExpiry = (day: string): string | null => (day ? new Date(`${day}T23:59:59`).toISOString() : null);
 const toDay = (iso: string | null): string => {
   if (!iso) return '';
@@ -361,6 +373,7 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
             <th>Groups</th>
             <th>Manager</th>
             <th>Status</th>
+            <th>Connectors</th>
             <th>Access expires</th>
             <th />
           </tr>
@@ -377,7 +390,17 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
                 <span className={`badge ${u.status}`}>{u.status === 'active' ? 'Active' : 'Disabled'}</span>
                 {!u.hasPassword && <div className="muted small">{u.invited ? 'Has not chosen a password yet' : 'Not invited yet'}</div>}
                 {u.slackName && <div className="muted small">Slack: {u.slackName}</div>}
-                {u.ownKeys.length > 0 && <div className="muted small">Own keys: {u.ownKeys.join(', ')}</div>}
+              </td>
+              <td>
+                {u.connectors.length === 0 ? (
+                  <span className="muted">None</span>
+                ) : (
+                  u.connectors.map((c) => (
+                    <div key={c.name} className={c.state === 'ended' ? 'error small' : c.state === 'none' ? 'muted small' : 'small'}>
+                      {c.name}: {connectorState(c)}
+                    </div>
+                  ))
+                )}
               </td>
               <td>{formatDate(u.expiresAt) || 'Never'}</td>
               <td className="right">
