@@ -28,11 +28,15 @@ const ajv = new Ajv({ allErrors: true, strict: false });
 type Schema = Record<string, unknown>;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const takesNull = (schema: Schema): boolean => schema.type === undefined || [schema.type].flat().includes('null');
+/** A field that takes only certain values, none of them empty text. */
+const refusesEmptyText = (schema: Schema): boolean => Array.isArray(schema.enum) && !schema.enum.includes('');
 
 /**
  * The value without its empty optional fields. An AI step or a person's form
  * gives null for "nothing here"; an action's schema usually says an optional
- * field is text or absent, so a null there would be refused. A required field
+ * field is text or absent, so a null there would be refused. Empty text is
+ * left out too where the field takes only certain values and empty text is not
+ * one of them, as an AI step often gives '' for "not given". A required field
  * left empty stays, and is refused as before.
  */
 export function withoutEmptyOptionals(value: unknown, schema: unknown): unknown {
@@ -44,7 +48,10 @@ export function withoutEmptyOptionals(value: unknown, schema: unknown): unknown 
   const kept: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(value)) {
     const fieldSchema = properties[key];
-    if (field == null && isObject(fieldSchema) && !required.includes(key) && !takesNull(fieldSchema)) continue;
+    if (isObject(fieldSchema) && !required.includes(key)) {
+      if (field == null && !takesNull(fieldSchema)) continue;
+      if (field === '' && refusesEmptyText(fieldSchema)) continue;
+    }
     kept[key] = withoutEmptyOptionals(field, fieldSchema);
   }
   return kept;
