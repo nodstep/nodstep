@@ -12,8 +12,9 @@ import { settings } from '../db/schema';
 import { tenantKey } from '../tenancy';
 
 // An older version also stored 'workflows' (whether a second admin approves each version). That row is no longer read.
-export type Section = 'general' | 'model' | 'email' | 'files' | 'slack' | 'updates';
-export const SECTIONS: Section[] = ['general', 'model', 'email', 'files', 'slack', 'updates'];
+// So the limits of writing workflows are stored as 'creator'.
+export type Section = 'general' | 'model' | 'email' | 'files' | 'creator' | 'slack' | 'updates';
+export const SECTIONS: Section[] = ['general', 'model', 'email', 'files', 'creator', 'slack', 'updates'];
 
 /** How each section's stored value becomes settings. Registered by the module that owns the section. */
 const builders = new Map<Section, (value: unknown) => Partial<Settings>>();

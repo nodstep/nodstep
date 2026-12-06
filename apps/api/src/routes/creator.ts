@@ -15,6 +15,7 @@ import {
   clip,
 } from '@nodstep/shared';
 import { audit } from '../audit';
+import { config } from '../config';
 import { requireUser, type AuthContext } from '../auth/session';
 import { db } from '../db/client';
 import { connectors, jobs, users, workflowVersions, workflows } from '../db/schema';
@@ -32,7 +33,18 @@ import { mayView } from './work';
 
 const IdParam = z.object({ id: z.string().uuid() });
 const VersionParams = z.object({ id: z.string().uuid(), versionId: z.string().uuid() });
-const Request = z.object({ request: z.string().trim().min(3).max(4000) });
+/**
+ * A description in plain words, of a new workflow or of a change, no longer
+ * than a system admin allows under Settings.
+ */
+function described(min: number, tooShort: string) {
+  const max = config.WORKFLOW_DESCRIPTION_MAX_CHARS;
+  return z
+    .string()
+    .trim()
+    .min(min, tooShort)
+    .max(max, 'Keep it to ' + max.toLocaleString('en') + ' characters or fewer. A system admin can change this limit under Settings, Workflows.');
+}
 const Edit = z.object({ definition: z.unknown(), note: z.string().trim().min(3, 'Say in a few words what you changed.').max(500) });
 
 /**
@@ -95,7 +107,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
    */
   app.post('/api/workflows/describe', async (req, reply) => {
     const auth = await requireWork(req, null);
-    const { description } = z.object({ description: z.string().trim().min(10, 'Describe the work in a sentence or two.').max(4000) }).parse(req.body);
+    const { description } = z.object({ description: described(10, 'Describe the work in a sentence or two.') }).parse(req.body);
     requireAiModel();
     try {
       const draft = await draftWorkflow(sharedModel(), {
@@ -198,7 +210,7 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/workflows/:id/change-request', async (req, reply) => {
     const { id } = IdParam.parse(req.params);
     const auth = await requireWork(req, id);
-    const { request } = Request.parse(req.body);
+    const { request } = z.object({ request: described(3, 'Say in a few words what should be different.') }).parse(req.body);
     const [workflow] = await db.select().from(workflows).where(and(eq(workflows.id, id), eq(workflows.kind, 'template')));
     if (!workflow) throw new HttpError(404, 'Workflow not found.');
     // Revise the draft if there is one, so requests build on each other; otherwise the active version.

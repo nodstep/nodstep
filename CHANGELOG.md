@@ -5,6 +5,14 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## Unreleased
+
+- **Longer workflow descriptions.** Describing a new workflow, or asking for a
+  change to one, now takes up to 20,000 characters instead of 4,000. A system
+  admin can set the limit, from 1,000 to 100,000, under **Settings →
+  Workflows** (or with `WORKFLOW_DESCRIPTION_MAX_CHARS`). A description that
+  is too long is refused with a message saying how long it may be.
+
 ## 0.6.0 (2026-12-05)
 
 - **People can sign in to a connector themselves.** For an MCP server with
