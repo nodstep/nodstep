@@ -735,6 +735,7 @@ overrides a variable; a dash means environment only.
 | `FILE_MAX_MB` | `25` | Files | Largest single file (1 to 100 MB) a job keeps from another system. |
 | `JOB_FILES_MAX_MB` | `100` | Files | All such files of one job together (1 to 500 MB). |
 | `JOB_FILES_KEEP_DAYS` | `0` | Files | Days after a job finishes when the contents of those files are removed (0 keeps them; at most 3650). |
+| `WORKFLOW_DESCRIPTION_MAX_CHARS` | `20000` | Workflows | Longest description of a new workflow, or of a change asked of one (1,000 to 100,000 characters). |
 
 ### Slack
 

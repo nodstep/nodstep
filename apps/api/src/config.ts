@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { DEFAULT_PROVIDER, MODEL_PROVIDERS, PROVIDERS, SERVER_PROVIDERS, type ProviderAddressSetting, type ProviderKeySetting } from '@nodstep/shared';
+import { DEFAULT_DESCRIPTION_CHARS, DEFAULT_PROVIDER, MAX_DESCRIPTION_CHARS, MIN_DESCRIPTION_CHARS, MODEL_PROVIDERS, PROVIDERS, SERVER_PROVIDERS, type ProviderAddressSetting, type ProviderKeySetting } from '@nodstep/shared';
 import { z } from 'zod';
 import { currentTenant, isMultiTenant, setTenants, type Tenant } from './tenancy';
 
@@ -147,6 +147,8 @@ const EnvSchema = z.object({
   JOB_FILES_MAX_MB: z.coerce.number().int().min(1).max(500).default(100),
   /** Days after which the contents of those files are removed, once their job is finished. 0 keeps them. */
   JOB_FILES_KEEP_DAYS: z.coerce.number().int().min(0).max(3650).default(0),
+  /** The longest description of a new workflow, or of a change asked of one, in characters. */
+  WORKFLOW_DESCRIPTION_MAX_CHARS: z.coerce.number().int().min(MIN_DESCRIPTION_CHARS).max(MAX_DESCRIPTION_CHARS).default(DEFAULT_DESCRIPTION_CHARS),
   /** The mailbox staff write to. Leave IMAP_HOST empty to run without inbound email. */
   IMAP_HOST: optional(z.string()),
   IMAP_PORT: z.coerce.number().int().default(993),

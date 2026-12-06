@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { MODEL_TIERS, type AiModelsDto, type FetchedModels, type ModelTestResults, type SettingsDto, type UpdateStatusDto } from '@nodstep/shared';
 import { requireSystemAdmin } from '../auth/session';
 import { availableProviders, currentDefaultModel, tierModels } from '../model';
-import { currentModelList, fetchModelList, getSettings, resetSection, saveFileSettings, saveGeneral, saveModel, saveUpdateSettings, testModel } from '../services/settings';
+import { currentModelList, fetchModelList, getSettings, resetSection, saveCreatorSettings, saveFileSettings, saveGeneral, saveModel, saveUpdateSettings, testModel } from '../services/settings';
 import { updateStatus } from '../services/updates';
 
-const SectionParam = z.object({ section: z.enum(['general', 'model', 'files', 'updates']) });
+const SectionParam = z.object({ section: z.enum(['general', 'model', 'files', 'creator', 'updates']) });
 
 /** The address the admin's browser is at, as the browser itself reports it. */
 const originOf = (req: FastifyRequest): string | undefined => (typeof req.headers.origin === 'string' ? req.headers.origin : undefined);
@@ -42,6 +42,12 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/settings/files', async (req): Promise<SettingsDto> => {
     const auth = await requireSystemAdmin(req);
     await saveFileSettings(auth.user, req.body);
+    return getSettings();
+  });
+
+  app.put('/api/settings/creator', async (req): Promise<SettingsDto> => {
+    const auth = await requireSystemAdmin(req);
+    await saveCreatorSettings(auth.user, req.body);
     return getSettings();
   });
 
