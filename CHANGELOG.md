@@ -7,6 +7,11 @@ are called out here.
 
 ## Unreleased
 
+- **An empty choice no longer stops a job.** When an AI step leaves an
+  optional field empty (`''`) and the action only accepts certain values for
+  it, such as a priority of Low, Normal, High or Urgent, the field is now left
+  out of the call instead of being refused. A required field left empty is
+  still refused, and a field that accepts empty text still gets it.
 - **Choose which notifications people get.** A system admin can turn each
   notification (a request was started, a job ended, a job waits for you,
   reminders, a rule is proposed) on or off for email and for Slack, under

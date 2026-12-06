@@ -548,6 +548,26 @@ describe('calling connector actions through the gate', () => {
       lines: [{ qty: 2 }, { qty: null }],
     });
 
+    // Empty text is left out of an optional field that takes only certain values, and kept elsewhere.
+    const choices = {
+      type: 'object',
+      required: ['status'],
+      properties: {
+        status: { type: 'string', enum: ['open', 'closed'] },
+        priority: { type: 'string', enum: ['Low', 'High'] },
+        mode: { type: 'string', enum: ['', 'fast'] },
+        note: { type: 'string' },
+        lines: { type: 'array', items: { type: 'object', properties: { unit: { enum: ['kg', 'g'] } } } },
+      },
+    };
+    expect(withoutEmptyOptionals({ status: '', priority: '', mode: '', note: '', lines: [{ unit: '' }, { unit: 'kg' }] }, choices)).toEqual({
+      status: '',
+      mode: '',
+      note: '',
+      lines: [{}, { unit: 'kg' }],
+    });
+    expect(withoutEmptyOptionals({ status: 'open', priority: 'High' }, choices)).toEqual({ status: 'open', priority: 'High' });
+
     // A write needs the approval, and sends a JSON body.
     expect((await admin.post('/api/workflows', workflow('Create', 'erp.create_order', { customer: 'x', total: 1 }, false))).status).toBe(400);
     const created = await run(workflow('Create', 'erp.create_order', { customer: '{{trigger.text}}', total: 880 }, true), 'Bright Stores');
