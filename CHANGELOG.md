@@ -7,6 +7,12 @@ are called out here.
 
 ## Unreleased
 
+- **Choose which notifications people get.** A system admin can turn each
+  notification (a request was started, a job ended, a job waits for you,
+  reminders, a rule is proposed) on or off for email and for Slack, under
+  **Settings → Notifications**. Each person can choose otherwise for
+  themselves on their account page, and their choice wins. Everything stays
+  on until changed. Adds a database column, applied on start.
 - **Longer workflow descriptions.** Describing a new workflow, or asking for a
   change to one, now takes up to 20,000 characters instead of 4,000. A system
   admin can set the limit, from 1,000 to 100,000, under **Settings →

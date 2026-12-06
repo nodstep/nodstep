@@ -286,6 +286,7 @@ export * from './settings';
 export * from './slack';
 export * from './files';
 export * from './updates';
+export * from './notifications';
 
 /* ---------- Jobs, timeline and inbox ---------- */
 

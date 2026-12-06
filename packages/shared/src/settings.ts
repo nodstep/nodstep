@@ -4,6 +4,7 @@
  * Until a group is saved in the UI, the server's environment applies.
  */
 import { z } from 'zod';
+import type { NotificationChoices } from './notifications';
 import type { EmailSettingsDto } from './email-settings';
 import { MODEL_PROVIDERS, PROVIDERS, perProvider, SERVER_PROVIDERS, type ModelProvider, type ServerProvider } from './providers';
 
@@ -197,6 +198,8 @@ export interface SettingsDto {
   creator: { source: SettingsSource; maxDescriptionChars: number };
   /** Whether the server asks GitHub once a day for a newer version. `fixed`: several companies are hosted, so whoever runs the server decides. */
   updates: { source: SettingsSource; check: boolean; fixed: boolean };
+  /** Where everyone is told of each notification, unless they choose otherwise for themselves. */
+  notifications: { source: SettingsSource; choices: NotificationChoices };
   /** What still has to be set up before the product is of use. */
   todo: ('model' | 'sending' | 'reading')[];
   /** False: the server could not create or find its encryption key, so secrets cannot be saved. */

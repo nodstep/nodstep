@@ -1,12 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { MODEL_TIERS, type AiModelsDto, type FetchedModels, type ModelTestResults, type SettingsDto, type UpdateStatusDto } from '@nodstep/shared';
-import { requireSystemAdmin } from '../auth/session';
+import { MODEL_TIERS, type AiModelsDto, type FetchedModels, type MyNotificationsDto, type ModelTestResults, type SettingsDto, type UpdateStatusDto } from '@nodstep/shared';
+import { requireSystemAdmin, requireUser } from '../auth/session';
 import { availableProviders, currentDefaultModel, tierModels } from '../model';
 import { currentModelList, fetchModelList, getSettings, resetSection, saveCreatorSettings, saveFileSettings, saveGeneral, saveModel, saveUpdateSettings, testModel } from '../services/settings';
+import { myNotifications, saveCompanyNotifications, saveMyNotifications } from '../services/notifications';
 import { updateStatus } from '../services/updates';
 
-const SectionParam = z.object({ section: z.enum(['general', 'model', 'files', 'creator', 'updates']) });
+const SectionParam = z.object({ section: z.enum(['general', 'model', 'files', 'creator', 'updates', 'notifications']) });
 
 /** The address the admin's browser is at, as the browser itself reports it. */
 const originOf = (req: FastifyRequest): string | undefined => (typeof req.headers.origin === 'string' ? req.headers.origin : undefined);
@@ -50,6 +51,16 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     await saveCreatorSettings(auth.user, req.body);
     return getSettings();
   });
+
+  app.put('/api/settings/notifications', async (req): Promise<SettingsDto> => {
+    const auth = await requireSystemAdmin(req);
+    await saveCompanyNotifications(auth.user, req.body);
+    return getSettings();
+  });
+
+  /** Where the signed-in person is told of each notification: as a system admin set it for everyone, or as they chose. */
+  app.get('/api/me/notifications', async (req): Promise<MyNotificationsDto> => myNotifications(requireUser(req)));
+  app.put('/api/me/notifications', async (req): Promise<MyNotificationsDto> => saveMyNotifications(requireUser(req), req.body));
 
   app.put('/api/settings/updates', async (req): Promise<SettingsDto> => {
     const auth = await requireSystemAdmin(req);

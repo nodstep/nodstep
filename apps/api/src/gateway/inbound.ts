@@ -21,7 +21,11 @@ import { answerEscalation, decideApproval, deliverEvent, IncompleteAnswers, isAc
 import { handleRequest } from '../services/requests';
 import { appUrl, itemLink, itemOfMessageId, ownAddress, sendPlatformMail } from './outbound';
 import { parseEmail, type InboundEmail } from './parse';
+import { deliverStarted } from './deliver';
+import { startedEmail } from './notice-mail';
 import { parseApprovalReply } from './replies';
+import { plain, postMessage } from './slack/api';
+import { outcomeText } from './slack/request-slack';
 import { senderCheck, verifySender } from './verify';
 
 export type Disposition =
@@ -436,16 +440,16 @@ export class Gateway {
       case 'job_started': {
         const { job, workflow, allocation } = result;
         await db.update(messages).set({ jobId: job.id }).where(inArray(messages.id, [message.id, source.id]));
-        await reply(
-          'Started: ' + workflow.name,
-          [
-            'The AI read this as ' + (allocation.interpretation || 'a request for the ' + workflow.name + ' workflow') + ' and started the ' + workflow.name + ' workflow.',
-            '',
-            'Your job number is JOB-' + job.number + '. If the AI read it wrongly, open the job, cancel it, and send your request again with a little more detail.',
-            'Follow it here: ' + appUrl('/jobs/' + job.id),
-          ],
-          job,
-        );
+        // A notification each person may turn off, or have in Slack instead.
+        await deliverStarted(auth.user, { via: 'email' }, {
+          byEmail: async () => {
+            const started = startedEmail(job, workflow.name, allocation.interpretation);
+            await reply(started.subject, started.lines, job);
+          },
+          inSlack: async (where) => {
+            await postMessage(where.channel, 'About your email "' + plain(subject || '(no subject)') + '":\n' + outcomeText(result, auth.permissions.workflows.start === '*'));
+          },
+        });
         return { disposition: 'job_started', jobId: job.id };
       }
 

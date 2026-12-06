@@ -2,7 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { JobDto } from '@nodstep/shared';
+import { DEFAULT_NOTIFICATIONS, type JobDto, type MyNotificationsDto, type SettingsDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
 import { db, pool } from '../src/db/client';
 import { approvals, jobs, triggers, users } from '../src/db/schema';
@@ -358,5 +358,71 @@ describe('a proposal from the AI', () => {
     expect([mail.to].flat().sort()).toEqual(['admin@acme.test', 'sam@acme.test']);
     expect(mail.subject).toBe('A rule is proposed from JOB-7');
 
+  });
+});
+
+describe('notification settings', () => {
+  const company = (choices: Partial<Record<string, { email: boolean; slack: boolean }>>) =>
+    admin.call('PUT', '/api/settings/notifications', { ...DEFAULT_NOTIFICATIONS, ...choices });
+  const mine = (email: string, choices: object) => db.update(users).set({ notifications: choices }).where(eq(users.email, email));
+
+  it('are set by a system admin for everyone, and by each person for themselves', async () => {
+    expect(((await admin.get('/api/settings')).body as SettingsDto).notifications).toEqual({ source: 'environment', choices: DEFAULT_NOTIFICATIONS });
+    expect((await mei.call('PUT', '/api/settings/notifications', DEFAULT_NOTIFICATIONS)).status).toBe(403);
+    const saved = await company({ job_started: { email: false, slack: true } });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((saved.body as SettingsDto).notifications).toMatchObject({ source: 'saved', choices: { job_started: { email: false, slack: true } } });
+
+    // Only system admins hear of proposed rules, so only they are offered the choice.
+    const meis = (await mei.get('/api/me/notifications')).body as MyNotificationsDto;
+    expect(meis.events).toEqual(['job_started', 'job_finished', 'waiting', 'reminder']);
+    expect(meis).toMatchObject({ mine: {}, slack: { connected: true, linked: true }, company: { job_started: { email: false, slack: true } } });
+    expect(((await admin.get('/api/me/notifications')).body as MyNotificationsDto).events).toContain('rule_proposal');
+
+    const chose = await mei.call('PUT', '/api/me/notifications', { job_started: { email: true }, job_finished: {} });
+    expect(chose.status, JSON.stringify(chose.body)).toBe(200);
+    expect((chose.body as MyNotificationsDto).mine).toEqual({ job_started: { email: true } });
+    expect((await mei.call('PUT', '/api/me/notifications', { job_started: { fax: true } })).status).toBe(400);
+
+    // Cleared, everyone is told of everything again.
+    expect(((await admin.del('/api/settings/notifications')).body as SettingsDto).notifications).toEqual({ source: 'environment', choices: DEFAULT_NOTIFICATIONS });
+  });
+
+  it('turned off in Slack for a started request, tell the requester by email instead', async () => {
+    await company({ job_started: { email: true, slack: false } });
+    const ts = await dm('U-MEI', 'Please can I buy two label printers?');
+    expect(posts('DU-MEI').filter((p) => p.thread_ts === ts && p.text.includes('started the Purchase request workflow'))).toHaveLength(0);
+    expect(mailTo('mei@acme.test').at(-1)!.subject).toMatch(/Started: Purchase request/);
+
+    // Her own choice wins over the company's.
+    await mine('mei@acme.test', { job_started: { slack: true, email: false } });
+    testOutbox.length = 0;
+    const again = await dm('U-MEI', 'And two more, please.');
+    expect(posts('DU-MEI').find((p) => p.thread_ts === again)!.text).toContain('started the Purchase request workflow');
+    expect(mailTo('mei@acme.test')).toHaveLength(0);
+  });
+
+  it('turned off both ways, tell nobody, and the approval still waits in the inbox', async () => {
+    await mine('boss@acme.test', { waiting: { email: false, slack: false } });
+    await ask();
+    expect(posts('U-BOSS')).toHaveLength(0);
+    expect(mailTo('boss@acme.test')).toHaveLength(0);
+    expect((await db.select().from(approvals))).toHaveLength(1);
+
+    // Slack turned off alone: the approval comes by email.
+    await setUp();
+    await mine('boss@acme.test', { waiting: { slack: false } });
+    await ask();
+    expect(posts('U-BOSS')).toHaveLength(0);
+    expect(mailTo('boss@acme.test').at(-1)!.subject).toContain('Approval needed');
+  });
+
+  it('turned off for how a job ended, send no summary', async () => {
+    await company({ job_finished: { email: false, slack: false } });
+    await ask();
+    await click(posts('U-BOSS')[0]!, 'approval_approve', 'U-BOSS');
+    await engine.runUntilIdle();
+    expect(posts('U-MEI').filter((p) => p.text.includes('Completed: Purchase request'))).toHaveLength(0);
+    expect(mailTo('mei@acme.test')).toHaveLength(0);
   });
 });
