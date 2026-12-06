@@ -19,7 +19,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { Permissions } from '@nodstep/shared';
+import type { Permissions, PersonalNotifications } from '@nodstep/shared';
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 
@@ -49,6 +49,8 @@ export const users = pgTable('users', {
   slackUserId: text('slack_user_id').unique(),
   slackName: text('slack_name'),
   slackLinkedAt: ts('slack_linked_at'),
+  /** Where they chose to be told of each notification, where it differs from what a system admin set for everyone. */
+  notifications: jsonb('notifications').$type<PersonalNotifications>().notNull().default({}),
   createdAt: createdAt(),
 });
 

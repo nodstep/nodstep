@@ -4,6 +4,7 @@
  * Until a group is saved in the UI, the server's environment applies.
  */
 import { z } from 'zod';
+import type { NotificationChoices } from './notifications';
 import type { EmailSettingsDto } from './email-settings';
 import { MODEL_PROVIDERS, PROVIDERS, perProvider, SERVER_PROVIDERS, type ModelProvider, type ServerProvider } from './providers';
 
@@ -29,6 +30,23 @@ export const FileSettingsSchema = z
   })
   .strict()
   .refine((s) => s.maxJobMb >= s.maxFileMb, { path: ['maxJobMb'], message: 'A job must have room for at least one file of the largest size.' });
+
+/** The fewest and most characters a system admin may allow in a workflow's description, and the starting value. */
+export const MIN_DESCRIPTION_CHARS = 1_000;
+export const MAX_DESCRIPTION_CHARS = 100_000;
+export const DEFAULT_DESCRIPTION_CHARS = 20_000;
+
+/** How much may be written when describing a new workflow or asking for a change to one. */
+export const CreatorSettingsSchema = z
+  .object({
+    /** The longest description, in characters. */
+    maxDescriptionChars: z
+      .number()
+      .int()
+      .min(MIN_DESCRIPTION_CHARS, 'Allow at least ' + MIN_DESCRIPTION_CHARS.toLocaleString('en') + ' characters.')
+      .max(MAX_DESCRIPTION_CHARS, 'Allow at most ' + MAX_DESCRIPTION_CHARS.toLocaleString('en') + ' characters.'),
+  })
+  .strict();
 
 export const GeneralSettingsSchema = z
   .object({
@@ -176,8 +194,12 @@ export interface SettingsDto {
   };
   email: EmailSettingsDto;
   files: { source: SettingsSource; maxFileMb: number; maxJobMb: number; keepDays: number };
+  /** How long a description of a new workflow, or of a change asked of one, may be. */
+  creator: { source: SettingsSource; maxDescriptionChars: number };
   /** Whether the server asks GitHub once a day for a newer version. `fixed`: several companies are hosted, so whoever runs the server decides. */
   updates: { source: SettingsSource; check: boolean; fixed: boolean };
+  /** Where everyone is told of each notification, unless they choose otherwise for themselves. */
+  notifications: { source: SettingsSource; choices: NotificationChoices };
   /** What still has to be set up before the product is of use. */
   todo: ('model' | 'sending' | 'reading')[];
   /** False: the server could not create or find its encryption key, so secrets cannot be saved. */

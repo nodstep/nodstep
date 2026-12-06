@@ -6,6 +6,7 @@
 import {
   DEFAULT_MODELS,
   DEFAULT_PROVIDER,
+  CreatorSettingsSchema,
   FileSettingsSchema,
   GeneralSettingsSchema,
   ModelSettingsSchema,
@@ -40,6 +41,7 @@ import { getEmailSettings } from './email-settings';
 import './slack-settings';
 import { decryptSecrets, encryptSecrets } from './secrets';
 import { checkForUpdate, forgetUpdates } from './updates';
+import { companyNotifications } from './notifications';
 import { deleteSection, readSection, refreshSettings, registerSection, SECTIONS, writeSection, type Section } from './settings-store';
 
 export { ensureSettings, refreshSettings } from './settings-store';
@@ -112,6 +114,10 @@ interface StoredFiles {
   keepDays?: number;
 }
 registerSection<StoredFiles>('files', (v) => ({ FILE_MAX_MB: v.maxFileMb, JOB_FILES_MAX_MB: v.maxJobMb, JOB_FILES_KEEP_DAYS: v.keepDays ?? 0 }));
+interface StoredCreator {
+  maxDescriptionChars: number;
+}
+registerSection<StoredCreator>('creator', (v) => ({ WORKFLOW_DESCRIPTION_MAX_CHARS: v.maxDescriptionChars }));
 interface StoredUpdates {
   check: boolean;
 }
@@ -172,7 +178,9 @@ export async function getSettings(): Promise<SettingsDto> {
     },
     email,
     files: { source: source('files'), maxFileMb: config.FILE_MAX_MB, maxJobMb: config.JOB_FILES_MAX_MB, keepDays: config.JOB_FILES_KEEP_DAYS },
+    creator: { source: source('creator'), maxDescriptionChars: config.WORKFLOW_DESCRIPTION_MAX_CHARS },
     updates: { source: source('updates'), check: config.UPDATE_CHECK === 'on', fixed: isMultiTenant() },
+    notifications: { source: source('notifications'), choices: await companyNotifications() },
     todo,
     canStoreSecrets: Boolean(config.CONNECTOR_SECRET_KEY),
   };
@@ -211,6 +219,12 @@ export async function saveGeneral(actor: Actor, body: unknown, origin: string | 
 export async function saveFileSettings(actor: Actor, body: unknown): Promise<void> {
   const input = FileSettingsSchema.parse(body);
   await save(actor, 'files', { maxFileMb: input.maxFileMb, maxJobMb: input.maxJobMb, keepDays: input.keepDays } satisfies StoredFiles, input);
+}
+
+/** How long a description of a new workflow, or of a change asked of one, may be. */
+export async function saveCreatorSettings(actor: Actor, body: unknown): Promise<void> {
+  const input = CreatorSettingsSchema.parse(body);
+  await save(actor, 'creator', { maxDescriptionChars: input.maxDescriptionChars } satisfies StoredCreator, input);
 }
 
 /** Whether the server asks GitHub once a day for a newer version. Turned on, it asks at once. */

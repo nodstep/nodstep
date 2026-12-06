@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, useNavigate, useParams } from 'react-router-dom';
-import { bestModel, DEFAULT_MODELS, isServerProvider, MODEL_PROVIDERS, MODELS, perProvider, PROVIDERS, providerOfModel, SERVER_PROVIDERS, type ServerProvider, type FetchedModels, type ModelProvider, type ModelTestResults, type SettingsDto, type UpdateStatusDto, UPDATE_GUIDE_URL } from '@nodstep/shared';
+import { bestModel, DEFAULT_MODELS, MAX_DESCRIPTION_CHARS, MIN_DESCRIPTION_CHARS, isServerProvider, MODEL_PROVIDERS, MODELS, perProvider, PROVIDERS, providerOfModel, SERVER_PROVIDERS, type ServerProvider, type FetchedModels, type ModelProvider, type ModelTestResults, type SettingsDto, type UpdateStatusDto, UPDATE_GUIDE_URL, NOTIFICATION_EVENTS, NOTIFICATION_TEXT, type NotificationChannel, type NotificationChoices, type NotificationEvent } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
 import { EmailSettingsPage } from './EmailSettingsPage';
@@ -36,6 +36,8 @@ const PAGES = [
   { key: 'email', title: 'Email' },
   { key: 'slack', title: 'Slack' },
   { key: 'files', title: 'Files' },
+  { key: 'workflows', title: 'Workflows' },
+  { key: 'notifications', title: 'Notifications' },
   { key: 'general', title: 'Address and time zone' },
   { key: 'updates', title: 'Updates' },
 ] as const;
@@ -128,6 +130,8 @@ export function SettingsPage({ installing = false, onFinished }: { installing?: 
     ),
     slack: <SlackSettingsSection />,
     files: <FileSettingsSection settings={settings} save={save} />,
+    workflows: <CreatorSettingsSection settings={settings} save={save} />,
+    notifications: <NotificationSettingsSection settings={settings} save={save} />,
     general: <GeneralSection settings={settings} save={save} onSaved={onSaved} setUp={setUp} />,
     updates: <UpdateSection settings={settings} save={save} />,
   };
@@ -405,6 +409,114 @@ function FileSettingsSection({ settings, save }: SectionProps) {
           <p className="muted small">
             0 keeps them. Otherwise the contents are removed once the job is finished and the file is older than this. The job still shows each file's name,
             size and where it came from.
+          </p>
+          <Outcome error={error} note={note} />
+          <div className="actions">
+            <button className="primary" disabled={busy}>
+              Save
+            </button>
+          </div>
+        </div>
+      </form>
+    </>
+  );
+}
+
+/* ---------- Workflows ---------- */
+
+/** How much may be written when describing a new workflow or asking for a change to one. */
+function CreatorSettingsSection({ settings, save }: SectionProps) {
+  const [maxChars, setMaxChars] = useState(String(settings.creator.maxDescriptionChars));
+  const { busy, error, note, run } = useAction();
+  return (
+    <>
+      <h2 className="section-title">Writing workflows</h2>
+      <form
+        className="panel"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(async () => void (await save('PUT', '/api/settings/creator', { maxDescriptionChars: Number(maxChars) })));
+        }}
+      >
+        <div className="stack">
+          <p className="muted small">
+            A new workflow is written from a description in plain words, and a change from a few words saying what should be different. A longer one is refused,
+            with a message saying how long it may be.
+          </p>
+          <label>
+            Longest description (characters)
+            <input type="number" min={MIN_DESCRIPTION_CHARS} max={MAX_DESCRIPTION_CHARS} step={1} required value={maxChars} onChange={(e) => setMaxChars(e.target.value)} />
+          </label>
+          <p className="muted small">
+            From {MIN_DESCRIPTION_CHARS.toLocaleString('en')} to {MAX_DESCRIPTION_CHARS.toLocaleString('en')}. A page of text is about 3,000 characters. The whole
+            description is sent to the AI model, so a longer one costs a little more each time a workflow is written or changed.
+          </p>
+          <Outcome error={error} note={note} />
+          <div className="actions">
+            <button className="primary" disabled={busy}>
+              Save
+            </button>
+          </div>
+        </div>
+      </form>
+    </>
+  );
+}
+
+/**
+ * Which notifications everyone gets, by email and in Slack. Each person may
+ * choose otherwise for themselves on their account page.
+ */
+function NotificationSettingsSection({ settings, save }: SectionProps) {
+  const [choices, setChoices] = useState<NotificationChoices>(settings.notifications.choices);
+  const { busy, error, note, run } = useAction();
+  const set = (event: NotificationEvent, channel: NotificationChannel, on: boolean) => setChoices((c) => ({ ...c, [event]: { ...c[event], [channel]: on } }));
+  return (
+    <>
+      <h2 className="section-title">Notifications</h2>
+      <form
+        className="panel"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(async () => void (await save('PUT', '/api/settings/notifications', choices)));
+        }}
+      >
+        <div className="stack">
+          <p className="muted small">
+            What Nodstep tells people of on its own, for everyone. Each person can choose otherwise for themselves on their account page, and their choice wins.
+            Where both are ticked, people are told in Slack if they have linked it, otherwise by email. Where only one is ticked, only that one is used.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Notification</th>
+                <th>Email</th>
+                <th>Slack</th>
+              </tr>
+            </thead>
+            <tbody>
+              {NOTIFICATION_EVENTS.map((event) => (
+                <tr key={event}>
+                  <td>
+                    {NOTIFICATION_TEXT[event].label}
+                    <div className="muted small">{NOTIFICATION_TEXT[event].about}</div>
+                  </td>
+                  {(['email', 'slack'] as const).map((channel) => (
+                    <td key={channel}>
+                      <input
+                        type="checkbox"
+                        aria-label={NOTIFICATION_TEXT[event].label + ', ' + (channel === 'email' ? 'email' : 'Slack')}
+                        checked={choices[event][channel]}
+                        onChange={(e) => set(event, channel, e.target.checked)}
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small">
+            What a workflow step says to people, and the answer to a request that started nothing, are always sent.
           </p>
           <Outcome error={error} note={note} />
           <div className="actions">

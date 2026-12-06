@@ -20,6 +20,7 @@ export function WorkflowsPage() {
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState('');
   const [formError, setFormError] = useState('');
+  const [showRetired, setShowRetired] = useState(false);
 
   useEffect(() => {
     api<WorkflowSummaryDto[]>('GET', '/api/workflows')
@@ -40,6 +41,8 @@ export function WorkflowsPage() {
     }
   };
   const empty = workflows?.length === 0;
+  const retired = workflows?.filter((w) => w.retired).length ?? 0;
+  const shown = workflows?.filter((w) => showRetired || !w.retired) ?? [];
 
   return (
     <>
@@ -88,28 +91,45 @@ export function WorkflowsPage() {
       {workflows && workflows.length > 0 && (
         <>
           <h2>Your workflows</h2>
-          <table>
-            <thead>
-              <tr>
-                <th>Workflow</th>
-                <th>What it is for</th>
-                <th>Version</th>
-                <th>State</th>
-              </tr>
-            </thead>
-            <tbody>
-              {workflows.map((w) => (
-                <tr key={w.id}>
-                  <td className="nowrap">
-                    <Link to={'/workflows/' + w.id}>{w.name}</Link>
-                  </td>
-                  <td>{w.description}</td>
-                  <td>{w.version ?? ''}</td>
-                  <td>{stateOf(w)}</td>
+          {retired > 0 && (
+            <div className="row filters">
+              <label className="check">
+                <input type="checkbox" checked={showRetired} onChange={(e) => setShowRetired(e.target.checked)} />
+                Show retired workflows
+              </label>
+              {!showRetired && (
+                <span className="muted small">
+                  {retired === 1 ? '1 retired workflow is hidden.' : retired + ' retired workflows are hidden.'}
+                </span>
+              )}
+            </div>
+          )}
+          {shown.length === 0 ? (
+            <p className="muted">All your workflows are retired. Tick Show retired workflows to see them.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Workflow</th>
+                  <th>What it is for</th>
+                  <th>Version</th>
+                  <th>State</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {shown.map((w) => (
+                  <tr key={w.id}>
+                    <td className="nowrap">
+                      <Link to={'/workflows/' + w.id}>{w.name}</Link>
+                    </td>
+                    <td>{w.description}</td>
+                    <td>{w.version ?? ''}</td>
+                    <td>{stateOf(w)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </>
       )}
 

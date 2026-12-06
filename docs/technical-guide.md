@@ -14,6 +14,7 @@ deploy it, and every setting it reads. For a non-technical overview, see the
 - [Configuration reference](#configuration-reference)
 - [Email](#email)
 - [Slack](#slack)
+- [Notifications](#notifications)
 - [Triggers](#triggers)
 - [Connectors](#connectors)
 - [Workflow definition reference](#workflow-definition-reference)
@@ -735,6 +736,7 @@ overrides a variable; a dash means environment only.
 | `FILE_MAX_MB` | `25` | Files | Largest single file (1 to 100 MB) a job keeps from another system. |
 | `JOB_FILES_MAX_MB` | `100` | Files | All such files of one job together (1 to 500 MB). |
 | `JOB_FILES_KEEP_DAYS` | `0` | Files | Days after a job finishes when the contents of those files are removed (0 keeps them; at most 3650). |
+| `WORKFLOW_DESCRIPTION_MAX_CHARS` | `20000` | Workflows | Longest description of a new workflow, or of a change asked of one (1,000 to 100,000 characters). |
 
 ### Slack
 
@@ -945,6 +947,35 @@ A Slack account can be linked to only one Nodstep account. People unlink on
 their account page; a system admin can unlink anyone under **Admin → Users**.
 
 ---
+
+## Notifications
+
+Nodstep tells people of five things on its own:
+
+| Notification | Who | What |
+| --- | --- | --- |
+| Your request was started | The requester | The reply to a request sent by email or in Slack: the workflow it started and the job number. |
+| Your job ended | The requester | How the job ended, and what each step did. |
+| A job waits for you | Approvers, and whoever the AI asks | An approval, a request for information, or a question from the AI. |
+| Reminders | Approvers | The approval is still waiting. |
+| A rule is proposed | System admins | The AI proposes a rule from a decision someone made. |
+
+A system admin sets, under **Settings → Notifications**, whether each is sent
+by email and in Slack for everyone. Everything is on until they change it.
+Each person can choose otherwise on their account page; their choice wins.
+A choice left at "Default" follows the system admin's, also when that changes
+later.
+
+Where both email and Slack are on, a person is told the usual way (see
+[What it does](#what-it-does)). Where only one is on, only that one is used:
+for example, with email off and Slack on, the requester of an emailed request
+is told in Slack, if they have linked it. Where both are off, they are not
+told. Turning off "A job waits for you" does not stop the job: it waits in
+the person's Inbox in Nodstep.
+
+What a workflow step says to people (`tell_people`, `notify_internal`,
+`send_email`), the answers to a request that started nothing, and test runs
+are not notifications, and are always sent.
 
 ## Triggers
 

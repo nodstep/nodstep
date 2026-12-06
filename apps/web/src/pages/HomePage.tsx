@@ -3,7 +3,13 @@ import {
   PASSWORD_MIN_LENGTH,
   permissionLines,
   roleLabel,
+  NOTIFICATION_TEXT,
+  notificationChannels,
   type MeDto,
+  type MyNotificationsDto,
+  type NotificationChannel,
+  type NotificationEvent,
+  type PersonalNotifications,
   type MyConnectorDto,
   type MySlackDto,
   type SlackLinkOwnerDto,
@@ -29,6 +35,7 @@ export function HomePage({ me }: { me: MeDto }) {
       </p>
       <EmailSection me={me} />
       <SlackLinkSection />
+      <NotificationsSection />
       <SystemSignInsSection />
       <PasswordSection hasPassword={me.hasPassword} />
       <h2>What you can do</h2>
@@ -147,6 +154,128 @@ function SystemSignInsSection() {
 
 /** The single-use token in a link from the Slack bot: /account#slack=<token>. */
 const slackTokenInAddress = (): string => new URLSearchParams(window.location.hash.slice(1)).get('slack') ?? '';
+
+/**
+ * Which notifications you get, by email and in Slack. Each starts as a system
+ * admin set it for everyone; what you choose here wins, and "Default" follows
+ * the company's choice, also when it changes later.
+ */
+function NotificationsSection() {
+  const [data, setData] = useState<MyNotificationsDto | null>(null);
+  const [mine, setMine] = useState<PersonalNotifications>({});
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<MyNotificationsDto>('GET', '/api/me/notifications')
+      .then((got) => {
+        setData(got);
+        setMine(got.mine);
+      })
+      .catch((err: unknown) => setError(errorMessage(err)));
+  }, []);
+  if (!data) return error ? <p className="error">{error}</p> : null;
+
+  // Slack is offered only once Nodstep is connected to it.
+  const channels: NotificationChannel[] = data.slack.connected ? ['email', 'slack'] : ['email'];
+  const choose = (event: NotificationEvent, channel: NotificationChannel, value: string) => {
+    setNote('');
+    setMine((m) => {
+      const own = { ...m[event] };
+      if (value === '') delete own[channel];
+      else own[channel] = value === 'on';
+      return { ...m, [event]: own };
+    });
+  };
+  const save = async (next: PersonalNotifications) => {
+    setBusy(true);
+    setError('');
+    setNote('');
+    try {
+      const saved = await api<MyNotificationsDto>('PUT', '/api/me/notifications', next);
+      setData(saved);
+      setMine(saved.mine);
+      setNote('Saved.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const own = data.events.some((e) => Object.keys(mine[e] ?? {}).length > 0);
+  const nowhere = data.events.filter((e) => {
+    const where = notificationChannels(data.company, mine, e);
+    return !where.email && !(where.slack && data.slack.connected && data.slack.linked);
+  });
+
+  return (
+    <section className="panel">
+      <h2>Notifications</h2>
+      <p className="muted small">
+        What Nodstep tells you of on its own. "Default" is what a system admin set for everyone, and follows it if they change it.{' '}
+        {data.slack.connected
+          ? data.slack.linked
+            ? 'Where both are on, you are told in Slack; where only one is, only that one is used.'
+            : 'You have not linked Slack, so you are told by email only.'
+          : ''}
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Notification</th>
+            {channels.map((c) => (
+              <th key={c}>{c === 'email' ? 'Email' : 'Slack'}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.events.map((event) => (
+            <tr key={event}>
+              <td>
+                {NOTIFICATION_TEXT[event].label}
+                <div className="muted small">{NOTIFICATION_TEXT[event].about}</div>
+              </td>
+              {channels.map((channel) => {
+                const chosen = mine[event]?.[channel];
+                return (
+                  <td key={channel}>
+                    <select
+                      aria-label={NOTIFICATION_TEXT[event].label + ', ' + (channel === 'email' ? 'email' : 'Slack')}
+                      value={chosen === undefined ? '' : chosen ? 'on' : 'off'}
+                      onChange={(e) => choose(event, channel, e.target.value)}
+                    >
+                      <option value="">Default ({data.company[event][channel] ? 'on' : 'off'})</option>
+                      <option value="on">On</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {nowhere.length > 0 && (
+        <p className="muted small">
+          You will not be told of: {nowhere.map((e) => NOTIFICATION_TEXT[e].label.toLowerCase()).join(', ')}.
+          {nowhere.includes('waiting') && ' Anything waiting for you is still in your Inbox in Nodstep.'}
+        </p>
+      )}
+      {error && <p className="error">{error}</p>}
+      {note && <p className="callout note">{note}</p>}
+      <div className="actions">
+        <button className="primary" disabled={busy} onClick={() => void save(mine)}>
+          Save
+        </button>
+        {own && (
+          <button disabled={busy} onClick={() => void save({})}>
+            Use the defaults
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
 
 /**
  * Your Slack account, as Nodstep knows it. Arriving from the bot's link

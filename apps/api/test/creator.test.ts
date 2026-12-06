@@ -11,6 +11,7 @@ import {
   WorkflowDefinitionSchema,
   type InboxItemDto,
   type JobDto,
+  type SettingsDto,
   type StepDiff,
   type WorkflowSummaryDto,
   type WorkflowVersionDto,
@@ -321,6 +322,38 @@ describe('change requests, diffs and test runs', () => {
 
     // Approved, it is in use like any other workflow.
     expect((await admin.post('/api/workflows/' + id + '/versions/' + saved.body.versionId + '/activate')).body).toEqual({ version: 2 });
+  });
+
+  it('takes descriptions as long as a system admin allows under Settings', async () => {
+    creator = () => drafted(PLAN);
+    // Longer than the 4,000 characters allowed before the limit could be set.
+    const long = 'Book a courier when staff ask for one, after they confirm the email. '.repeat(100);
+    expect(long.length).toBeGreaterThan(4000);
+    const described = await admin.post('/api/workflows/describe', { description: long });
+    expect(described.status, JSON.stringify(described.body)).toBe(201);
+    const id = (described.body as { id: string }).id;
+    creator = () => drafted(PLAN_WITH_CC);
+    const changed = await admin.post('/api/workflows/' + id + '/change-request', { request: long });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(201);
+
+    expect(((await admin.get('/api/settings')).body as SettingsDto).creator).toEqual({ source: 'environment', maxDescriptionChars: 20000 });
+    expect((await mei.call('PUT', '/api/settings/creator', { maxDescriptionChars: 1000 })).status).toBe(403);
+    expect((await admin.call('PUT', '/api/settings/creator', { maxDescriptionChars: 999 })).body.error).toBe('Allow at least 1,000 characters.');
+    const saved = await admin.call('PUT', '/api/settings/creator', { maxDescriptionChars: 1000 });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((saved.body as SettingsDto).creator).toEqual({ source: 'saved', maxDescriptionChars: 1000 });
+
+    const tooLong = 'Keep it to 1,000 characters or fewer. A system admin can change this limit under Settings, Workflows.';
+    const refused = await admin.post('/api/workflows/describe', { description: long });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe(tooLong);
+    const refusedChange = await admin.post('/api/workflows/' + id + '/change-request', { request: long });
+    expect(refusedChange.status).toBe(400);
+    expect(refusedChange.body.error).toBe(tooLong);
+
+    // Cleared, the environment's limit applies again.
+    const cleared = await admin.del('/api/settings/creator');
+    expect((cleared.body as SettingsDto).creator).toEqual({ source: 'environment', maxDescriptionChars: 20000 });
   });
 
   it('turns a change request into a draft that a manager compares, approves or discards', async () => {
