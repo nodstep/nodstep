@@ -42,6 +42,19 @@ function describe(input: ApprovalStepInput, link: string): string[] {
   ];
 }
 
+/** The email that tells a requester their request started a job: the workflow, how the AI read it, and the job number. */
+export function startedEmail(job: { id: string; number: number }, workflowName: string, interpretation: string): { subject: string; lines: string[] } {
+  return {
+    subject: 'Started: ' + workflowName,
+    lines: [
+      'The AI read this as ' + (interpretation || 'a request for the ' + workflowName + ' workflow') + ' and started the ' + workflowName + ' workflow.',
+      '',
+      'Your job number is JOB-' + job.number + '. If the AI read it wrongly, open the job, cancel it, and send your request again with a little more detail.',
+      'Follow it here: ' + appUrl('/jobs/' + job.id),
+    ],
+  };
+}
+
 /** The subject and body of a notice, as an email. */
 async function worded(notice: Notice): Promise<{ subject: string; lines: string[] }> {
   if (notice.kind === 'question') {

@@ -9,13 +9,21 @@
  *
  * If Slack cannot deliver, the email is sent instead, so nothing is lost by
  * having linked.
+ *
+ * A notification goes only where the person may be told of it: as a system
+ * admin set it for everyone, or as they chose for themselves (see
+ * services/notifications.ts). Where the usual way is turned off, the other is
+ * used; where both are, they are not told. What a workflow step says to
+ * people is not a notification, and always goes.
  */
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import type { NotificationChannel, NotificationEvent } from '@nodstep/shared';
 import { db } from '../db/client';
 import { messages, triggers, users } from '../db/schema';
 import type { Notice, Person } from '../engine/actors';
 import type { JobSummary } from '../engine/summary';
 import type { JobRow } from '../engine/types';
+import { channelsFor } from '../services/notifications';
 import { emailNotice } from './notice-mail';
 import { emailRuleProposal, type RuleProposal } from './proposal-mail';
 import { slackConfigured } from './slack/api';
@@ -33,58 +41,56 @@ async function slackAccounts(people: Person[]): Promise<Map<string, string>> {
   return new Map(rows.map((r) => [r.id, r.slackUserId!]));
 }
 
-/** Tell each person in Slack if they are linked and it works; everyone else, and anyone `emailOnly` names, in one email. */
-async function tell(
-  people: Person[],
-  inSlack: (person: Person, slackUserId: string) => Promise<void>,
-  byEmail: (people: Person[]) => Promise<void>,
-  emailOnly: (person: Person) => boolean = () => false,
-): Promise<void> {
-  const linked = await slackAccounts(people);
-  const emailed: Person[] = [];
-  for (const person of people) {
-    const slackUserId = emailOnly(person) ? undefined : linked.get(person.id);
-    if (!slackUserId) {
-      emailed.push(person);
-      continue;
-    }
-    try {
-      await inSlack(person, slackUserId);
-    } catch (err) {
-      console.error('Could not tell ' + person.email + ' in Slack, so they are emailed instead', err);
-      emailed.push(person);
-    }
-  }
-  if (emailed.length) await byEmail(emailed);
+/** How one person can be reached: where in Slack, if anywhere, and whether email is the usual way even so. */
+interface Route {
+  slack: SlackWhere | null;
+  /** Their own conversation with the bot, if they have linked Slack. */
+  dm: string | null;
+  emailFirst: boolean;
 }
 
+type Told = { person: Person; via: 'slack' | 'email' };
+
 /**
- * Tell people that a job is waiting for them. A test run tells nobody, which
- * the email path knows. The requester of a job asked for in Slack is asked in
- * the thread of the request, so the whole job reads as one conversation, and
- * the requester of a job asked for by email is asked by email, linked to Slack
- * or not; everyone else in their own conversation with the bot.
+ * Tell each person the usual way for them, or the other way where the usual
+ * one is turned off for this notification or Slack fails. Those told by email
+ * get one email together. `event` null: not a notification, so it always goes.
+ * Says how each was told; someone who turned off both is left out.
  */
-export async function deliverNotice(job: JobRow, people: Person[], notice: Notice): Promise<void> {
-  if (job.dryRun) return emailNotice(job, people, notice);
-  const origin = people.some((p) => p.id === job.requesterUserId) ? await jobOrigin(job.id) : null;
-  const thread = origin?.via === 'slack' && origin.place ? { channel: origin.place.channel, threadTs: origin.place.ts } : null;
-  await tell(
-    people,
-    async (person, slackUserId) => {
-      if (thread && person.id === job.requesterUserId) {
-        try {
-          return await slackNotice(job, person, thread, notice);
-        } catch (err) {
-          // The request's thread may be gone; their own conversation with the bot still works.
-          console.error('Could not ask ' + person.email + ' in the thread of their request, so they are asked directly', err);
-        }
+async function reach(
+  people: Person[],
+  event: NotificationEvent | null,
+  route: (person: Person) => Route,
+  inSlack: (person: Person, where: SlackWhere, route: Route) => Promise<void>,
+  byEmail: (people: Person[]) => Promise<void>,
+): Promise<Told[]> {
+  const allowed = event ? await channelsFor(people.map((p) => p.id), event) : null;
+  const told: Told[] = [];
+  const emailed: Person[] = [];
+  for (const person of people) {
+    const may = allowed?.get(person.id) ?? { email: true, slack: true };
+    const way = route(person);
+    const order: NotificationChannel[] = way.emailFirst ? ['email', 'slack'] : ['slack', 'email'];
+    for (const channel of order.filter((c) => may[c])) {
+      if (channel === 'email') {
+        emailed.push(person);
+        break;
       }
-      await slackNotice(job, person, { channel: slackUserId }, notice);
-    },
-    (rest) => emailNotice(job, rest, notice),
-    (person) => origin?.via === 'email' && person.id === job.requesterUserId,
-  );
+      if (!way.slack) continue;
+      try {
+        await inSlack(person, way.slack, way);
+        told.push({ person, via: 'slack' });
+        break;
+      } catch (err) {
+        console.error('Could not tell ' + person.email + ' in Slack' + (may.email ? ', so they are emailed instead' : ''), err);
+      }
+    }
+  }
+  if (emailed.length) {
+    await byEmail(emailed);
+    told.push(...emailed.map((person) => ({ person, via: 'email' as const })));
+  }
+  return told;
 }
 
 /** How the request behind a job arrived: by email, in Slack (and where), or neither (the web UI, the API, a schedule). */
@@ -101,67 +107,90 @@ async function jobOrigin(jobId: string): Promise<{ via: 'email' | 'slack' | 'oth
 }
 
 /**
- * Tell people about a job, by the rule above: each person in Slack where the
- * rule says and it works; everyone else in one email. Says how each was told.
+ * How each person is reached about a job, by the rule above: the requester
+ * the way they asked; everyone else in Slack if they have linked it.
  */
-async function tellAboutJob(
-  job: { id: string; requesterUserId: string },
-  people: Person[],
-  inSlack: (person: Person, where: SlackWhere) => Promise<void>,
-  byEmail: (people: Person[]) => Promise<void>,
-): Promise<{ person: Person; via: 'slack' | 'email' }[]> {
+async function jobRoutes(job: { id: string; requesterUserId: string }, people: Person[]): Promise<(person: Person) => Route> {
   const origin = people.some((p) => p.id === job.requesterUserId) ? await jobOrigin(job.id) : null;
   const linked = await slackAccounts(people);
-  const told: { person: Person; via: 'slack' | 'email' }[] = [];
-  const emailed: Person[] = [];
-  for (const person of people) {
+  return (person) => {
+    const dm = linked.get(person.id) ?? null;
     const asked = person.id === job.requesterUserId ? origin : null;
+    if (!slackConfigured()) return { slack: null, dm: null, emailFirst: true };
     // The requester who asked by email hears back by email, linked to Slack or not.
-    const where: SlackWhere | null =
-      asked?.via === 'email' || !slackConfigured()
-        ? null
-        : asked?.via === 'slack' && asked.place
-          ? { channel: asked.place.channel, threadTs: asked.place.ts }
-          : linked.has(person.id)
-            ? { channel: linked.get(person.id)! }
-            : null;
-    if (where) {
-      try {
-        await inSlack(person, where);
-        told.push({ person, via: 'slack' });
-        continue;
-      } catch (err) {
-        console.error('Could not tell ' + person.email + ' in Slack, so they are emailed instead', err);
+    if (asked?.via === 'email') return { slack: dm ? { channel: dm } : null, dm, emailFirst: true };
+    if (asked?.via === 'slack' && asked.place) return { slack: { channel: asked.place.channel, threadTs: asked.place.ts }, dm, emailFirst: false };
+    return { slack: dm ? { channel: dm } : null, dm, emailFirst: false };
+  };
+}
+
+/** The notification a notice is: something newly waiting for them, or a reminder that it still is. */
+const noticeEvent = (notice: Notice): NotificationEvent => (notice.kind === 'approval' && notice.why === 'reminder' ? 'reminder' : 'waiting');
+
+/**
+ * Tell people that a job is waiting for them. A test run tells nobody, which
+ * the email path knows. The requester of a job asked for in Slack is asked in
+ * the thread of the request, so the whole job reads as one conversation, and
+ * the requester of a job asked for by email is asked by email, linked to Slack
+ * or not; everyone else in their own conversation with the bot.
+ */
+export async function deliverNotice(job: JobRow, people: Person[], notice: Notice): Promise<void> {
+  if (job.dryRun) return emailNotice(job, people, notice);
+  await reach(
+    people,
+    noticeEvent(notice),
+    await jobRoutes(job, people),
+    async (person, where, way) => {
+      if (where.threadTs && way.dm) {
+        try {
+          return await slackNotice(job, person, where, notice);
+        } catch (err) {
+          // The request's thread may be gone; their own conversation with the bot still works.
+          console.error('Could not ask ' + person.email + ' in the thread of their request, so they are asked directly', err);
+        }
+        return slackNotice(job, person, { channel: way.dm }, notice);
       }
-    }
-    emailed.push(person);
-  }
-  if (emailed.length) {
-    await byEmail(emailed);
-    told.push(...emailed.map((person) => ({ person, via: 'email' as const })));
-  }
-  return told;
+      await slackNotice(job, person, where, notice);
+    },
+    (rest) => emailNotice(job, rest, notice),
+  );
 }
 
 /** Tell the requester how their job ended, the way they asked for it. */
 export async function deliverSummary(summary: JobSummary): Promise<void> {
   if (summary.job.dryRun) return emailSummary(summary);
-  await tellAboutJob(summary.job, [summary.requester], (_person, where) => slackSummary(summary, where), () => emailSummary(summary));
+  const people = [summary.requester];
+  await reach(people, 'job_finished', await jobRoutes(summary.job, people), (_person, where) => slackSummary(summary, where), () => emailSummary(summary));
+}
+
+/**
+ * Tell the requester that their request started a job, in the thread of the
+ * request: by email or in Slack, as they asked. `say` words it for each.
+ */
+export async function deliverStarted(
+  requester: Person,
+  asked: { via: 'email' } | { via: 'slack'; thread: SlackWhere },
+  say: { byEmail: () => Promise<void>; inSlack: (where: SlackWhere) => Promise<void> },
+): Promise<void> {
+  const dm = (await slackAccounts([requester])).get(requester.id) ?? null;
+  const route: Route = asked.via === 'slack' ? { slack: asked.thread, dm, emailFirst: false } : { slack: dm ? { channel: dm } : null, dm, emailFirst: true };
+  await reach([requester], 'job_started', () => route, (_person, where) => say.inSlack(where), say.byEmail);
 }
 
 /**
  * Say what a workflow step wrote to people inside the company, with files,
  * by the rule above. Those told by email get one email together, in the
- * job's thread. Says how each person was told.
+ * job's thread. Says how each person was told. Not a notification: it always goes.
  */
 export async function deliverMessage(
   job: { id: string; number: number; requesterUserId: string },
   people: Person[],
   message: { subject: string; text: string; files: { filename: string; contentType: string; content: Buffer }[] },
-): Promise<{ person: Person; via: 'slack' | 'email' }[]> {
-  return tellAboutJob(
-    job,
+): Promise<Told[]> {
+  return reach(
     people,
+    null,
+    await jobRoutes(job, people),
     (person, where) => slackMessage(job, person, where, message),
     async (rest) => {
       await sendPlatformMail({ to: rest.map((p) => p.email), subject: message.subject, text: message.text, attachments: message.files, job: { id: job.id, number: job.number } });
@@ -170,5 +199,15 @@ export async function deliverMessage(
 }
 
 export async function deliverRuleProposal(people: Person[], proposal: RuleProposal): Promise<void> {
-  await tell(people, (_person, slackUserId) => slackRuleProposal(slackUserId, proposal), (rest) => emailRuleProposal(rest, proposal));
+  const linked = await slackAccounts(people);
+  await reach(
+    people,
+    'rule_proposal',
+    (person) => {
+      const dm = linked.get(person.id) ?? null;
+      return { slack: dm ? { channel: dm } : null, dm, emailFirst: false };
+    },
+    (_person, where) => slackRuleProposal(where.channel, proposal),
+    (rest) => emailRuleProposal(rest, proposal),
+  );
 }

@@ -18,7 +18,9 @@ import { HttpError } from '../../errors';
 import { answerEscalation, deliverEvent } from '../../services/jobs';
 import { handleRequest } from '../../services/requests';
 import { offerSlackLink } from '../../services/slack-links';
-import { appUrl, itemLink } from '../outbound';
+import { deliverStarted } from '../deliver';
+import { startedEmail } from '../notice-mail';
+import { appUrl, itemLink, sendPlatformMail } from '../outbound';
 import { postMessage, slackConfigured, slackNameOf, typedText } from './api';
 import { slackMessageId, slackPlace } from './notice-slack';
 import { outcomeText } from './request-slack';
@@ -178,7 +180,20 @@ export class SlackGateway {
     const subject = (source.authorText.split('\n')[0] ?? '').slice(0, 80);
     const result = await handleRequest(this.deps.model, auth, trigger, { source: 'slack', subject, text, messageId: source.id });
 
-    await say(outcomeText(result, auth.permissions.workflows.start === '*'));
+    const answer = outcomeText(result, auth.permissions.workflows.start === '*');
+    if (result.outcome === 'job_started') {
+      // A notification each person may turn off, or have by email instead.
+      const { job, workflow, allocation } = result;
+      await deliverStarted(auth.user, { via: 'slack', thread: { channel: place.channel, threadTs: place.ts } }, {
+        inSlack: async (where) => void (await postMessage(where.channel, answer, where.threadTs ? { threadTs: where.threadTs } : {})),
+        byEmail: async () => {
+          const started = startedEmail(job, workflow.name, allocation.interpretation);
+          await sendPlatformMail({ to: [auth.user.email], subject: started.subject, text: started.lines.join('\n'), job });
+        },
+      });
+    } else {
+      await say(answer);
+    }
     switch (result.outcome) {
       case 'job_started':
         await db.update(messages).set({ jobId: result.job.id }).where(inArray(messages.id, [message.id, source.id]));

@@ -41,6 +41,7 @@ import { getEmailSettings } from './email-settings';
 import './slack-settings';
 import { decryptSecrets, encryptSecrets } from './secrets';
 import { checkForUpdate, forgetUpdates } from './updates';
+import { companyNotifications } from './notifications';
 import { deleteSection, readSection, refreshSettings, registerSection, SECTIONS, writeSection, type Section } from './settings-store';
 
 export { ensureSettings, refreshSettings } from './settings-store';
@@ -179,6 +180,7 @@ export async function getSettings(): Promise<SettingsDto> {
     files: { source: source('files'), maxFileMb: config.FILE_MAX_MB, maxJobMb: config.JOB_FILES_MAX_MB, keepDays: config.JOB_FILES_KEEP_DAYS },
     creator: { source: source('creator'), maxDescriptionChars: config.WORKFLOW_DESCRIPTION_MAX_CHARS },
     updates: { source: source('updates'), check: config.UPDATE_CHECK === 'on', fixed: isMultiTenant() },
+    notifications: { source: source('notifications'), choices: await companyNotifications() },
     todo,
     canStoreSecrets: Boolean(config.CONNECTOR_SECRET_KEY),
   };

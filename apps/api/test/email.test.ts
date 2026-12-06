@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { dkimSign } from 'mailauth';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { JobDto, JobSummaryDto, ReceivedEmailDto } from '@nodstep/shared';
+import { DEFAULT_NOTIFICATIONS, type JobDto, type JobSummaryDto, type ReceivedEmailDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
 import { db, pool } from '../src/db/client';
 import { emailConfirmations, jobs, messageAttachments, messages, triggers, users } from '../src/db/schema';
@@ -208,6 +208,20 @@ describe('requests by email', () => {
     const sig = link.searchParams.get('sig')!;
     expect((await manager.get('/api/inbox/link?item=' + item + '&sig=' + sig)).body).toEqual({ valid: true });
     expect((await manager.get('/api/inbox/link?item=' + item + '&sig=' + sig.slice(0, -1) + (sig.endsWith('x') ? 'y' : 'x'))).body).toEqual({ valid: false });
+  });
+
+  it('does not acknowledge a request to someone who turned that email off', async () => {
+    const off = { ...DEFAULT_NOTIFICATIONS, job_started: { email: false, slack: true } };
+    expect((await admin.call('PUT', '/api/settings/notifications', off)).status).toBe(200);
+    await startByEmail({ id: '<request-quiet@mail.acme.test>' });
+    expect(sentTo('mei@acme.test', /Started/)).toHaveLength(0);
+    // The rest of the job is told as before.
+    expect(lastTo('boss@acme.test', /Approval needed/)).toBeDefined();
+
+    // Mei wants it after all: her choice wins over the company's.
+    expect((await mei.call('PUT', '/api/me/notifications', { job_started: { email: true } })).status).toBe(200);
+    await startByEmail({ id: '<request-told@mail.acme.test>', subject: 'More label printers' });
+    expect(lastTo('mei@acme.test', /Started/).inReplyTo).toBe('<request-told@mail.acme.test>');
   });
 
   it('resumes the job from an approval reply, three days later and after a restart', async () => {
