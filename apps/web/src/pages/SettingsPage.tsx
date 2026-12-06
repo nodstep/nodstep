@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, useNavigate, useParams } from 'react-router-dom';
-import { bestModel, DEFAULT_MODELS, isServerProvider, MODEL_PROVIDERS, MODELS, perProvider, PROVIDERS, providerOfModel, SERVER_PROVIDERS, type ServerProvider, type FetchedModels, type ModelProvider, type ModelTestResults, type SettingsDto, type UpdateStatusDto, UPDATE_GUIDE_URL } from '@nodstep/shared';
+import { bestModel, DEFAULT_MODELS, MAX_DESCRIPTION_CHARS, MIN_DESCRIPTION_CHARS, isServerProvider, MODEL_PROVIDERS, MODELS, perProvider, PROVIDERS, providerOfModel, SERVER_PROVIDERS, type ServerProvider, type FetchedModels, type ModelProvider, type ModelTestResults, type SettingsDto, type UpdateStatusDto, UPDATE_GUIDE_URL } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
 import { EmailSettingsPage } from './EmailSettingsPage';
@@ -36,6 +36,7 @@ const PAGES = [
   { key: 'email', title: 'Email' },
   { key: 'slack', title: 'Slack' },
   { key: 'files', title: 'Files' },
+  { key: 'workflows', title: 'Workflows' },
   { key: 'general', title: 'Address and time zone' },
   { key: 'updates', title: 'Updates' },
 ] as const;
@@ -128,6 +129,7 @@ export function SettingsPage({ installing = false, onFinished }: { installing?: 
     ),
     slack: <SlackSettingsSection />,
     files: <FileSettingsSection settings={settings} save={save} />,
+    workflows: <CreatorSettingsSection settings={settings} save={save} />,
     general: <GeneralSection settings={settings} save={save} onSaved={onSaved} setUp={setUp} />,
     updates: <UpdateSection settings={settings} save={save} />,
   };
@@ -405,6 +407,47 @@ function FileSettingsSection({ settings, save }: SectionProps) {
           <p className="muted small">
             0 keeps them. Otherwise the contents are removed once the job is finished and the file is older than this. The job still shows each file's name,
             size and where it came from.
+          </p>
+          <Outcome error={error} note={note} />
+          <div className="actions">
+            <button className="primary" disabled={busy}>
+              Save
+            </button>
+          </div>
+        </div>
+      </form>
+    </>
+  );
+}
+
+/* ---------- Workflows ---------- */
+
+/** How much may be written when describing a new workflow or asking for a change to one. */
+function CreatorSettingsSection({ settings, save }: SectionProps) {
+  const [maxChars, setMaxChars] = useState(String(settings.creator.maxDescriptionChars));
+  const { busy, error, note, run } = useAction();
+  return (
+    <>
+      <h2 className="section-title">Writing workflows</h2>
+      <form
+        className="panel"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(async () => void (await save('PUT', '/api/settings/creator', { maxDescriptionChars: Number(maxChars) })));
+        }}
+      >
+        <div className="stack">
+          <p className="muted small">
+            A new workflow is written from a description in plain words, and a change from a few words saying what should be different. A longer one is refused,
+            with a message saying how long it may be.
+          </p>
+          <label>
+            Longest description (characters)
+            <input type="number" min={MIN_DESCRIPTION_CHARS} max={MAX_DESCRIPTION_CHARS} step={1} required value={maxChars} onChange={(e) => setMaxChars(e.target.value)} />
+          </label>
+          <p className="muted small">
+            From {MIN_DESCRIPTION_CHARS.toLocaleString('en')} to {MAX_DESCRIPTION_CHARS.toLocaleString('en')}. A page of text is about 3,000 characters. The whole
+            description is sent to the AI model, so a longer one costs a little more each time a workflow is written or changed.
           </p>
           <Outcome error={error} note={note} />
           <div className="actions">
