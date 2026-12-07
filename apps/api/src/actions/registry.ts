@@ -31,6 +31,8 @@ export interface RegisteredAction {
   connectorId?: string;
   /** For an action of another system: its connector's name, as people know it. */
   connectorName?: string;
+  /** For an action of another system: a system admin said files that came with a request may be sent to it. */
+  takesRequestFiles?: boolean;
   /** A built-in action's own check, made by the gate before the action runs. */
   check?(call: ActionCheckCall): Promise<ActionRefusal | null>;
   call(params: Record<string, unknown>, identity: ActionIdentity, options?: CallOptions): Promise<unknown>;
@@ -68,6 +70,7 @@ async function imported(name?: string): Promise<RegisteredAction[]> {
     fileParams: action.fileParams,
     connectorId: connector.id,
     connectorName: connector.name,
+    takesRequestFiles: connector.takesRequestFiles,
     // The connector acts with the requester's own key where a system admin gave one, otherwise with its
     // shared credentials. Either way the platform's permission checks stand in front of it.
     // The answer may carry files; the gate keeps them once the call is recorded.

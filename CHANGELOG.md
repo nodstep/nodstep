@@ -7,6 +7,15 @@ are called out here.
 
 ## Unreleased
 
+- **Hand a request's files to another system.** A workflow can now give a
+  connector action the files that came with the request, such as an invoice a
+  supplier emailed, by writing `{"type": "received"}` in a file parameter
+  (with `"filename"` or `"index"` for one of them). It is off for every
+  connector until a system admin ticks **Files that came with a request may
+  be sent to this system** on the Connectors page. Each file is checked
+  first, as files from other systems are: only documents, pictures and text
+  are sent. Every such call is written to the audit log as
+  `request_file.sent`. Adds a database column, applied on start.
 - **An empty choice no longer stops a job.** When an AI step leaves an
   optional field empty (`''`) and the action only accepts certain values for
   it, such as a priority of Low, Normal, High or Urgent, the field is now left

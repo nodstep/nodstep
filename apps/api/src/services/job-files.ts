@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { and, asc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { JobFileHandle } from '@nodstep/shared';
+import { jobAttachments } from '../actions/attachments';
 import { zipProblem } from '../actions/zip-check';
 import { audit } from '../audit';
 import { config } from '../config';
@@ -29,6 +30,8 @@ export interface RawFile {
 const MB = 1024 * 1024;
 /** The setting on the Connectors page, as it is labelled there. */
 export const MAY_LEAVE_LABEL = 'Files from this system may go to other systems and to people outside the company';
+/** The setting on the Connectors page for files that came with a request, as it is labelled there. */
+export const REQUEST_FILES_LABEL = 'Files that came with a request may be sent to this system';
 const PDF = 'application/pdf';
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -106,35 +109,37 @@ function cleanName(name: string): string {
 /**
  * What the file really is, from its contents, and a name that ends in the
  * extension of that type. Refuses a type that is not on the list, and a file
- * whose contents are not what the system said they are.
+ * whose contents are not what the system said they are. The same check is
+ * made of a file that is kept and of one that is sent to another system;
+ * `done` says which, for the message.
  */
-export function checkFile(file: RawFile): { filename: string; contentType: string } {
+export function checkFile(file: RawFile, done: 'kept' | 'sent' = 'kept'): { filename: string; contentType: string } {
   const name = cleanName(file.filename);
   const claimed = plainType(file.contentType);
   const said = UNSAID.includes(claimed) ? undefined : claimed;
   const refuse = (why: string): never => {
-    throw new StepError('The file "' + name + '" was not kept, because ' + why + '.');
+    throw new StepError('The file "' + name + '" was not ' + done + ', because ' + why + '.');
   };
 
   let type: string;
   const signed = signatureType(file.content);
-  if (signed === 'old-office') return refuse('it is an old Office file (.doc, .xls or .ppt), which can carry macros. Ask the system for PDF or the newer format (.docx, .xlsx)');
+  if (signed === 'old-office') return refuse('it is an old Office file (.doc, .xls or .ppt), which can carry macros. ' + (done === 'kept' ? 'Ask the system for PDF' : 'Ask for PDF') + ' or the newer format (.docx, .xlsx)');
   if (signed === 'zip') {
     // Word, Excel and PowerPoint files are zip files. Any other zip is an archive, which is not kept.
     const office = said && OFFICE.includes(said) ? said : typeOfExtension(extensionOf(name));
-    if (!office || !OFFICE.includes(office) || (said && said !== office)) return refuse('it is an archive (zip), and only documents, pictures and text are kept');
+    if (!office || !OFFICE.includes(office) || (said && said !== office)) return refuse('it is an archive (zip), and only documents, pictures and text are ' + done);
     const problem = zipProblem(file.content);
     if (problem) return refuse(problem);
     type = office;
   } else if (signed) {
-    if (said && said !== signed) return refuse('the system said it is ' + said + ', but its contents are ' + signed);
+    if (said && said !== signed) return refuse((done === 'kept' ? 'the system said it is ' : 'it was said to be ') + said + ', but its contents are ' + signed);
     type = signed;
   } else if (isText(file.content)) {
     const text = said ?? typeOfExtension(extensionOf(name)) ?? 'text/plain';
-    if (!TEXT.includes(text)) return refuse(said ? 'files of type ' + said + ' are not kept; documents, pictures and text are' : 'its contents do not match its name');
+    if (!TEXT.includes(text)) return refuse(said ? 'files of type ' + said + ' are not ' + done + '; documents, pictures and text are' : 'its contents do not match its name');
     type = text;
   } else {
-    return refuse(said ? 'files of type ' + said + ' are not kept; documents, pictures and text are' : 'its contents are not a document, picture or text');
+    return refuse(said ? 'files of type ' + said + ' are not ' + done + '; documents, pictures and text are' : 'its contents are not a document, picture or text');
   }
 
   // The name must say what the file is, so a mail program opens it as that and nothing else.
@@ -326,22 +331,89 @@ export function canTakeFile(schema: unknown): boolean {
   return type === 'string' || type === 'object';
 }
 
+type OutgoingFile = { filename: string; contentType: string; content: Buffer };
+
 /**
  * The value a file parameter gets when the action is called: for a text
  * parameter the file's contents in base64; for an object parameter
  * { filename, contentType, data } with data in base64; for a list, one of
- * those for each file. The step names the files by id, as for an email.
+ * those for each file.
  */
+function fileValue(files: OutgoingFile[], schema: unknown, tooMany: (count: number) => string): unknown {
+  const one = (file: OutgoingFile, as: string | undefined) =>
+    as === 'string' ? Buffer.from(file.content).toString('base64') : { filename: file.filename, contentType: file.contentType, data: Buffer.from(file.content).toString('base64') };
+  const type = typeOf(schema);
+  if (type === 'array') return files.map((f) => one(f, typeOf((schema as Schema).items)));
+  if (files.length > 1) throw new StepError(tooMany(files.length));
+  return one(files[0]!, type);
+}
+
+/** A file parameter's value from files other systems returned. The step names them by id, as for an email. */
 export async function fileParamValue(jobId: string, value: unknown, schema: unknown, param: string, to: string | null): Promise<unknown> {
   if (value === undefined || value === null) return value;
   const ids = fileIdsOf(value);
   const files = await Promise.all(ids.map((id) => fileForUpload(jobId, id, to)));
-  const one = (file: { filename: string; contentType: string; content: Buffer }, as: string | undefined) =>
-    as === 'string' ? Buffer.from(file.content).toString('base64') : { filename: file.filename, contentType: file.contentType, data: Buffer.from(file.content).toString('base64') };
-  const type = typeOf(schema);
-  if (type === 'array') return files.map((f) => one(f, typeOf((schema as Schema).items)));
-  if (files.length > 1) throw new StepError('"' + param + '" takes one file, and the step gives ' + files.length + '. Name one, such as {{nodes.<step>.output.files.0.id}}.');
-  return one(files[0]!, type);
+  return fileValue(files, schema, (count) => '"' + param + '" takes one file, and the step gives ' + count + '. Name one, such as {{nodes.<step>.output.files.0.id}}.');
+}
+
+/**
+ * How a file parameter names the files that came with the request: all of
+ * them, or one by its name or by its position, counting from 0.
+ */
+export interface RequestFilesSpec {
+  type: 'received';
+  filename?: unknown;
+  index?: unknown;
+}
+
+export const namesRequestFiles = (value: unknown): value is RequestFilesSpec =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) && (value as { type?: unknown }).type === 'received';
+
+/** A file of the request as it is sent to another system: what it really is, and its fingerprint for the audit log. */
+export interface SentRequestFile extends OutgoingFile {
+  size: number;
+  sha256: string;
+}
+
+const given = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
+
+/**
+ * The files of the request a step names, checked as a file from another
+ * system is before it is kept: its type is taken from its contents, only
+ * documents, pictures and text pass, and none is larger than a job may keep.
+ * A request's files are stored as they arrived, and may come from anyone who
+ * can write to a shared mailbox, so the check is made here, before any of
+ * them reaches another system. All or none: one refused file stops the step.
+ */
+export async function requestFilesFor(jobId: string, spec: RequestFilesSpec): Promise<SentRequestFile[]> {
+  const unknown = Object.keys(spec).filter((k) => !['type', 'filename', 'index'].includes(k));
+  if (unknown.length) throw new StepError('The files that came with the request are named as {"type": "received"}, with "filename" or "index" for one of them. Not: ' + unknown.join(', ') + '.');
+  // Only what came with the request itself: the email that started the job, or the files attached in the web UI.
+  const all = await jobAttachments(jobId);
+  let wanted = all;
+  if (given(spec.filename)) wanted = all.filter((f) => f.filename.toLowerCase() === String(spec.filename).toLowerCase());
+  else if (given(spec.index)) {
+    const index = Number(spec.index);
+    wanted = Number.isInteger(index) && index >= 0 && all[index] ? [all[index]] : [];
+  }
+  if (wanted.length === 0) {
+    throw new StepError(all.length ? 'The request came with no such file. It came with: ' + all.map((f) => f.filename).join(', ') + '.' : 'The request came with no files.');
+  }
+  const maxFile = config.FILE_MAX_MB * MB;
+  return wanted.map((f) => {
+    const content = Buffer.from(f.content);
+    if (content.length > maxFile) {
+      throw new StepError(
+        'The file "' + cleanName(f.filename) + '" is ' + (content.length / MB).toFixed(1) + ' MB, more than the ' + config.FILE_MAX_MB + ' MB that may be sent to another system. A system admin can change the limit under Settings.',
+      );
+    }
+    return { ...checkFile({ filename: f.filename, contentType: f.contentType, content }, 'sent'), content, size: content.length, sha256: createHash('sha256').update(content).digest('hex') };
+  });
+}
+
+/** A file parameter's value from files that came with the request. */
+export function requestFilesValue(files: SentRequestFile[], schema: unknown, param: string): unknown {
+  return fileValue(files, schema, (count) => '"' + param + '" takes one file, and the request came with ' + count + '. Name one with "filename" or "index", such as {"type": "received", "index": 0}.');
 }
 
 /**

@@ -671,6 +671,13 @@ export const connectors = pgTable('connectors', {
    */
   filesMayLeave: boolean('files_may_leave').notNull().default(false),
   /**
+   * Files that came with a request (an email's attachments, files attached in
+   * the web UI) may be sent to this system. Off until a system admin turns it
+   * on, so a request's file reaches another system only where someone decided
+   * it may.
+   */
+  takesRequestFiles: boolean('takes_request_files').notNull().default(false),
+  /**
    * Other hosts "Download a file" may fetch from for this system, as a system
    * admin listed them, for example the storage its download links point to.
    * The connector's own host is always allowed and is not listed here.

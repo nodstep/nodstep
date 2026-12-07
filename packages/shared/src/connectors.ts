@@ -104,6 +104,8 @@ export const UpdateConnectorSchema = z
     status: z.enum(['active', 'disabled']).optional(),
     /** Files this system returns may be emailed to people outside the company. */
     filesMayLeave: z.boolean().optional(),
+    /** Files that came with a request may be sent to this system. */
+    takesRequestFiles: z.boolean().optional(),
     /** Replaces the other hosts files may be downloaded from. */
     downloadHosts: z.array(DownloadHostSchema).max(20, 'List at most 20 hosts.').optional(),
     /** What a call does for a requester with no key of their own. */
@@ -193,6 +195,8 @@ export interface ConnectorDto {
   lastError: string | null;
   /** Files this system returns may be emailed to people outside the company. Off until a system admin turns it on. */
   filesMayLeave: boolean;
+  /** Files that came with a request may be sent to this system. Off until a system admin turns it on. */
+  takesRequestFiles: boolean;
   /** Other hosts "Download a file" may fetch from for this system. Its own host is always allowed. */
   downloadHosts: DownloadHost[];
   /** What a call does for a requester with no key of their own: use the shared credentials, or stop the step. */

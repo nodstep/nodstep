@@ -5,6 +5,7 @@ import { actionCatalogue } from '../../actions/gate';
 import { findAction } from '../../actions/registry';
 import { db } from '../../db/client';
 import { approvals } from '../../db/schema';
+import { namesRequestFiles } from '../../services/job-files';
 import { notify, resolveActor } from '../actors';
 import { sampleFor } from '../../model/mock';
 import { addDuration } from '../duration';
@@ -57,7 +58,8 @@ async function nextActions(def: WorkflowDefinition, approvalId: string, context:
   return Promise.all(writes.map(async (node) => {
     const list = node.forEach ? resolveTemplates(node.forEach, context) : undefined;
     // In the order and with the names the action gives its parameters.
-    const properties = (((await findAction(node.action))?.definition.paramSchema as { properties?: Record<string, { title?: string }> } | undefined)?.properties ?? {});
+    const found = await findAction(node.action);
+    const properties = ((found?.definition.paramSchema as { properties?: Record<string, { title?: string }> } | undefined)?.properties ?? {});
     const order = Object.keys(properties);
     const rank = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
     const given = Object.entries((node.params ?? {}) as Record<string, unknown>).sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
@@ -70,6 +72,13 @@ async function nextActions(def: WorkflowDefinition, approvalId: string, context:
       const pending = waiting.map(stepName);
       if (pending.length) return { label, value: null, later: 'Filled in by ' + pending.map((n) => '"' + n + '"').join(', ') + ' after approval' };
       if (paths.some((p) => p === 'item' || p.startsWith('item.'))) return { label, value: null, later: 'Set for each item of the list' };
+      // Files that came with the request, in words: the approver sees which files go to the other system.
+      if (found?.fileParams.includes(key) && namesRequestFiles(template)) {
+        const { filename, index } = resolveTemplates(template, context) as { filename?: unknown; index?: unknown };
+        if (filename) return { label, value: 'The file "' + String(filename) + '" that came with the request' };
+        if (index !== undefined && index !== null && index !== '') return { label, value: 'File ' + (Number(index) + 1) + ' of those that came with the request' };
+        return { label, value: 'The files that came with the request' };
+      }
       return { label, value: shown(template, context) };
     });
     return {
