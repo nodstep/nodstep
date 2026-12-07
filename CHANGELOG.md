@@ -5,7 +5,7 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
-## Unreleased
+## 0.7.0 (2026-12-07)
 
 ### Security
 
@@ -71,6 +71,8 @@ are called out here.
   The guide now says to set `TRUST_PROXY` only where Nodstep cannot be reached
   except through the proxy.
 
+### New and changed
+
 - **Keep a made file with the job.** A new built-in action, **Make a file**
   (`make_file`), makes a spreadsheet, CSV, Word document, calendar invite or
   text file from the job's data and keeps it with the job, so a later step
@@ -116,6 +118,27 @@ are called out here.
   admin can set the limit, from 1,000 to 100,000, under **Settings →
   Workflows** (or with `WORKFLOW_DESCRIPTION_MAX_CHARS`). A description that
   is too long is refused with a message saying how long it may be.
+
+### Upgrading
+
+Version 0.6.0 was not published as a release, so a server on 0.5.0 moves
+straight to this version; the notes for 0.6.0 below apply as well. Two
+database columns are added on start. After upgrading, check the following:
+
+- **Requests by email may ask their sender to confirm them.** This happens
+  when the sender's mail service does not sign the `To` or `Cc` header, the
+  subject and the Message-ID, and the mail server's header shows no
+  `spf=pass` for the sender's domain. To avoid it, host the AI mailbox at
+  another mail service than the people who write to it, and let that mail
+  server check senders. Approvals and questions can always be answered with
+  the link in their email.
+- **A reply that decides an approval must keep the subject of the email it
+  answers.**
+- **After changing an AI server's address, type its key again.**
+- **Changing someone's email address as an admin** makes them choose a new
+  password and link Slack again.
+- **With several companies hosted,** list in `INSIDE_HOSTS` each host inside
+  the server's network that a company may reach.
 
 ## 0.6.0 (2026-12-05)
 
