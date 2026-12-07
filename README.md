@@ -92,8 +92,12 @@ as Ollama on your own computers; a provider bills model usage separately.
 ```bash
 git clone https://github.com/nodstep/nodstep.git
 cd nodstep
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
 docker compose up --build
 ```
+
+The third line gives the database a random password, kept in `.env`. Without
+`openssl`, put any long string of letters and digits there instead.
 
 Once Nodstep is running, the terminal shows:
 

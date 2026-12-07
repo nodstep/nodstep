@@ -279,13 +279,16 @@ triggers reject `UPDATE`, `DELETE` and `TRUNCATE`.
 ```bash
 git clone https://github.com/nodstep/nodstep.git
 cd nodstep
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
 docker compose up --build
 ```
 
+The third line makes the `.env` file with a random
+[database password](#database-password); Compose does not start without one.
 When Nodstep is ready, the terminal shows the address to open and the
 [setup code](#first-run-setup-and-the-setup-code). To use another port, set
-`PORT`, for example `PORT=8080 docker compose up --build`. No `.env` file is
-needed.
+`PORT`, for example `PORT=8080 docker compose up --build`. Nothing else needs
+to be in `.env`.
 
 The Compose file starts four services:
 
@@ -459,9 +462,11 @@ Nodstep can create the first system admin.
   keeps it in the data folder and, once it is ready, writes it to the log with
   the address to open. With `docker compose up`, that is the terminal. Spaces,
   hyphens and letter case do not matter when it is typed.
-- `SETUP_CODE` sets a code of your own instead. `SETUP_CODE=off` asks for no
-  code; use it only where nobody else can reach the server before setup is
-  complete.
+- `SETUP_CODE` sets a code of your own instead, of at least 16 characters
+  not counting spaces and hyphens, as hard to guess as a generated one: the
+  setup page limits attempts per client address, not in total. The server
+  does not start with a shorter one. `SETUP_CODE=off` asks for no code; use
+  it only where nobody else can reach the server before setup is complete.
 - Until **Finish** is pressed, the admin who started setting up, and nobody
   else, can come back to the setup page: with the password they chose, at any
   time, or, having forgotten it, with the setup code and a new password, for
@@ -574,10 +579,26 @@ firewall that lets only the proxy in.
 
 ### Database password
 
-The Compose database password defaults to `nodstep`. Set `POSTGRES_PASSWORD` in
-`.env` before the database is first created; the password is fixed when the
-`pgdata` volume is initialised, so changing it later also requires changing it
-inside PostgreSQL. The database port is not published outside Docker.
+Compose needs `POSTGRES_PASSWORD` in `.env` and does not start without it.
+There is no default password. Use a long random string of letters and digits
+only, for example from `openssl rand -hex 24`: Compose puts it into the
+database address (`DATABASE_URL`), where characters such as `@`, `/` or `:`
+break it. The database port is not published outside Docker.
+
+The password is fixed when the `pgdata` volume is first created. Setting a new
+one in `.env` later does not change it inside PostgreSQL, and Nodstep can then
+no longer connect. To change it on an existing installation, put the new
+password in `.env` and run, from the installation folder:
+
+```bash
+docker compose up -d postgres
+docker compose exec -T postgres sh -c 'psql -U nodstep -d nodstep -c "ALTER USER nodstep PASSWORD '\''$POSTGRES_PASSWORD'\''"'
+docker compose up -d
+```
+
+The first command restarts the database with the new value in its
+environment, the second sets it inside PostgreSQL, and the third restarts
+Nodstep with it.
 
 ### Backups
 
@@ -697,7 +718,7 @@ overrides a variable; a dash means environment only.
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | `postgres://localhost:5432/nodstep_dev` | — | PostgreSQL connection string. Compose builds it from `POSTGRES_PASSWORD`. |
-| `POSTGRES_PASSWORD` | `nodstep` | — | Compose only: the database password. |
+| `POSTGRES_PASSWORD` | none, required | — | Compose only: the database password, letters and digits only. See [Database password](#database-password). |
 | `MAILPIT_PORT` | `8025` | — | Compose only: the mail catcher's port on `127.0.0.1`. |
 
 ### Security and accounts
@@ -705,7 +726,7 @@ overrides a variable; a dash means environment only.
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
 | `CONNECTOR_SECRET_KEY` | generated | — | Key for encrypting stored credentials (at least 16 characters). Unset: a random key is generated at first start and kept as `secret.key` in the data folder. |
-| `SETUP_CODE` | generated | — | The code the setup page asks for (at least 3 characters), or `off`. |
+| `SETUP_CODE` | generated | — | The code the setup page asks for (at least 16 characters, not counting spaces and hyphens), or `off`. |
 | `SESSION_DAYS` | `30` | — | How long a sign-in session lasts. |
 | `LOGIN_LINK_MINUTES` | `15` | — | How long a password-reset link works. |
 | `INVITE_LINK_DAYS` | `7` | — | How long an invitation link works. |
@@ -2034,8 +2055,8 @@ pages.
       every address.
 - [ ] Save the public address under **Admin → Settings → Address and time
       zone**.
-- [ ] Change `POSTGRES_PASSWORD` before first start, and keep the database off
-      public networks.
+- [ ] Give `POSTGRES_PASSWORD` a long random value before first start, and
+      keep the database off public networks.
 - [ ] Complete setup promptly; never use `SETUP_CODE=off` on a reachable
       server.
 - [ ] Back up the database and the `nodstep-data` volume (or

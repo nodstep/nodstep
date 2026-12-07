@@ -5,6 +5,26 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## Unreleased
+
+### Security
+
+- **The database no longer has a default password.** Docker Compose now
+  needs `POSTGRES_PASSWORD` in `.env` and does not start without it. A new
+  installation makes a random one with one extra line, shown in the README.
+  Before, the database password was `nodstep` unless it was changed.
+  **When upgrading:** if your `.env` already sets `POSTGRES_PASSWORD`, nothing
+  changes. If it does not, your database still has the password `nodstep`.
+  Put a new random password in `.env` and set it inside PostgreSQL as the
+  technical guide describes under "Database password". Or, to upgrade first
+  and change it later, put `POSTGRES_PASSWORD=nodstep` in `.env`.
+- **A setup code of your own must be as long as a generated one.** The setup
+  page limits attempts per client address, so a short `SETUP_CODE` could be
+  guessed from many addresses. It now needs at least 16 characters, not
+  counting spaces and hyphens. **When upgrading:** the server does not start
+  with a shorter `SETUP_CODE`. Make it longer or, once setup is finished,
+  remove it: it is not used after that.
+
 ## 0.7.0 (2026-12-07)
 
 ### Security
