@@ -84,7 +84,13 @@ const configuredKey = (provider: ModelProvider): string | undefined => config[PR
 const configuredAddress = (provider: ModelProvider): string | undefined =>
   isServerProvider(provider) ? config[PROVIDERS[provider].server.setting] || undefined : undefined;
 
-const sameAddress = (a: string | undefined, b: string | undefined): boolean => (a ?? '').replace(/\/+$/, '') === (b ?? '').replace(/\/+$/, '');
+/** An address without the slashes at its end. Cut off one by one: a pattern would try each run of slashes again. */
+const withoutEndSlashes = (address: string | undefined): string => {
+  let end = address?.length ?? 0;
+  while (end > 0 && address![end - 1] === '/') end--;
+  return (address ?? '').slice(0, end);
+};
+const sameAddress = (a: string | undefined, b: string | undefined): boolean => withoutEndSlashes(a) === withoutEndSlashes(b);
 /** A server's address and key as whoever runs the server gave them, in the environment or the tenants file. */
 const environmentAddress = (p: ServerProvider): string | undefined => environmentSetting(PROVIDERS[p].server.setting) || undefined;
 const environmentKey = (p: ModelProvider): string | undefined => environmentSetting(PROVIDERS[p].keySetting) || undefined;
