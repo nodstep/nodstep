@@ -1276,6 +1276,29 @@ spreadsheet, the document counts as the job's own data, as the body of the
 email does, and goes where the email goes. Only `.docx` is made; a file name
 ending in `.pdf` is refused.
 
+### Keeping a made file with the job
+
+A file described in `attachments` exists only in that message. To give a made
+file to another system, such as a quotation filed in the ERP, make it first
+with **Make a file** (`make_file`). Its parameters are one made entry of
+`attachments`: a spreadsheet, a document, a calendar invite or a text file.
+
+```json
+{ "id": "quote", "type": "action", "name": "Make the quotation", "action": "make_file",
+  "params": { "type": "document", "filename": "quotation.docx", "title": "Quotation", "content": [] } }
+```
+
+The step's output has `files`, a list of one handle. A later step passes
+`{{nodes.quote.output.files.0.id}}` to a connector's file parameter, or
+attaches it with `{"type": "file", "file": …}`.
+
+| Rule | Behaviour |
+| --- | --- |
+| What it can hold | Only what the step's parameters say, as text and numbers. `received` and `file` are refused, so a file from the request or from another system cannot be turned into a made file. |
+| Where it may go | It counts as the job's own data, as a step's other parameters and the body of an email do. The per-connector **Files from this system may go…** setting does not apply: the file comes from no system. |
+| Checks and limits | The same type check, `FILE_MAX_MB`, `JOB_FILES_MAX_MB` and removal after `JOB_FILES_KEEP_DAYS` as any file of a job. Keeping it is written to the audit log as `job_file.kept` with source `made`. |
+| Who sees it | The job page lists it under **Made by this job**, and an approver sees it among the files of the job before deciding. An AI step with `includeFiles` reads it. |
+
 ### Files from connected systems
 
 Every job has its own file store. Files arrive from the request, from
@@ -1592,6 +1615,7 @@ parameters and examples, is on the **Actions** page.
 | `tell_people` | Tell people | read | Tells people inside the company something, named as actors (group, user, requester, manager). Nodstep chooses the channel: the requester hears back the way they asked; others in Slack if linked, otherwise email. Same attachments as email. |
 | `send_email` | Email people outside the company | write | Emails anyone, including people outside the company. Needs an approval and `OUTSIDE_EMAIL=on`; connector files go outside only where that connector allows it. |
 | `download_file` | Download a file | read | Downloads a file from a link another system gave and keeps it with the job. Only from the named connector's allowed hosts; the connector must be named literally, not through a template. |
+| `make_file` | Make a file | read | Makes a spreadsheet, CSV, Word document, calendar invite or text file from the job's data and keeps it with the job, so a later step can give it to another system. |
 | `search_job_history` | Look up earlier jobs | read | Finds earlier jobs that mention a phrase (at least 2 characters; 1 to 20 results, default 5), within what the requester may see. |
 | `read_attachment` | Read a Word document or text file | read | Returns the text of an attached `.docx`, plain text, CSV, JSON or HTML file. |
 | `spreadsheet_to_text` | Read a spreadsheet | read | Converts an attached `.xlsx` or `.csv` file to CSV text, one block per sheet. |

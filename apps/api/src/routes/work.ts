@@ -126,6 +126,7 @@ async function jobFiles(jobId: string): Promise<JobFileDto[]> {
       size: jobFilesTable.size,
       createdAt: jobFilesTable.createdAt,
       origin: jobFilesTable.origin,
+      source: jobFilesTable.source,
       mayLeave: connectors.filesMayLeave,
       removedAt: jobFilesTable.contentRemovedAt,
     })
@@ -135,7 +136,13 @@ async function jobFiles(jobId: string): Promise<JobFileDto[]> {
     .orderBy(asc(jobFilesTable.createdAt));
   return [
     ...uploaded.map((f) => ({ ...f, from: 'request' as const, createdAt: f.createdAt.toISOString() })),
-    ...fromSystems.map(({ removedAt, ...f }) => ({ ...f, from: 'system' as const, mayLeave: f.mayLeave === true, ...(removedAt ? { removed: true } : {}), createdAt: f.createdAt.toISOString() })),
+    ...fromSystems.map(({ removedAt, source, origin, ...f }) => ({
+      ...f,
+      // A file the job made holds its own data: it has no system, and goes where the job's messages go.
+      ...(source === 'made' ? { from: 'made' as const, mayLeave: true } : { from: 'system' as const, origin, mayLeave: f.mayLeave === true }),
+      ...(removedAt ? { removed: true } : {}),
+      createdAt: f.createdAt.toISOString(),
+    })),
     ...mailed.map(({ direction, subject, ...f }) => ({
       ...f,
       from: direction === 'inbound' ? ('request' as const) : ('sent' as const),

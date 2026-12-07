@@ -17,6 +17,7 @@ import { db, pool } from '../src/db/client';
 import { messageAttachments, messages } from '../src/db/schema';
 import { Engine } from '../src/engine/engine';
 import { MockAdapter } from '../src/model';
+import { filesKeptInside } from '../src/services/job-files';
 import { deliverEvent } from '../src/services/jobs';
 import { runMaintenance } from '../src/services/maintenance';
 import { Client, company, resetDb } from './helpers';
@@ -445,6 +446,61 @@ describe('using the files that came with a reply', () => {
     expect(uploads).toEqual([{ document: receipt.toString('base64') }]);
     const sent = ((await admin.get('/api/audit-log')).body as AuditEntryDto[]).find((e) => e.action === 'request_file.sent')!;
     expect(sent.detail).toMatchObject({ action: 'erp.store_base64', files: [{ filename: 'receipt.pdf' }] });
+  });
+});
+
+describe('keeping a file the job made', () => {
+  const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const make = (params: object, id = 'make') => ({ id, type: 'action', name: 'Make the quotation', action: 'make_file', params });
+  const quotation = { type: 'document', filename: 'quotation', title: 'Quotation for {{trigger.text}}', content: [{ rows: [{ item: 'Cups', qty: 2 }] }] };
+
+  it('keeps it with the job, and hands it to any system, as the job\'s own data', async () => {
+    await addErp();
+    await admin.call('PATCH', '/api/actions/' + (await actionId('erp.store_base64')), { fileParams: ['document'] });
+    const store = { id: 'store', type: 'action', name: 'Store', action: 'erp.store_base64', params: { document: '{{nodes.make.output.files.0.id}}' } };
+    const done = await run([make(quotation), store]);
+    expect(done.status, done.error ?? '').toBe('completed');
+
+    // The step gives a handle, never the contents; the system gets the file itself.
+    const made = done.steps.find((s) => s.nodeId === 'make')!.output as { files: { id: string; filename: string; contentType: string; size: number }[] };
+    expect(made.files).toEqual([{ id: expect.any(String), filename: 'quotation.docx', contentType: DOCX, size: expect.any(Number) }]);
+    const sent = Buffer.from((uploads[0] as { document: string }).document, 'base64');
+    expect(sent.subarray(0, 2).toString()).toBe('PK');
+    expect(sent.length).toBe(made.files[0]!.size);
+
+    // On the job page it is listed as made by the job, and may go where the job's messages go.
+    expect(done.files.filter((f) => f.from !== 'request')).toMatchObject([{ id: made.files[0]!.id, from: 'made', filename: 'quotation.docx', mayLeave: true }]);
+    expect(await filesKeptInside(done.id, [{ type: 'file', file: made.files[0]!.id }])).toBeNull();
+    const kept = ((await admin.get('/api/audit-log')).body as AuditEntryDto[]).find((e) => e.action === 'job_file.kept')!;
+    expect(kept.detail).toMatchObject({ node: 'make', source: 'made', files: [{ filename: 'quotation.docx', contentType: DOCX }] });
+  });
+
+  it('makes each kind of file, checked like any other file of a job', async () => {
+    const rows = [{ item: 'Cups', qty: 2 }];
+    const done = await run([
+      make({ type: 'spreadsheet', filename: 'order.xlsx', rows }, 'xlsx'),
+      make({ type: 'spreadsheet', filename: 'order.csv', rows }, 'csv'),
+      make({ type: 'calendar', title: 'Delivery', start: '2026-12-10' }, 'ics'),
+      make({ type: 'text', filename: 'note.txt', text: 'Deliver to gate 2.' }, 'txt'),
+    ]);
+    expect(done.status, done.error ?? '').toBe('completed');
+    expect(done.files.filter((f) => f.from === 'made').map((f) => [f.filename, f.contentType])).toEqual([
+      ['order.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+      ['order.csv', 'text/csv'],
+      ['invite.ics', 'text/calendar'],
+      ['note.txt', 'text/plain'],
+    ]);
+  });
+
+  it('makes a file only from the job\'s data, never from a file that already exists', async () => {
+    await addErp();
+    // A file from a system that may not leave it cannot be turned into a made file, which may.
+    for (const params of [{ type: 'file', file: '{{nodes.labels.output.files.0.id}}' }, { type: 'received' }, { type: 'document', title: 'x', file: '{{nodes.labels.output.files.0.id}}' }]) {
+      const refused = await run([labels, make(params)]);
+      expect(refused.status).toBe('failed');
+      expect(refused.error).toMatch(/Invalid parameters for make_file/);
+      expect(refused.files.some((f) => f.from === 'made')).toBe(false);
+    }
   });
 });
 

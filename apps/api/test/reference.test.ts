@@ -842,8 +842,9 @@ describe('the reference workflows in use', () => {
   it('together use every built-in action, and attachments read by the AI', () => {
     const nodes = EXAMPLE_KEYS.flatMap((k) => file(k + '.json').definition.nodes as { type: string; action?: string; includeAttachments?: boolean }[]);
     const used = new Set(nodes.filter((n) => n.type === 'action').map((n) => n.action));
-    // "Download a file" always names a connector, and the examples work before any connector is set up.
-    const needsConnector = ['download_file'];
+    // "Download a file" always names a connector, and "Make a file" is for handing a file to one;
+    // the examples work before any connector is set up.
+    const needsConnector = ['download_file', 'make_file'];
     expect([...used].sort()).toEqual(builtinConnector.listActions().map((t) => t.name).filter((n) => !needsConnector.includes(n)).sort());
     expect(nodes.some((n) => n.includeAttachments)).toBe(true);
   });
