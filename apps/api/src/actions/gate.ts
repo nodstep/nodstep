@@ -134,7 +134,12 @@ export async function callAction(given: GateCall): Promise<GateResult> {
     }
     // Files that came with the request. That a step sends them is fixed when the workflow is approved,
     // never filled in while it runs: only which of them may come from an earlier step.
-    if (!namesRequestFiles(written[param])) {
+    // Nor is which reply: the wait step is named in the workflow as written.
+    const writtenSpec = written[param];
+    if (namesRequestFiles(writtenSpec) && (writtenSpec.reply ?? null) !== ((sent[param] as { reply?: unknown }).reply ?? null)) {
+      await deny(call, '"' + param + '" of ' + action.name + ' names the reply whose files it sends through an earlier step. Write the id of the wait step itself, such as {"type": "received", "reply": "wait_for_receipt"}, so the person approving the workflow sees it.', { param });
+    }
+    if (!namesRequestFiles(writtenSpec)) {
       await deny(call, '"' + param + '" of ' + action.name + ' would get the files that came with the request, but the workflow does not say so as written. Write {"type": "received"} in the step itself, so the person approving the workflow sees it.', { param });
     }
     // And they reach another system only where a system admin said they may.

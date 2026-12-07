@@ -192,7 +192,7 @@ function Connector({ connector, onChange }: { connector: ConnectorDto; onChange:
           label="Files that came with a request may be sent to this system"
         >
           <p className="muted small">
-            A request can come with files: an email's attachments, or files attached in Nodstep. Tick this only if a workflow may hand them to this system, for
+            A request can come with files: an email's attachments, or files attached in Nodstep. So can the requester's reply when a workflow waits for one. Tick this only if a workflow may hand them to this system, for
             example to file an invoice a supplier sent. Each file is checked first: only documents, pictures and text are sent. Leave it off for a system
             outside the company that should not get what people send in.
           </p>

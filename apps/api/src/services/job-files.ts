@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { and, asc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { JobFileHandle } from '@nodstep/shared';
-import { jobAttachments } from '../actions/attachments';
+import { jobAttachments, replyAttachmentsOf } from '../actions/attachments';
 import { zipProblem } from '../actions/zip-check';
 import { audit } from '../audit';
 import { config } from '../config';
@@ -358,12 +358,14 @@ export async function fileParamValue(jobId: string, value: unknown, schema: unkn
 
 /**
  * How a file parameter names the files that came with the request: all of
- * them, or one by its name or by its position, counting from 0.
+ * them, or one by its name or by its position, counting from 0. With "reply",
+ * the id of a wait step, the files that came with the reply it received.
  */
 export interface RequestFilesSpec {
   type: 'received';
   filename?: unknown;
   index?: unknown;
+  reply?: unknown;
 }
 
 export const namesRequestFiles = (value: unknown): value is RequestFilesSpec =>
@@ -386,10 +388,12 @@ const given = (v: unknown): boolean => v !== undefined && v !== null && v !== ''
  * them reaches another system. All or none: one refused file stops the step.
  */
 export async function requestFilesFor(jobId: string, spec: RequestFilesSpec): Promise<SentRequestFile[]> {
-  const unknown = Object.keys(spec).filter((k) => !['type', 'filename', 'index'].includes(k));
-  if (unknown.length) throw new StepError('The files that came with the request are named as {"type": "received"}, with "filename" or "index" for one of them. Not: ' + unknown.join(', ') + '.');
-  // Only what came with the request itself: the email that started the job, or the files attached in the web UI.
-  const all = await jobAttachments(jobId);
+  const unknown = Object.keys(spec).filter((k) => !['type', 'filename', 'index', 'reply'].includes(k));
+  if (unknown.length) throw new StepError('The files that came with the request are named as {"type": "received"}, with "filename" or "index" for one of them, and "reply" for those of a reply. Not: ' + unknown.join(', ') + '.');
+  // Only what came with the request itself (the email that started the job, or the files attached in the
+  // web UI), or with the requester's reply to the wait step named.
+  const from = given(spec.reply) ? 'reply' : 'request';
+  const all = given(spec.reply) ? await replyAttachmentsOf(jobId, spec.reply) : await jobAttachments(jobId);
   let wanted = all;
   if (given(spec.filename)) wanted = all.filter((f) => f.filename.toLowerCase() === String(spec.filename).toLowerCase());
   else if (given(spec.index)) {
@@ -397,7 +401,7 @@ export async function requestFilesFor(jobId: string, spec: RequestFilesSpec): Pr
     wanted = Number.isInteger(index) && index >= 0 && all[index] ? [all[index]] : [];
   }
   if (wanted.length === 0) {
-    throw new StepError(all.length ? 'The request came with no such file. It came with: ' + all.map((f) => f.filename).join(', ') + '.' : 'The request came with no files.');
+    throw new StepError(all.length ? 'The ' + from + ' came with no such file. It came with: ' + all.map((f) => f.filename).join(', ') + '.' : 'The ' + from + ' came with no files.');
   }
   const maxFile = config.FILE_MAX_MB * MB;
   return wanted.map((f) => {

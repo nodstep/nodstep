@@ -255,6 +255,7 @@ export function stepDetails(node: WorkflowNode, names: ExplainNames): StepDetail
       for (const [key, v] of Object.entries(node.input)) add('Given: ' + words(key), describeValue(v, names));
       if (node.includeAttachments) add('Files', 'The files attached to the request are given to the AI too.');
       if (node.includeFiles) add('Files from other systems', 'The files earlier steps got from other systems are given to the AI too.');
+      if (node.includeReplyFiles?.length) add('Files of a reply', 'The files that came with the reply to ' + node.includeReplyFiles.map((id) => '"' + id + '"').join(', ') + ' are given to the AI too.');
       add('Must answer with', fieldNames(node.outputSchema));
       add('Model', node.model && (tierOf(node.model) ? 'Tier ' + tierOf(node.model) + ', as set under Settings' : node.model));
       break;
