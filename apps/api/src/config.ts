@@ -70,7 +70,13 @@ if (!process.env.CONNECTOR_SECRET_KEY?.trim() && process.env.NODE_ENV !== 'test'
 /** The length of a generated setup code without its hyphens, and the least a code of one's own may have. */
 export const MIN_SETUP_CODE_CHARS = 16;
 
-const emptyToUndefined =(v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
+// A key someone chose is turned into the encryption key in one step, so a short or memorable
+// one could be guessed by whoever holds a copy of the database. The key made above cannot.
+if (process.env.NODE_ENV !== 'test' && process.env.CONNECTOR_SECRET_KEY && process.env.CONNECTOR_SECRET_KEY.trim().length < 32) {
+  console.warn('CONNECTOR_SECRET_KEY is shorter than 32 characters. Use a long random one, such as the output of "openssl rand -hex 32". Changing it means entering stored passwords and keys again.');
+}
+
+const emptyToUndefined = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
 const optional = <T extends z.ZodTypeAny>(schema: T) => z.preprocess(emptyToUndefined, schema.optional());
 
 /** Each AI provider's API key, such as ANTHROPIC_API_KEY. The providers are listed in packages/shared/src/providers.ts. */

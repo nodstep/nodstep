@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { actingAsApproverOf, fieldName, nextEdge, readableDate, readsAsAmount, resolveTemplates, templatePaths, writesAfterApproval, type ActsAsYouDto, type Actor, type ApprovalNode, type NextActionDto, type WorkflowDefinition } from '@nodstep/shared';
 import { actionNames } from '../../actions/builtin';
 import { actionCatalogue } from '../../actions/gate';
@@ -198,7 +198,13 @@ export const approvalRunner: NodeRunner<ApprovalNode> = {
 
     // Timed out: follow the timeout branch, or hand over to someone else.
     if (nextEdge(def, node.id, 'timeout')) {
-      await db.update(approvals).set({ decision: 'timed_out', decidedAt: new Date() }).where(eq(approvals.stepRunId, step.id));
+      // Only while nobody has decided: a decision made a moment ago stands, and is not written over.
+      const timedOut = await db
+        .update(approvals)
+        .set({ decision: 'timed_out', decidedAt: new Date() })
+        .where(and(eq(approvals.stepRunId, step.id), isNull(approvals.decision)))
+        .returning({ id: approvals.id });
+      if (!timedOut.length) return { kind: 'waiting', input, wakeAt: null };
       return { kind: 'completed', output: { decision: 'timed_out', value: null }, outcome: 'timeout' };
     }
     if (node.escalateTo) {
@@ -206,7 +212,7 @@ export const approvalRunner: NodeRunner<ApprovalNode> = {
       await db
         .update(approvals)
         .set({ approverUserId: next.userId, approverRoleId: next.roleId })
-        .where(eq(approvals.stepRunId, step.id));
+        .where(and(eq(approvals.stepRunId, step.id), isNull(approvals.decision)));
       await notify(job, next.people, { kind: 'approval', item: approval!.id, input, why: { passedFrom: current.label } });
       return { kind: 'waiting', input: { ...input, approver: node.escalateTo, approverLabel: next.label, timeoutAt: null }, wakeAt: null };
     }

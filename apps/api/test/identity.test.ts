@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AuditEntryDto, InvitationLinkDto, RoleDto, UserDto } from '@nodstep/shared';
-import { buildApp, proxyTrust } from '../src/app';
+import { buildApp, fromOwnPage, proxyTrust } from '../src/app';
 import { ACCOUNT_TRIES, PASSWORD_TRIES } from '../src/routes/auth';
 import { setSettingOverrides } from '../src/config';
 import { db, pool } from '../src/db/client';
@@ -529,5 +529,37 @@ describe('audit log', () => {
     await expect(db.execute(sql`truncate audit_log`)).rejects.toThrow();
     const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(auditLog);
     expect(row?.n).toBeGreaterThan(0);
+  });
+});
+
+describe('links and pages of its own', () => {
+  it('ends every other link once a password is set', async () => {
+    const { admin, roles } = await setUpAdmin();
+    const mei = await invite(admin, 'mei@acme.test', [roles.staff!]);
+    const first = lastLinkToken('mei@acme.test');
+    expect((await admin.post(`/api/users/${mei.id}/invitation-link`)).status).toBe(200);
+    const second = ((await admin.post(`/api/users/${mei.id}/invitation-link`)).body as InvitationLinkDto).link.split('token=')[1]!;
+    const anon = new Client(app);
+    expect((await anon.post('/api/auth/verify', { token: second, password: 'test-password-123' })).status).toBe(200);
+    // The older link, still in a mailbox somewhere, cannot set the password again.
+    expect((await new Client(app).post('/api/auth/verify/check', { token: first })).status).toBe(400);
+    expect((await new Client(app).post('/api/auth/verify', { token: first, password: 'another-password-456' })).status).toBe(400);
+  });
+
+  it('does not take a page loaded over plain http as its own where it is served over https', () => {
+    const request = (origin: string, protocol = 'http', host = 'nodstep.acme.test') => ({ headers: { origin }, host, protocol }) as never;
+    setSettingOverrides({ APP_URL: 'https://nodstep.acme.test' });
+    try {
+      expect(fromOwnPage(request('https://nodstep.acme.test'))).toBe(true);
+      expect(fromOwnPage(request('http://nodstep.acme.test'))).toBe(false);
+      expect(fromOwnPage(request('https://evil.test'))).toBe(false);
+      // Reached at another name, over https as the proxy reports it.
+      expect(fromOwnPage(request('http://other.acme.test', 'https', 'other.acme.test'))).toBe(false);
+      expect(fromOwnPage(request('https://other.acme.test', 'https', 'other.acme.test'))).toBe(true);
+    } finally {
+      setSettingOverrides({});
+    }
+    // Served over plain http, as on a test machine: its own http page is its own.
+    expect(fromOwnPage(request('http://localhost:3000', 'http', 'localhost:3000'))).toBe(true);
   });
 });

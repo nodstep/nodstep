@@ -315,8 +315,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       throw new HttpError(400, 'This link is invalid or has expired. On the sign-in page, choose "Forgot your password?" to get a new one.');
     }
     await db.update(users).set({ passwordHash }).where(eq(users.id, user.id));
-    // A new password ends every other session, as changing it while signed in does.
+    // A new password ends every other session, as changing it while signed in does. It also
+    // ends every other link sent to this person: an older invitation or reset link, still in
+    // a mailbox somewhere, must not set the password again.
     await db.delete(sessions).where(eq(sessions.userId, user.id));
+    await db.update(loginTokens).set({ usedAt: new Date() }).where(and(eq(loginTokens.userId, user.id), isNull(loginTokens.usedAt)));
     const sessionToken = await createSession(db, user.id, 'link');
     await audit(db, { actor: user, action: 'auth.password_chosen', object: `user:${user.id}` });
     setSessionCookie(reply, sessionToken);
@@ -334,6 +337,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     await db.update(users).set({ passwordHash: await hashPassword(body.password) }).where(eq(users.id, auth.user.id));
     // Signed in elsewhere with the old password? Those sessions end.
     await db.delete(sessions).where(and(eq(sessions.userId, auth.user.id), sql`${sessions.id} <> ${auth.sessionId}`));
+    // So do links sent earlier to set a password.
+    await db.update(loginTokens).set({ usedAt: new Date() }).where(and(eq(loginTokens.userId, auth.user.id), isNull(loginTokens.usedAt)));
     await audit(db, { actor: auth.user, action: 'auth.password_changed', object: `user:${auth.user.id}` });
     return { ok: true };
   });

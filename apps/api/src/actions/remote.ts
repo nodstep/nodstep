@@ -100,6 +100,39 @@ function dispositionName(header: string | null): string {
 }
 
 /** A response body read up to a limit, so a huge answer is stopped early instead of filling memory. Null when it is larger. */
+/** Whether a value, read as a path, has a "." or ".." part, plain or percent-encoded. */
+function hasDotSegment(value: string): boolean {
+  let plain = value;
+  try {
+    plain = decodeURIComponent(value);
+  } catch {
+    // Not percent-encoding: read it as it is.
+  }
+  return [value, plain].some((v) => v.split(/[/\\]/).some((part) => /^(\.|%2e){1,2}$/i.test(part.trim())));
+}
+
+/**
+ * The start of an answer as text. No more than the limit is read: a system that answers with
+ * gigabytes must not fill the worker's memory before the answer is cut.
+ */
+async function readTextUpTo(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(Buffer.from(value));
+    size += value.length;
+    if (size >= maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      break;
+    }
+  }
+  return Buffer.concat(chunks).subarray(0, maxBytes).toString('utf8');
+}
+
 async function readUpTo(response: Response, limit: number): Promise<Buffer | null> {
   const declared = Number(response.headers.get('content-length'));
   if (declared > limit) {
@@ -303,7 +336,8 @@ function httpConnector(settings: unknown, secrets: ConnectorSecrets | null, remo
         if (rest[key] === undefined || rest[key] === null) throw new StepError('The parameter "' + key + '" is needed for the address.');
         const raw = String(rest[key]);
         // "." and ".." move the address up a level even when encoded (%2e%2e), so they are refused.
-        if (!raw.trim() || /^(\.|%2e){1,2}$/i.test(raw.trim())) throw new StepError('The parameter "' + key + '" is not a valid part of an address: "' + raw + '".');
+        // So does a value with such a part inside it ("../x", "a/../b"): it is sent encoded, but some systems decode it.
+        if (!raw.trim() || /^(\.|%2e){1,2}$/i.test(raw.trim()) || hasDotSegment(raw)) throw new StepError('The parameter "' + key + '" is not a valid part of an address: "' + raw + '".');
         const value = encodeURIComponent(raw);
         delete rest[key];
         return value;
@@ -349,7 +383,8 @@ function httpConnector(settings: unknown, secrets: ConnectorSecrets | null, remo
         if (content.length) return withFiles({}, [{ filename: name, contentType: type, content }]);
         return {};
       }
-      const text = (await response.text()).slice(0, MAX_RESPONSE_CHARS);
+      // A character is at most four bytes.
+      const text = (await readTextUpTo(response, MAX_RESPONSE_CHARS * 4)).slice(0, MAX_RESPONSE_CHARS);
       if (!response.ok) {
         if (remote.keyOf !== undefined && (response.status === 401 || response.status === 403)) throw ownKeyRefused(baseUrl, remote, response.status);
         const message = 'The system answered ' + response.status + (text ? ': ' + text.slice(0, 300) : '');

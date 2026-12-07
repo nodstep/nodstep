@@ -319,6 +319,17 @@ export class Gateway {
     return sent?.to.some((a) => a.toLowerCase() === auth.user.email) ? item : null;
   }
 
+  /** Whether a job concerns this person: they asked for it, Nodstep has written to them about it, or they are a system admin. */
+  private async concerns(job: JobRow, auth: AuthContext): Promise<boolean> {
+    if (job.requesterUserId === auth.user.id || auth.permissions.system.admin) return true;
+    const [sent] = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.jobId, job.id), eq(messages.direction, 'outbound'), sql`${messages.to} @> ${JSON.stringify([auth.user.email])}::jsonb`))
+      .limit(1);
+    return Boolean(sent);
+  }
+
   private async jobReply(job: JobRow, email: InboundEmail, message: MessageRow, auth: AuthContext): Promise<InboundResult> {
     await db.update(messages).set({ jobId: job.id }).where(eq(messages.id, message.id));
     // With an item, a reply to this email answers that item, as a reply to the request does.
@@ -339,6 +350,18 @@ export class Gateway {
         .filter(({ escalation }) => isActor(auth, { userId: escalation.assignedTo, roleId: escalation.assignedRoleId }))
         .map(({ escalation }) => ({ id: escalation.id, title: escalation.question })),
     ];
+    // A job number is easy to guess. Only someone the job concerns may add to it: the person who
+    // asked for it, someone it waits for or Nodstep has written to about it, or a system admin.
+    if (!mine.length && !(await this.concerns(job, auth))) {
+      await db.update(messages).set({ jobId: null }).where(eq(messages.id, message.id));
+      await sendPlatformMail({
+        to: [auth.user.email],
+        subject: 'Your email was not added to the job',
+        text: 'Your email names a job that you did not ask for and that has not been sent to you, so it was not added to it and nothing has changed. To ask for something new, write to the AI without the job number in the subject.',
+        inReplyTo: email.messageId,
+      });
+      return { disposition: 'not_a_job', reason: 'The email names a job that does not concern its sender, so it was not added to it.' };
+    }
     if (mine.length && !mine.some((item) => item.id === answered)) {
       const lines = [
         answered
