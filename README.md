@@ -71,6 +71,30 @@ arrives in a shared mailbox.
 | **Change a process safely** | Every change is a new version, tested before it replaces the one in use. |
 | **Review what happened** | Job timelines, received email and an append-only audit log show who did what. |
 
+## Rules
+
+Rules say how the company works. System admins manage them on the **Rules**
+page. A rule can apply to the whole company, one workflow, one step or, for
+limits and checks, one action wherever it is used.
+There are four kinds:
+
+- **Guidance** in plain language, such as *"Reply to customers in the language
+  they wrote in"*. The AI is given it at every step in scope.
+- **Limits and values**, such as an automatic approval limit of 1,000.
+  Workflows read them instead of repeating the number in each one.
+- **Checks**, which code runs before an action, such as *"No payment above
+  5,000"*. A failed check stops the action, whatever the AI decided.
+- **Permission to run without approval**, which lets one action that changes
+  data run on its own in one workflow.
+
+Rules also grow from everyday work. When the AI is unsure and asks a person,
+it drafts a general rule from the answer; the rule takes effect only once a
+system admin approves it. Every change makes a new version, and each job
+records which rules it applied.
+
+See [Rules in the technical guide](docs/technical-guide.md#rules) for the
+details.
+
 ## Typical processes
 
 Nodstep suits recurring work with a clear request, clear rules and a clear

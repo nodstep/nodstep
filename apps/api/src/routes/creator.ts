@@ -27,7 +27,7 @@ import { actionNames, BUILTIN_ACTION_GUIDE, builtinConnector } from '../actions/
 import { allActions } from '../actions/registry';
 import { startTestRun } from '../services/jobs';
 import { decodeFiles, WITH_FILES } from '../services/request-files';
-import { activateDraft, createDraftWorkflow, deleteWorkflow, discardDraft, latestDraft, retireWorkflow, reuseWorkflow, saveDraft } from '../services/workflows';
+import { activateDraft, createDraftWorkflow, deleteWorkflow, discardDraft, latestDraft, renameWorkflow, retireWorkflow, reuseWorkflow, saveDraft } from '../services/workflows';
 import { requireWorkflowAdmin } from '../services/workflow-access';
 import { mayView } from './work';
 
@@ -45,6 +45,17 @@ function described(min: number, tooShort: string) {
     .min(min, tooShort)
     .max(max, 'Keep it to ' + max.toLocaleString('en') + ' characters or fewer. A system admin can change this limit under Settings, Workflows.');
 }
+/**
+ * A workflow's name. It is shown in emails, Slack messages and the audit log,
+ * so it may not hold line breaks, other control characters or marks that
+ * reverse the direction of the text, which could disguise it there.
+ */
+const WorkflowName = z
+  .string()
+  .trim()
+  .min(1, 'Give the workflow a name.')
+  .max(120, 'Use at most 120 characters for the name.')
+  .refine((name) => !/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(name), 'Use only ordinary characters in the name: no line breaks, tabs or text-direction marks.');
 const Edit = z.object({ definition: z.unknown(), note: z.string().trim().min(3, 'Say in a few words what you changed.').max(500) });
 
 /**
@@ -265,6 +276,14 @@ export async function creatorRoutes(app: FastifyInstance): Promise<void> {
     const { id, versionId } = VersionParams.parse(req.params);
     const auth = await requireWork(req, id);
     return { version: await activateDraft(auth.user, id, versionId) };
+  });
+
+  /** Rename a workflow. Its versions, jobs, triggers, rules and who may use it stay as they are. */
+  app.patch('/api/workflows/:id', async (req) => {
+    const { id } = IdParam.parse(req.params);
+    const auth = await requireWork(req, id);
+    const { name } = z.object({ name: WorkflowName }).strict().parse(req.body);
+    return renameWorkflow(auth.user, id, name);
   });
 
   /** Take a workflow out of use. Its history stays; nobody can start it until it is put back into use. Its triggers are paused. */

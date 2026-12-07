@@ -156,6 +156,9 @@ export function WorkflowPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [deleteError, setDeleteError] = useState('');
+  // The new name while it is being typed; null when the name is not being changed.
+  const [newName, setNewName] = useState<string | null>(null);
+  const [renameError, setRenameError] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -261,6 +264,20 @@ export function WorkflowPage() {
       setBusy('');
     }
   };
+  const rename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy('rename');
+    setRenameError('');
+    try {
+      await api('PATCH', '/api/workflows/' + id, { name: newName });
+      setNewName(null);
+      await load();
+    } catch (err) {
+      setRenameError(errorMessage(err));
+    } finally {
+      setBusy('');
+    }
+  };
   const reuse = () =>
     void run('reuse', async () => {
       await api('POST', '/api/workflows/' + id + '/reuse');
@@ -284,7 +301,41 @@ export function WorkflowPage() {
       <p className="eyebrow">
         <Link to="/workflows">Workflows</Link>
       </p>
-      <h1>{workflow.name}</h1>
+      {newName === null ? (
+        <div className="row">
+          <h1>{workflow.name}</h1>
+          <button disabled={busy !== ''} onClick={() => setNewName(workflow.name)}>
+            Rename
+          </button>
+        </div>
+      ) : (
+        <form className="panel" onSubmit={(e) => void rename(e)}>
+          <label>
+            Name
+            <input value={newName} maxLength={120} autoFocus required onChange={(e) => setNewName(e.target.value)} />
+          </label>
+          <p className="muted">
+            Only the name changes: its versions, jobs, triggers, rules and who may use it stay as they are. A workflow file loaded later
+            under the old name adds a new workflow rather than a version of this one.
+          </p>
+          {renameError && <p className="error">{renameError}</p>}
+          <div className="actions">
+            <button className="primary" type="submit" disabled={busy !== '' || !newName.trim() || newName.trim() === workflow.name}>
+              {busy === 'rename' ? 'Saving…' : 'Save name'}
+            </button>
+            <button
+              type="button"
+              disabled={busy !== ''}
+              onClick={() => {
+                setNewName(null);
+                setRenameError('');
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
       <p className="muted">{workflow.description}</p>
       {error && <p className="error">{error}</p>}
 

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, like, ne, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, like, ne, or, sql } from 'drizzle-orm';
 import { actorGroups, idListAllows, mergePermissions, roleLabel, parseWorkflowFile, validateWorkflow, WorkflowInvalidError, type WorkflowAccess, type WorkflowDefinition } from '@nodstep/shared';
 import { audit, type Actor } from '../audit';
 import { db, type Tx } from '../db/client';
@@ -34,6 +34,14 @@ export async function missingActors(definition: WorkflowDefinition): Promise<str
       return actorGroups(actor).filter((name) => !known.has(name)).map((name) => 'Node "' + node.id + '": the group "' + name + '" does not exist.');
     }),
   );
+}
+
+/**
+ * Serialise everything that gives a workflow its name, so two requests
+ * cannot each give a different workflow the same one.
+ */
+async function lockWorkflowNames(tx: Tx): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(727002)`);
 }
 
 async function nextVersion(tx: Tx, workflowId: string): Promise<number> {
@@ -84,6 +92,7 @@ export async function saveWorkflow(
   if (missing.length) throw new WorkflowInvalidError(missing);
 
   return db.transaction(async (tx) => {
+    await lockWorkflowNames(tx);
     const [existing] = await tx
       .select()
       .from(workflows)
@@ -124,6 +133,7 @@ export interface NewWorkflow {
 export async function createDraftWorkflow(input: NewWorkflow): Promise<{ workflowId: string; versionId: string }> {
   return db.transaction(async (tx) => {
     // A new workflow must not take the name of an existing one.
+    await lockWorkflowNames(tx);
     let name = input.name;
     const taken = (await tx.select({ name: workflows.name }).from(workflows).where(eq(workflows.kind, 'template'))).map((w) => w.name);
     for (let n = 2; taken.includes(name); n++) name = input.name + ' ' + n;
@@ -176,6 +186,29 @@ export async function discardDraft(actor: Actor | null, workflowId: string, vers
     if (!version || version.status !== 'draft') throw new HttpError(409, 'This version is not a draft.');
     await tx.update(workflowVersions).set({ status: 'discarded' }).where(eq(workflowVersions.id, versionId));
     await audit(tx, { actor, action: 'workflow.draft_discarded', object: 'workflow:' + workflowId, detail: { version: version.version } });
+  });
+}
+
+/**
+ * Give a workflow a new name. Everything else refers to it by its id, so its
+ * versions, jobs, triggers, rules and group permissions stay as they are.
+ * Two workflows may not have names that differ only in case: people would
+ * not tell them apart.
+ */
+export async function renameWorkflow(actor: Actor, workflowId: string, name: string): Promise<{ name: string }> {
+  return db.transaction(async (tx) => {
+    await lockWorkflowNames(tx);
+    const [workflow] = await tx.select().from(workflows).where(and(eq(workflows.id, workflowId), eq(workflows.kind, 'template'))).for('update');
+    if (!workflow) throw new HttpError(404, 'Workflow not found.');
+    if (workflow.name === name) return { name };
+    const [clash] = await tx
+      .select({ name: workflows.name })
+      .from(workflows)
+      .where(and(eq(workflows.kind, 'template'), ne(workflows.id, workflowId), sql`lower(${workflows.name}) = lower(${name})`));
+    if (clash) throw new HttpError(409, 'Another workflow is already called "' + clash.name + '". Choose a different name.');
+    await tx.update(workflows).set({ name }).where(eq(workflows.id, workflowId));
+    await audit(tx, { actor, action: 'workflow.renamed', object: 'workflow:' + workflowId, detail: { workflow: workflow.name, newName: name } });
+    return { name };
   });
 }
 
