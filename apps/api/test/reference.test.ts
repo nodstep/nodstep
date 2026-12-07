@@ -9,6 +9,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, eq, sql } from 'drizzle-orm';
 import writeXlsxFile from 'write-excel-file/node';
 import readXlsxFile from 'read-excel-file/node';
+import mammoth from 'mammoth';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AuditEntryDto, InboxItemDto, JobDto, JobSummaryDto, RoleDto, RuleDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
@@ -19,6 +20,8 @@ import { Gateway } from '../src/gateway/inbound';
 import { testMail, testOutbox } from '../src/mailer';
 import { MockAdapter, type CompleteRequest } from '../src/model';
 import { saveWorkflow } from '../src/services/workflows';
+import { checkFile } from '../src/services/job-files';
+import { zipProblem } from '../src/actions/zip-check';
 import { builtinConnector, withoutEmptyLines } from '../src/actions/builtin';
 import type { BuiltinActionDto } from '@nodstep/shared';
 import { setSettingOverrides } from '../src/config';
@@ -1204,6 +1207,49 @@ describe('files attached to email', () => {
       "select array_agg(a.filename order by a.filename) as names from message_attachments a join messages m on m.id = a.message_id where m.direction = 'outbound' and m.subject like '%Files'",
     )).rows as { names: string[] }[];
     expect(stored!.names).toEqual(['list.csv', 'list.xlsx', 'note.txt', 'quote.pdf']);
+  });
+
+  it('makes a Word document from the job\'s data, with every value as plain text', async () => {
+    const { state, mail } = await attach([
+      {
+        type: 'document',
+        filename: 'quotation',
+        title: 'Quotation <b>Q-7</b>',
+        content: [
+          { fields: [{ label: 'Customer', value: 'Wong & Sons 黃氏' }, { label: 'Date', value: '2026-12-07' }] },
+          { heading: 'Items' },
+          { rows: [{ item: 'Cups, large', qty: 2 }, { item: '</w:t></w:r></w:p><w:p>', qty: 3 }], columns: [{ field: 'item', title: 'Item' }, { field: 'qty', title: 'Quantity' }] },
+          { text: 'Prices are valid for 30 days.\nAsk us anything.\n\nThank you.\u0007\u001b' },
+        ],
+      },
+      { type: 'document', filename: 'letter.docx', title: 'Dear Mei', text: 'Your leave is approved.' },
+    ]);
+    expect(state.status).toBe('completed');
+    const [quotation, letter] = mail!.attachments!;
+    expect(quotation!.filename).toBe('quotation.docx');
+    expect(quotation!.contentType).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+
+    // It is a file Nodstep itself accepts from another system, and reads as a Word document.
+    expect(zipProblem(quotation!.content)).toBeNull();
+    expect(checkFile({ filename: 'quotation.docx', contentType: quotation!.contentType, content: quotation!.content })).toMatchObject({ contentType: quotation!.contentType });
+    const read = (await mammoth.extractRawText({ buffer: quotation!.content })).value;
+    for (const part of ['Quotation <b>Q-7</b>', 'Customer', 'Wong & Sons 黃氏', 'Items', 'Quantity', 'Cups, large', '</w:t></w:r></w:p><w:p>', 'Prices are valid for 30 days.', 'Thank you.']) expect(read).toContain(part);
+    // Text that looks like markup stays text, and characters a document cannot hold are left out.
+    const html = (await mammoth.convertToHtml({ buffer: quotation!.content })).value;
+    expect(html).toContain('Quotation &lt;b&gt;Q-7&lt;/b&gt;');
+    expect(html).toContain('<h1>Items</h1>');
+    expect(html).not.toMatch(/\u0007|\u001b/);
+
+    expect((await mammoth.extractRawText({ buffer: letter!.content })).value.trim()).toBe('Dear Mei\n\nYour leave is approved.');
+  });
+
+  it('refuses a document that is not a Word document or has nothing in it', async () => {
+    const pdf = await attach([{ type: 'document', filename: 'quote.pdf', title: 'Quote' }]);
+    expect(pdf.state).toMatchObject({ status: 'failed', error: 'A document attachment is a Word document: give it a file name ending in .docx, not "quote.pdf".' });
+    const empty = await attach([{ type: 'document', filename: 'quote.docx' }]);
+    expect(empty.state.error).toBe('A document attachment needs a "title", "text" or "content".');
+    const odd = await attach([{ type: 'document', title: 'Quote', content: [{ picture: 'x' }] }]);
+    expect(odd.state.error).toBe('Each part of a document needs "heading", "text", "fields" or "rows".');
   });
 
   it('stops the step with a plain message when a file cannot be made', async () => {

@@ -1,7 +1,8 @@
 /**
  * Files an email step attaches: files that came with the request, files
  * another system returned to an earlier step, and files made from the job's
- * data (a spreadsheet from rows, a calendar invite, a text file). Each is
+ * data (a spreadsheet from rows, a Word document, a calendar invite, a text
+ * file). Each is
  * described in the step's parameters; this builds them.
  */
 import { randomUUID } from 'node:crypto';
@@ -10,6 +11,7 @@ import { config } from '../config';
 import { StepError } from '../engine/types';
 import { fileIdsOf, filesOfThisJob } from '../services/job-files';
 import { jobAttachments, replyAttachmentsOf } from './attachments';
+import { DOCX, wordDocument, type DocumentBlock } from './document';
 
 export interface MailFile {
   filename: string;
@@ -29,7 +31,7 @@ const safeName = (name: string) => name.replace(/[\\/:*?"<>|\r\n]+/g, '-').trim(
 export const attachmentParamSchema = {
   type: 'object',
   properties: {
-    type: { enum: ['received', 'file', 'spreadsheet', 'calendar', 'text'] },
+    type: { enum: ['received', 'file', 'spreadsheet', 'document', 'calendar', 'text'] },
     filename: { type: 'string' },
     // received: the id of a wait step, for the files of the reply it received
     reply: { type: 'string' },
@@ -39,6 +41,8 @@ export const attachmentParamSchema = {
     rows: { type: 'array' },
     columns: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, title: { type: 'string' } }, required: ['field'] } },
     sheet: { type: 'string' },
+    // document: its parts in order, each a heading, text, fields or a table ("title" and "text" are below)
+    content: { type: 'array', items: { type: 'object' }, maxItems: 200 },
     // calendar
     title: { type: 'string' },
     start: { type: 'string' },
@@ -76,6 +80,9 @@ export async function buildAttachments(specs: unknown, jobId: string): Promise<M
       case 'spreadsheet':
         files.push(await spreadsheet(spec));
         break;
+      case 'document':
+        files.push(document(spec));
+        break;
       case 'calendar':
         files.push(calendar(spec));
         break;
@@ -84,7 +91,7 @@ export async function buildAttachments(specs: unknown, jobId: string): Promise<M
         files.push({ filename: safeName(text(spec.filename)), contentType: 'text/plain; charset=utf-8', content: Buffer.from(text(spec.text)) });
         break;
       default:
-        throw new StepError('Unknown kind of attachment "' + text(spec.type) + '". Use received, file, spreadsheet, calendar or text.');
+        throw new StepError('Unknown kind of attachment "' + text(spec.type) + '". Use received, file, spreadsheet, document, calendar or text.');
     }
   }
   const total = files.reduce((n, f) => n + f.content.length, 0);
@@ -106,11 +113,10 @@ async function receivedFiles(jobId: string, filename: unknown, reply: unknown): 
   return wanted.map((a) => ({ filename: a.filename, contentType: a.contentType, content: Buffer.from(a.content) }));
 }
 
-/** A spreadsheet from a list of rows: .xlsx, or .csv when the file name says so. */
-async function spreadsheet(spec: Record<string, unknown>): Promise<MailFile> {
-  const filename = safeName(text(spec.filename) || 'rows.xlsx');
+/** The rows of a table: with a row of titles when the rows are objects, as they are when they are lists. */
+function tableOf(spec: Record<string, unknown>, what: string): { table: unknown[][]; header: boolean } {
   const rows = spec.rows;
-  if (!Array.isArray(rows)) throw new StepError('A spreadsheet attachment needs "rows": a list, for example {{nodes.read.output.items}}.');
+  if (!Array.isArray(rows)) throw new StepError(what + ' needs "rows": a list, for example {{nodes.read.output.items}}.');
   const columns = Array.isArray(spec.columns)
     ? (spec.columns as { field: string; title?: string }[])
     : rows[0] && typeof rows[0] === 'object' && !Array.isArray(rows[0])
@@ -123,6 +129,13 @@ async function spreadsheet(spec: Record<string, unknown>): Promise<MailFile> {
   const table: unknown[][] = columns
     ? [columns.map((c) => c.title ?? c.field), ...rows.map((r) => columns.map((c) => (r as Record<string, unknown>)?.[c.field] ?? null))]
     : rows.map((r) => (Array.isArray(r) ? r : [r]));
+  return { table, header: !!columns };
+}
+
+/** A spreadsheet from a list of rows: .xlsx, or .csv when the file name says so. */
+async function spreadsheet(spec: Record<string, unknown>): Promise<MailFile> {
+  const filename = safeName(text(spec.filename) || 'rows.xlsx');
+  const { table, header } = tableOf(spec, 'A spreadsheet attachment');
 
   if (/\.csv$/i.test(filename)) {
     const cell = (v: unknown) => {
@@ -136,11 +149,42 @@ async function spreadsheet(spec: Record<string, unknown>): Promise<MailFile> {
   }
   const data = table.map((r, i) =>
     r.map((v) =>
-      typeof v === 'number' ? { value: v } : { value: text(v), ...(columns && i === 0 ? { fontWeight: 'bold' as const } : {}) },
+      typeof v === 'number' ? { value: v } : { value: text(v), ...(header && i === 0 ? { fontWeight: 'bold' as const } : {}) },
     ),
   );
   const content = await writeXlsxFile(data, { sheet: (text(spec.sheet) || 'Sheet1').slice(0, 31) }).toBuffer();
   return { filename: /\.xlsx$/i.test(filename) ? filename : filename + '.xlsx', contentType: XLSX, content };
+}
+
+/* ---------- Word documents (.docx) ---------- */
+
+/**
+ * A Word document from the job's data: a title, then its parts in order.
+ * Each part is a heading, text, a list of labelled fields, or a table of rows.
+ */
+function document(spec: Record<string, unknown>): MailFile {
+  const name = safeName(text(spec.filename) || 'document.docx');
+  if (/\.(pdf|doc|odt|rtf)$/i.test(name)) throw new StepError('A document attachment is a Word document: give it a file name ending in .docx, not "' + name + '".');
+  const parts = spec.content === undefined || spec.content === null ? [] : spec.content;
+  if (!Array.isArray(parts)) throw new StepError('The "content" of a document attachment must be a list of its parts.');
+  const blocks: DocumentBlock[] = [];
+  for (const part of parts as Record<string, unknown>[]) {
+    if (!part || typeof part !== 'object' || Array.isArray(part)) throw new StepError('Each part of a document is an object with "heading", "text", "fields" or "rows".');
+    if (part.heading !== undefined) blocks.push({ kind: 'heading', text: text(part.heading) });
+    else if (part.text !== undefined) blocks.push({ kind: 'text', text: text(part.text) });
+    else if (part.fields !== undefined) {
+      if (!Array.isArray(part.fields)) throw new StepError('The "fields" of a document must be a list of {"label": …, "value": …}.');
+      blocks.push({ kind: 'fields', fields: (part.fields as Record<string, unknown>[]).map((f) => ({ label: text(f?.label), value: text(f?.value) })) });
+    } else if (part.rows !== undefined) {
+      const { table, header } = tableOf(part, 'A table of a document');
+      if (table.length) blocks.push({ kind: 'table', rows: table, header });
+    } else throw new StepError('Each part of a document needs "heading", "text", "fields" or "rows".');
+  }
+  // Without "content": a document of its title and text alone.
+  if (!parts.length && spec.text !== undefined && spec.text !== null) blocks.push({ kind: 'text', text: text(spec.text) });
+  const title = text(spec.title);
+  if (!title.trim() && !blocks.length) throw new StepError('A document attachment needs a "title", "text" or "content".');
+  return { filename: /\.docx$/i.test(name) ? name : name + '.docx', contentType: DOCX, content: wordDocument(title, blocks) };
 }
 
 /* ---------- Calendar invites (.ics) ---------- */

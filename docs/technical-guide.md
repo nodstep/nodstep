@@ -1239,12 +1239,49 @@ in the job's thread cannot be reached this way. A reply in Slack carries no
 files. When a workflow is saved, `includeReplyFiles` is refused unless each
 id is a wait step for a reply that comes before the AI step.
 
+### Documents made from a job's data
+
+A message can carry a Word document (`.docx`) made from the job's data, such
+as a quotation, a letter or a confirmation. It is one more kind of entry in
+`attachments`:
+
+```json
+{
+  "type": "document",
+  "filename": "quotation.docx",
+  "title": "Quotation",
+  "content": [
+    { "fields": [{ "label": "Customer", "value": "{{nodes.read.output.customer}}" }] },
+    { "heading": "Items" },
+    { "rows": "{{nodes.read.output.items}}", "columns": [{ "field": "item", "title": "Item" }, { "field": "qty", "title": "Quantity" }] },
+    { "text": "Prices are valid for 30 days." }
+  ]
+}
+```
+
+| Part | What it makes |
+| --- | --- |
+| `{"heading": …}` | A heading. |
+| `{"text": …}` | Paragraphs. An empty line starts a new one. |
+| `{"fields": [{"label": …, "value": …}]}` | A list of labelled values. |
+| `{"rows": …, "columns": …}` | A table, with `columns` as in a spreadsheet attachment. |
+
+For a short letter, `"text"` in place of `"content"` is enough.
+
+Nodstep writes the file itself, part by part. It does not fill in a template
+or turn HTML into a document, and it adds no software to the server. Every
+value is put in as plain text, so nothing a requester, an outside sender or an
+AI step wrote can become a link, a field, a picture or a macro. Like a made
+spreadsheet, the document counts as the job's own data, as the body of the
+email does, and goes where the email goes. Only `.docx` is made; a file name
+ending in `.pdf` is refused.
+
 ### Files from connected systems
 
 Every job has its own file store. Files arrive from the request, from
 connector answers (MCP resource and image blocks; HTTP file responses), from
-**Download a file**, or are made by Nodstep (spreadsheets, calendar invites,
-text). Steps pass files by handle (`id`, `filename`, `contentType`, `size`);
+**Download a file**, or are made by Nodstep (spreadsheets, Word documents,
+calendar invites, text). Steps pass files by handle (`id`, `filename`, `contentType`, `size`);
 file contents never enter job context, step results or prompts as raw bytes.
 
 | Control | Behaviour |
@@ -1551,7 +1588,7 @@ parameters and examples, is on the **Actions** page.
 
 | Action | Title | Class | Purpose |
 | --- | --- | --- | --- |
-| `notify_internal` | Email people inside the company | read | Emails users and company addresses from the AI mailbox. Refuses any outside address. Attachments: request files, job files, spreadsheets, calendar invites, text files. |
+| `notify_internal` | Email people inside the company | read | Emails users and company addresses from the AI mailbox. Refuses any outside address. Attachments: request files, job files, spreadsheets, Word documents, calendar invites, text files. |
 | `tell_people` | Tell people | read | Tells people inside the company something, named as actors (group, user, requester, manager). Nodstep chooses the channel: the requester hears back the way they asked; others in Slack if linked, otherwise email. Same attachments as email. |
 | `send_email` | Email people outside the company | write | Emails anyone, including people outside the company. Needs an approval and `OUTSIDE_EMAIL=on`; connector files go outside only where that connector allows it. |
 | `download_file` | Download a file | read | Downloads a file from a link another system gave and keeps it with the job. Only from the named connector's allowed hosts; the connector must be named literally, not through a template. |
