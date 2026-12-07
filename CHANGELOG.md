@@ -5,7 +5,7 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
-## Unreleased
+## 0.7.1 (2026-12-07)
 
 ### Security
 
