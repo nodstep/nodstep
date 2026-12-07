@@ -90,6 +90,7 @@ const EVENTS: Record<string, string> = {
   'workflow.draft_discarded': 'Discarded a workflow draft',
   'workflow.drafted': 'The AI drafted a workflow',
   'workflow.edited': 'Edited a workflow',
+  'workflow.renamed': 'Renamed a workflow',
   'workflow.retired': 'Retired a workflow',
   'workflow.reused': 'Put a workflow back into use',
   'workflow.template_proposed': 'The AI proposed a workflow from earlier jobs',
