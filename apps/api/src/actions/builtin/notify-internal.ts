@@ -6,7 +6,7 @@ export const notifyInternal: BuiltinAction = {
   definition: {
     name: 'notify_internal',
     description:
-      'Email people inside the company, for example the requester or the accounts address. Refuses any outside address. Can attach files: those that came with the request, files another system returned to an earlier step (such as a PDF), a spreadsheet made from a list, a calendar invite (.ics) or a text file.',
+      'Email people inside the company, for example the requester or the accounts address. Refuses any outside address. Can attach files: those that came with the request, files another system returned to an earlier step (such as a PDF), a spreadsheet made from a list, a Word document made from the data of the job (such as a quotation or a letter), a calendar invite (.ics) or a text file.',
     paramSchema: emailParams,
     class: 'read',
     repeatable: false,

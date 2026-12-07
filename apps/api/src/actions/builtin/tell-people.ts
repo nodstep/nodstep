@@ -92,7 +92,7 @@ export const tellPeopleAction: BuiltinAction = {
       },
       { name: 'subject', required: true, about: 'A short heading: the email subject, or the first line in Slack. The job number is added in front.' },
       { name: 'message', required: true, about: 'What to say.' },
-      { name: 'attachments', required: false, about: 'Files, as for "Email people inside the company": the request\'s files, files from other systems such as a label PDF, spreadsheets, calendar invites, text.' },
+      { name: 'attachments', required: false, about: 'Files, as for "Email people inside the company": the request\'s files, files from other systems such as a label PDF, spreadsheets, Word documents, calendar invites, text.' },
     ],
     returns: [
       { name: 'told', about: 'Each person told, and how: "slack" or "email".' },

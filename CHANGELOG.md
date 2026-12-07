@@ -7,6 +7,13 @@ are called out here.
 
 ## Unreleased
 
+- **Make a Word document.** A message can now carry a Word document made
+  from the job's data, such as a quotation, a letter or a confirmation:
+  `{"type": "document", "filename": "quotation.docx", "title": …,
+  "content": […]}` in `attachments`, with headings, text, labelled fields and
+  tables. Nodstep writes the file itself and puts every value in as plain
+  text; no template, no HTML, and nothing new installed on the server. PDF is
+  not made.
 - **Use the files that come with a reply.** When a workflow waits for the
   requester's reply, the files in that reply can now be used: an AI step
   reads them with `"includeReplyFiles": ["<wait step id>"]`, and a message,
