@@ -77,21 +77,11 @@ export async function buildAttachments(specs: unknown, jobId: string): Promise<M
         }
         break;
       }
-      case 'spreadsheet':
-        files.push(await spreadsheet(spec));
-        break;
-      case 'document':
-        files.push(document(spec));
-        break;
-      case 'calendar':
-        files.push(calendar(spec));
-        break;
-      case 'text':
-        if (!spec.filename) throw new StepError('A text attachment needs a file name.');
-        files.push({ filename: safeName(text(spec.filename)), contentType: 'text/plain; charset=utf-8', content: Buffer.from(text(spec.text)) });
-        break;
-      default:
-        throw new StepError('Unknown kind of attachment "' + text(spec.type) + '". Use received, file, spreadsheet, document, calendar or text.');
+      default: {
+        const made = await madeFile(spec);
+        if (!made) throw new StepError('Unknown kind of attachment "' + text(spec.type) + '". Use received, file, ' + MADE_KINDS.slice(0, -1).join(', ') + ' or ' + MADE_KINDS.at(-1) + '.');
+        files.push(made);
+      }
     }
   }
   const total = files.reduce((n, f) => n + f.content.length, 0);
@@ -99,6 +89,26 @@ export async function buildAttachments(specs: unknown, jobId: string): Promise<M
     throw new StepError('The attachments add up to ' + Math.round(total / 1024 / 1024) + ' MB, more than an email can carry (15 MB).');
   }
   return files;
+}
+
+/** The kinds of file Nodstep makes from the job's data. */
+export const MADE_KINDS = ['spreadsheet', 'document', 'calendar', 'text'];
+
+/** A file made from the job's data, or null when the description is of another kind. */
+export async function madeFile(spec: Record<string, unknown>): Promise<MailFile | null> {
+  switch (spec.type) {
+    case 'spreadsheet':
+      return spreadsheet(spec);
+    case 'document':
+      return document(spec);
+    case 'calendar':
+      return calendar(spec);
+    case 'text':
+      if (!spec.filename) throw new StepError('A text attachment needs a file name.');
+      return { filename: safeName(text(spec.filename)), contentType: 'text/plain; charset=utf-8', content: Buffer.from(text(spec.text)) };
+    default:
+      return null;
+  }
 }
 
 /** Files that came with the request, or with the reply a wait step received: all of them, or the one named. */

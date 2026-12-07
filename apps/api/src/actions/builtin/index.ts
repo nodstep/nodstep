@@ -5,6 +5,7 @@
 import { StepError } from '../../engine/types';
 import type { Connector } from '../connector';
 import { downloadFileAction } from './download-file';
+import { makeFileAction } from './make-file';
 import { notifyInternal } from './notify-internal';
 import { readAttachmentAction } from './read-attachment';
 import { searchJobHistoryAction } from './search-job-history';
@@ -22,6 +23,7 @@ export const BUILTIN_ACTIONS: BuiltinAction[] = [
   tellPeopleAction,
   sendEmail,
   downloadFileAction,
+  makeFileAction,
   searchJobHistoryAction,
   readAttachmentAction,
   spreadsheetToTextAction,

@@ -264,7 +264,7 @@ function Item({ item, onDone, highlight }: { item: InboxItemDto; onDone: (what?:
                   {f.filename}
                 </a>{' '}
                 <span className="muted small">
-                  ({fileSize(f.size)}, {f.origin ? 'from ' + f.origin + (f.mayLeave ? '' : '; may not be emailed outside the company') : 'sent with the request'})
+                  ({fileSize(f.size)}, {f.origin ? 'from ' + f.origin + (f.mayLeave ? '' : '; may not be emailed outside the company') : f.from === 'made' ? 'made by this job' : 'sent with the request'})
                 </span>
               </li>
             ))}

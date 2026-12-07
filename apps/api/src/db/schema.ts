@@ -459,11 +459,11 @@ export const jobFiles = pgTable(
       .references(() => jobs.id, { onDelete: 'cascade' }),
     /** The step that got the file. */
     nodeId: text('node_id').notNull(),
-    /** Where it came from: returned by a connector action, or downloaded from a link. */
-    source: text('source').$type<'connector' | 'download'>().notNull(),
+    /** Where it came from: returned by a connector action, downloaded from a link, or made by Nodstep from the job's data. */
+    source: text('source').$type<'connector' | 'download' | 'made'>().notNull(),
     /** The action that returned it, for example "erp.labels_pdf", or the host it was downloaded from. */
     origin: text('origin').notNull(),
-    /** The system it came from. Its "files may be sent outside" setting decides where the file may go. */
+    /** The system it came from. Its "files may be sent outside" setting decides where the file may go. None for a file Nodstep made. */
     connectorId: uuid('connector_id').references(() => connectors.id, { onDelete: 'set null' }),
     filename: text('filename').notNull(),
     /** The type its contents were checked to be, not merely the type the system claimed. */

@@ -149,13 +149,13 @@ export function checkFile(file: RawFile, done: 'kept' | 'sent' = 'kept'): { file
 }
 
 /**
- * Check and keep files a connector action returned, and give back their
- * handles. All or none: a file that fails its check stops the step, so a
+ * Check and keep files a connector action returned, or ones Nodstep made
+ * from the job's data, and give back their handles. All or none: a file that fails its check stops the step, so a
  * workflow never carries on with half of what it was given.
  */
 export async function keepFiles(
   files: RawFile[],
-  owner: { jobId: string; nodeId: string; source?: 'connector' | 'download'; origin: string; connectorId: string; requester: { id: string; email: string } },
+  owner: { jobId: string; nodeId: string; source?: 'connector' | 'download' | 'made'; origin: string; connectorId: string | null; requester: { id: string; email: string } },
 ): Promise<JobFileHandle[]> {
   if (files.length === 0) return [];
   const maxFile = config.FILE_MAX_MB * MB;
@@ -254,7 +254,8 @@ export async function filesOfThisJob(jobId: string, ids: string[]) {
   const removed = rows.filter((r) => r.file.contentRemovedAt);
   if (removed.length) throw new StepError(removedMessage(removed.map((r) => r.file.filename)));
   // A file whose system was deleted may not leave: nobody can say any more that it may.
-  return rows.map((r) => ({ ...r.file, mayLeave: r.mayLeave === true, connector: r.connector }));
+  // A file Nodstep made holds only the job's own data, as the body of an email does, so it goes where the email goes.
+  return rows.map((r) => ({ ...r.file, mayLeave: r.file.source === 'made' || r.mayLeave === true, connector: r.connector }));
 }
 
 /** The ids of the job files an email step attaches. */
@@ -299,7 +300,8 @@ const removedMessage = (names: string[]): string =>
 /**
  * A file another system returned to this job, by id, for an upload to the
  * system `to`. It goes back to its own system freely; to another one only
- * when a system admin said its system's files may leave it.
+ * when a system admin said its system's files may leave it. A file Nodstep
+ * made holds the job's own data, which a step's other parameters carry too.
  */
 async function fileForUpload(jobId: string, id: string, to: string | null): Promise<{ filename: string; contentType: string; content: Buffer }> {
   const [row] = await db
@@ -309,7 +311,7 @@ async function fileForUpload(jobId: string, id: string, to: string | null): Prom
     .where(and(eq(jobFiles.jobId, jobId), eq(jobFiles.id, id)));
   if (!row) throw new StepError('This job has no file with the id ' + id + '. Use the id an earlier step of this job gave, such as {{nodes.labels.output.files.0.id}}.');
   if (row.file.contentRemovedAt) throw new StepError(removedMessage([row.file.filename]));
-  if (row.file.connectorId !== to && row.mayLeave !== true) {
+  if (row.file.source !== 'made' && row.file.connectorId !== to && row.mayLeave !== true) {
     throw new StepError(
       'Files from ' + (row.connector ?? 'a system that has since been removed') + ' may not go to another system: ' + row.file.filename + '. ' +
         'A system admin can allow it on the Connectors page ("' + MAY_LEAVE_LABEL + '").',

@@ -7,6 +7,12 @@ are called out here.
 
 ## Unreleased
 
+- **Keep a made file with the job.** A new built-in action, **Make a file**
+  (`make_file`), makes a spreadsheet, CSV, Word document, calendar invite or
+  text file from the job's data and keeps it with the job, so a later step
+  can give it to another system, for example a quotation filed in the ERP.
+  It holds only the job's own data and cannot be made from a file that
+  already exists. The job page lists it under **Made by this job**.
 - **Make a Word document.** A message can now carry a Word document made
   from the job's data, such as a quotation, a letter or a confirmation:
   `{"type": "document", "filename": "quotation.docx", "title": …,

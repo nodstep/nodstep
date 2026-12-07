@@ -163,10 +163,11 @@ export function JobPage() {
         <FileList title="Files sent with the request" files={job.files.filter((f) => f.from === 'request')} jobId={job.id} />
       </section>
 
-      {job.files.some((f) => f.from === 'sent' || f.from === 'system') && (
+      {job.files.some((f) => f.from !== 'request') && (
         <section className="panel">
           <h2>Files from this job</h2>
           <FileList title="From other systems" files={job.files.filter((f) => f.from === 'system')} jobId={job.id} />
+          <FileList title="Made by this job" files={job.files.filter((f) => f.from === 'made')} jobId={job.id} />
           {job.files.some((f) => f.from === 'sent') && (
             <>
               <h3>Sent with emails</h3>

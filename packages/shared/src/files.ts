@@ -34,21 +34,21 @@ export interface JobFileHandle {
   size: number;
 }
 
-/** A file of a job, for the job page: sent with the request, got from another system, or attached to an email the job sent. */
+/** A file of a job, for the job page: sent with the request, got from another system, made by a step, or attached to an email the job sent. */
 export interface JobFileDto {
   id: string;
   filename: string;
   contentType: string;
   size: number;
-  /** "request": came with the request (web or email). "system": another system returned it to a step. "sent": attached to an email the job sent. */
-  from: 'request' | 'system' | 'sent';
+  /** "request": came with the request (web or email). "system": another system returned it to a step. "made": a step made it from the job's data. "sent": attached to an email the job sent. */
+  from: 'request' | 'system' | 'made' | 'sent';
   /** For a sent file: the subject of the email it went out with. */
   subject?: string;
   /** For a file from a system: the action that returned it, for example "erp.labels_pdf". */
   origin?: string;
   /** For a file from a system: whether it may be emailed to people outside the company. */
   mayLeave?: boolean;
-  /** For a file from a system: its contents were removed after the days a system admin set. */
+  /** For a file from a system or made by a step: its contents were removed after the days a system admin set. */
   removed?: boolean;
   createdAt: string;
 }
