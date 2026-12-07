@@ -225,6 +225,7 @@ const CHANGE_WORDS: Record<string, string> = {
   outputSchema: 'what the AI gives back',
   includeAttachments: 'whether the AI reads attachments',
   includeFiles: 'whether the AI reads files from other systems',
+  includeReplyFiles: 'which replies\' files the AI reads',
   params: 'what the action is given',
   action: 'the action',
   actAs: 'who it acts as',

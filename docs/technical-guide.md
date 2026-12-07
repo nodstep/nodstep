@@ -1215,8 +1215,29 @@ email's attachments, or files attached in the web UI), written as
   the action, the step, the system, and each file's name, type, size and
   SHA-256 fingerprint. Never the contents.
 
-Only the files of the request that started the job can be named, never those
-of another job or of a later reply.
+Only this job's files can be named, never those of another job. With
+`"reply": "<id of a wait step>"`, the files are those that came with the
+requester's reply to that wait step; the wait step's id must also be written
+in the step itself.
+
+### Files in a reply
+
+When a job waits for the requester's reply (a wait step with
+`"event": "reply"`), the reply's files are kept with the job. A step uses
+them only by naming the wait step that received the reply:
+
+| Use | How |
+| --- | --- |
+| An AI step reads them | `"includeReplyFiles": ["<wait step id>"]`. `includeAttachments` still covers only the request, so a workflow reads no more than it says. |
+| A message attaches them | `{ "type": "received", "reply": "<wait step id>" }` in `attachments`, with `"filename"` for one of them. |
+| A read action reads one | `"reply": "<wait step id>"` in `read_attachment` or `spreadsheet_to_text`. |
+| A connector action gets them | `{ "type": "received", "reply": "<wait step id>" }` in a file parameter, under the four rules above. |
+
+The reply is found through the wait step, not through a message id, and only
+the requester's own reply is delivered to a wait step. Mail from anyone else
+in the job's thread cannot be reached this way. A reply in Slack carries no
+files. When a workflow is saved, `includeReplyFiles` is refused unless each
+id is a wait step for a reply that comes before the AI step.
 
 ### Files from connected systems
 
@@ -1359,6 +1380,7 @@ a letter; unique), `name` (shown in step lists and the job timeline) and
 | `escalateTo` | no | Who is asked when the model needs a human decision. Default: `{"role": "business_manager"}`. |
 | `includeAttachments` | no | Give the model the files that came with the request. |
 | `includeFiles` | no | Give the model the files earlier steps got from other systems. |
+| `includeReplyFiles` | no | A list of wait step ids: give the model the files that came with the requester's reply to each. |
 
 The model must answer with exactly one of: a result (with evidence quoting the
 data for each key field), `needs_human` (one question and what is missing), or
@@ -1434,7 +1456,8 @@ step.
 | `timeoutAfter` | no | With `event`: give up after this long and follow the `timeout` edge. |
 
 The output of an event wait is `{ "event", "payload" }`; for `reply`, the
-payload holds the reply text and attachment names.
+payload holds the reply text and attachment names. To use the files
+themselves, see [Files in a reply](#files-in-a-reply).
 
 ### Actors
 

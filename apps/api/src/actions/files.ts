@@ -9,7 +9,7 @@ import writeXlsxFile from 'write-excel-file/node';
 import { config } from '../config';
 import { StepError } from '../engine/types';
 import { fileIdsOf, filesOfThisJob } from '../services/job-files';
-import { jobAttachments } from './attachments';
+import { jobAttachments, replyAttachmentsOf } from './attachments';
 
 export interface MailFile {
   filename: string;
@@ -31,6 +31,8 @@ export const attachmentParamSchema = {
   properties: {
     type: { enum: ['received', 'file', 'spreadsheet', 'calendar', 'text'] },
     filename: { type: 'string' },
+    // received: the id of a wait step, for the files of the reply it received
+    reply: { type: 'string' },
     // file: the id an earlier step gave, or its whole handle
     file: { anyOf: [{ type: 'string' }, { type: 'object' }, { type: 'array' }] },
     // spreadsheet
@@ -58,7 +60,7 @@ export async function buildAttachments(specs: unknown, jobId: string): Promise<M
   for (const spec of specs as Record<string, unknown>[]) {
     switch (spec.type) {
       case 'received':
-        files.push(...(await receivedFiles(jobId, spec.filename)));
+        files.push(...(await receivedFiles(jobId, spec.filename, spec.reply)));
         break;
       case 'file': {
         const found = await filesOfThisJob(jobId, fileIdsOf(spec.file));
@@ -92,13 +94,13 @@ export async function buildAttachments(specs: unknown, jobId: string): Promise<M
   return files;
 }
 
-/** Files attached to the email that started the job: all of them, or the one named. */
-async function receivedFiles(jobId: string, filename: unknown): Promise<MailFile[]> {
-  const all = await jobAttachments(jobId);
+/** Files that came with the request, or with the reply a wait step received: all of them, or the one named. */
+async function receivedFiles(jobId: string, filename: unknown, reply: unknown): Promise<MailFile[]> {
+  const all = reply ? await replyAttachmentsOf(jobId, reply) : await jobAttachments(jobId);
   const wanted = filename ? all.filter((a) => a.filename.toLowerCase() === text(filename).toLowerCase()) : all;
   if (filename && wanted.length === 0) {
     throw new StepError(
-      all.length ? 'No attachment called ' + text(filename) + '. Attached: ' + all.map((a) => a.filename).join(', ') + '.' : 'The request had no attachments.',
+      all.length ? 'No attachment called ' + text(filename) + '. Attached: ' + all.map((a) => a.filename).join(', ') + '.' : reply ? 'The reply had no attachments.' : 'The request had no attachments.',
     );
   }
   return wanted.map((a) => ({ filename: a.filename, contentType: a.contentType, content: Buffer.from(a.content) }));

@@ -8,7 +8,7 @@ import { ModelError, type JsonSchema } from '../../model';
 import { costOf } from '../../model/pricing';
 import { softRulesFor } from '../../services/rules';
 import { readableJobFiles } from '../../services/job-files';
-import { attachmentsForAi, jobAttachments } from '../../actions/attachments';
+import { attachmentsForAi, jobAttachments, replyAttachments } from '../../actions/attachments';
 import type { NodeRunner, StepInput, StepResult } from '../types';
 import { dataBlock } from '../../model/data';
 
@@ -111,7 +111,9 @@ export const aiRunner: NodeRunner<AiNode> = {
     // spreadsheets and text go in as data; anything else is named as not read.
     // Files earlier steps got from other systems are read the same way, when the step asks for them.
     const fromSystems = node.includeFiles ? await readableJobFiles(job.id) : [];
-    const given = [...(node.includeAttachments ? await jobAttachments(job.id) : []), ...fromSystems];
+    // The files of a reply, only for the wait steps this step names. One that got no reply, on a path that timed out, gives none.
+    const fromReplies = (await Promise.all((node.includeReplyFiles ?? []).map((wait) => replyAttachments(job.id, wait)))).flatMap((files) => files ?? []);
+    const given = [...(node.includeAttachments ? await jobAttachments(job.id) : []), ...fromReplies, ...fromSystems];
     const attached = given.length ? await attachmentsForAi(given) : { files: [], texts: [], unread: [] };
     // The text of a file from another system is not kept in the trace: its contents may be removed after
     // the days a system admin set, and must not live on there. The trace names the file instead.

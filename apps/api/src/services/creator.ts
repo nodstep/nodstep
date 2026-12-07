@@ -56,7 +56,7 @@ Every node has "id" (lower-case letters, digits, underscores), "name" (short, fo
 - "ai": one model call that extracts, classifies, judges or drafts. It calls no actions and changes nothing.
   { "id", "name", "type": "ai", "instruction": "<what to do>", "input": { "<name>": "{{path}}" }, "outputSchema": { "type": "object", "properties": {...}, "required": [every property], "additionalProperties": false } }
   Use { "anyOf": [{ "type": "string" }, { "type": "null" }] } for a value that may be missing.
-  Add "includeAttachments": true to give it the files that came with the request, and "includeFiles": true to give it the files earlier steps got from other systems (returned by an action, or downloaded). It reads PDFs, photos, Word documents, spreadsheets and text.
+  Add "includeAttachments": true to give it the files that came with the request, and "includeFiles": true to give it the files earlier steps got from other systems (returned by an action, or downloaded). It reads PDFs, photos, Word documents, spreadsheets and text. To give it the files that came with the requester's reply to a wait step, add "includeReplyFiles": ["<id of that wait step>"]; "includeAttachments" covers only the request itself.
 - "action": one call to a named action, made by code.
   { "id", "name", "type": "action", "action": "<action name>", "params": { ... } }
   To do the same action once for each item of a list that an earlier node produced (each line of an order, each lot of a reception), add "forEach": "{{nodes.<id>.output.<list>}}" and read the current item in "params" as {{item}} or {{item.<field>}}. Later steps read the results at {{nodes.<this id>.output.items}} and their number at {{nodes.<this id>.output.count}}. The list may have at most ${MAX_FOR_EACH} items; a longer one stops the job. Only an action node can repeat, and it repeats one action: there is no other kind of loop.
@@ -165,7 +165,7 @@ export async function draftWorkflow(model: ModelAdapter, request: DraftRequest):
           const files = t.fileParams.length
             ? '\n  takes a file of the job in: ' + t.fileParams.join(', ') + ' (give the file\'s id, such as "{{nodes.<id>.output.files.0.id}}", or a list of files where the parameter is a list' +
               (t.takesRequestFiles
-                ? '; or, for the files that came with the request, write {"type": "received"} in the step itself, with "filename" or "index" (counting from 0) for one of them: only "filename" and "index" may be filled in from an earlier step)'
+                ? '; or, for the files that came with the request, write {"type": "received"} in the step itself, with "filename" or "index" (counting from 0) for one of them, and "reply": "<id of a wait step>" for the files of the reply it received: only "filename" and "index" may be filled in from an earlier step)'
                 : '; the files that came with the request may not be sent to this system)')
             : '';
           return '- ' + t.name + ' (' + kind + '): ' + t.description + '\n  params: ' + JSON.stringify(t.paramSchema) + files;

@@ -7,6 +7,13 @@ are called out here.
 
 ## Unreleased
 
+- **Use the files that come with a reply.** When a workflow waits for the
+  requester's reply, the files in that reply can now be used: an AI step
+  reads them with `"includeReplyFiles": ["<wait step id>"]`, and a message,
+  a read action or a connector file parameter takes them with
+  `"reply": "<wait step id>"`. A step gets a reply's files only by naming
+  the wait step that received it; `includeAttachments` still covers only the
+  request, so no workflow in use reads more than before.
 - **Hand a request's files to another system.** A workflow can now give a
   connector action the files that came with the request, such as an invoice a
   supplier emailed, by writing `{"type": "received"}` in a file parameter

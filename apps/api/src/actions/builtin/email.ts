@@ -90,7 +90,7 @@ export const emailGuide: Pick<ActionGuide, 'params' | 'returns'> = {
       about:
         [
           'Files to attach: up to 10 files, 15 MB together. Each is one of these:',
-          '• The files that came with the request: {"type": "received"}. Add "filename" to attach only that one.',
+          '• The files that came with the request: {"type": "received"}. Add "filename" to attach only that one. For the files that came with the requester\'s reply instead, add "reply", the id of the wait step that received it: {"type": "received", "reply": "wait_for_receipt"}.',
           '• A file another system returned to an earlier step, such as a PDF: {"type": "file", "file": "{{nodes.labels.output.files.0.id}}"}, or "{{nodes.labels.output.files}}" for all the files that step got. Optionally "filename", a new name. Files from a system go to people outside the company only if a system admin allowed it for that system on the Connectors page.',
           '• A spreadsheet made from a list: {"type": "spreadsheet", "filename": "order.xlsx", "rows": {{nodes.x.output.items}}}. Optionally "columns", the fields and their titles in order (without it, the columns are in alphabetical order), and "sheet", the name of the sheet. A file name ending in .csv makes a CSV file instead.',
           '• A calendar invite (.ics): {"type": "calendar", "title": …, "start": "2026-12-03", "end": …}. Dates make an all-day event; times such as "2026-12-03 14:30" are in the company\'s time zone.',

@@ -150,6 +150,15 @@
                   },
                   "includeFiles": {
                     "type": "boolean"
+                  },
+                  "includeReplyFiles": {
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
                   }
                 },
                 "required": [

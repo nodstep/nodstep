@@ -74,10 +74,11 @@ async function nextActions(def: WorkflowDefinition, approvalId: string, context:
       if (paths.some((p) => p === 'item' || p.startsWith('item.'))) return { label, value: null, later: 'Set for each item of the list' };
       // Files that came with the request, in words: the approver sees which files go to the other system.
       if (found?.fileParams.includes(key) && namesRequestFiles(template)) {
-        const { filename, index } = resolveTemplates(template, context) as { filename?: unknown; index?: unknown };
-        if (filename) return { label, value: 'The file "' + String(filename) + '" that came with the request' };
-        if (index !== undefined && index !== null && index !== '') return { label, value: 'File ' + (Number(index) + 1) + ' of those that came with the request' };
-        return { label, value: 'The files that came with the request' };
+        const { filename, index, reply } = resolveTemplates(template, context) as { filename?: unknown; index?: unknown; reply?: unknown };
+        const from = reply ? 'the reply to "' + stepName(String(reply)) + '"' : 'the request';
+        if (filename) return { label, value: 'The file "' + String(filename) + '" that came with ' + from };
+        if (index !== undefined && index !== null && index !== '') return { label, value: 'File ' + (Number(index) + 1) + ' of those that came with ' + from };
+        return { label, value: 'The files that came with ' + from };
       }
       return { label, value: shown(template, context) };
     });

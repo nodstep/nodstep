@@ -1,8 +1,8 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import mammoth from 'mammoth';
 import readXlsxFile from 'read-excel-file/node';
 import { db } from '../db/client';
-import { jobs, messageAttachments, messages } from '../db/schema';
+import { jobs, messageAttachments, messages, stepRuns } from '../db/schema';
 import { StepError, type JobContext } from '../engine/types';
 import { filesOfJob } from '../services/request-files';
 import { zipProblem } from './zip-check';
@@ -40,8 +40,36 @@ export async function jobAttachments(jobId: string, messageId?: string): Promise
   return db.select().from(messageAttachments).where(eq(messageAttachments.messageId, id)).orderBy(asc(messageAttachments.createdAt));
 }
 
+/**
+ * The files that came with the requester's reply to a wait step of this job,
+ * or null when that step got no reply. The reply is found through the wait
+ * step that received it, never by a message id a step hands over: only the
+ * requester's own reply is delivered to a wait step, so nobody else's mail in
+ * the job's thread can be reached this way. A reply in Slack, and the reply
+ * of a test run, have no files.
+ */
+export async function replyAttachments(jobId: string, waitNodeId: string): Promise<Attachment[] | null> {
+  const runs = await db
+    .select({ output: stepRuns.output })
+    .from(stepRuns)
+    .where(and(eq(stepRuns.jobId, jobId), eq(stepRuns.nodeId, waitNodeId), eq(stepRuns.status, 'completed')))
+    .orderBy(desc(stepRuns.attempt));
+  const reply = runs.map((r) => r.output as { event?: unknown; payload?: { messageId?: unknown } | null } | null).find((o) => o?.event === 'reply');
+  if (!reply) return null;
+  const messageId = reply.payload?.messageId;
+  return typeof messageId === 'string' ? jobAttachments(jobId, messageId) : [];
+}
+
+/** The same, for a step that names the reply itself: without a reply it stops. */
+export async function replyAttachmentsOf(jobId: string, waitNodeId: unknown): Promise<Attachment[]> {
+  const id = typeof waitNodeId === 'string' ? waitNodeId.trim() : '';
+  const files = id ? await replyAttachments(jobId, id) : null;
+  if (!files) throw new StepError('"reply" names the wait step whose reply the files came with, by its id. No step "' + (id || String(waitNodeId)) + '" of this job has had a reply.');
+  return files;
+}
+
 async function pick(jobId: string, params: Record<string, unknown>): Promise<Attachment> {
-  const all = await jobAttachments(jobId, params.message ? String(params.message) : undefined);
+  const all = params.reply ? await replyAttachmentsOf(jobId, params.reply) : await jobAttachments(jobId, params.message ? String(params.message) : undefined);
   const wanted = params.filename
     ? all.find((a) => a.filename.toLowerCase() === String(params.filename).toLowerCase())
     : all[Number(params.index ?? 0)];

@@ -14,8 +14,10 @@ import { z } from 'zod';
 import type { AuditEntryDto, ConnectorDto, JobDto, JobSummaryDto, InboxItemDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
 import { db, pool } from '../src/db/client';
+import { messageAttachments, messages } from '../src/db/schema';
 import { Engine } from '../src/engine/engine';
 import { MockAdapter } from '../src/model';
+import { deliverEvent } from '../src/services/jobs';
 import { runMaintenance } from '../src/services/maintenance';
 import { Client, company, resetDb } from './helpers';
 
@@ -332,6 +334,117 @@ describe('sending the files that came with a request to another system', () => {
     expect((await run([store({ type: 'received', message: 'x' })], false, 'RC-42', files)).error).toMatch(/Not: message/);
     expect((await run([store({ type: 'received' })])).error).toMatch(/The request came with no files/);
     expect(uploads).toHaveLength(2);
+  });
+});
+
+describe('using the files that came with a reply', () => {
+  const receipt = Buffer.from('%PDF-1.7\n' + 'receipt '.repeat(40) + '\n%%EOF\n');
+  const quote = Buffer.from('%PDF-1.7\n' + 'quote '.repeat(40) + '\n%%EOF\n');
+  const wait = { id: 'receipt', type: 'wait', name: 'Wait for the receipt', event: 'reply' };
+  const ai = (extra: object) => ({
+    id: 'check',
+    type: 'ai',
+    name: 'Check the receipt',
+    instruction: 'Say what the receipt is for.',
+    input: { request: '{{trigger.text}}' },
+    outputSchema: { type: 'object', properties: { count: { type: 'number' } }, required: ['count'], additionalProperties: false },
+    ...extra,
+  });
+  const definition = (nodes: object[]) => ({
+    schemaVersion: 1,
+    start: (nodes[0] as { id: string }).id,
+    nodes,
+    edges: nodes.slice(1).map((n, i) => ({ from: (nodes[i] as { id: string }).id, to: (n as { id: string }).id, ...((nodes[i] as { type: string }).type === 'wait' ? { when: 'event' } : {}) })),
+  });
+  let counter = 0;
+
+  /** A message in the job's thread with its files, as the mail gateway stores one. */
+  async function mail(jobId: string, from: string, files: [string, string, Buffer][]): Promise<string> {
+    const [message] = await db.insert(messages).values({ direction: 'inbound', messageId: '<reply-' + ++counter + '@mail.acme.test>', from, jobId }).returning();
+    await db.insert(messageAttachments).values(files.map(([filename, contentType, content]) => ({ messageId: message!.id, filename, contentType, size: content.length, content })));
+    return message!.id;
+  }
+
+  /** Mei starts the job with a quote attached; it waits; she replies with the receipt; the job runs on. */
+  async function runWithReply(nodes: object[], replyFiles: [string, string, Buffer][] = [['receipt.pdf', 'application/pdf', receipt]]): Promise<JobDto> {
+    const saved = await admin.post('/api/workflows', { name: 'W ' + Math.random().toString(36).slice(2, 7), definition: definition(nodes) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const started = (await mei.post('/api/jobs', { workflowId: saved.body.id, text: 'RC-42', files: [sentFile('quote.pdf', 'application/pdf', quote)] })).body as JobSummaryDto;
+    await engine.runUntilIdle();
+    // Someone else's mail in the same thread: never delivered to the wait step.
+    await mail(started.id, 'stranger@elsewhere.test', [['other.pdf', 'application/pdf', pdf]]);
+    const reply = await mail(started.id, 'mei@acme.test', replyFiles);
+    expect(await deliverEvent(started.id, 'reply', { messageId: reply, text: 'Here it is.', attachments: [] })).toBe(true);
+    await engine.runUntilIdle();
+    return (await mei.get('/api/jobs/' + started.id)).body as JobDto;
+  }
+
+  it('gives them to an AI step only when the step names the wait step', async () => {
+    const names = () => (model.calls.at(-1)!.files ?? []).map((f) => f.filename);
+
+    // The request's files only, as before.
+    expect((await runWithReply([wait, ai({ includeAttachments: true })])).status).toBe('completed');
+    expect(names()).toEqual(['quote.pdf']);
+
+    expect((await runWithReply([wait, ai({ includeReplyFiles: ['receipt'] })])).status).toBe('completed');
+    expect(names()).toEqual(['receipt.pdf']);
+    expect(Buffer.from(model.calls.at(-1)!.files![0]!.data).equals(receipt)).toBe(true);
+
+    expect((await runWithReply([wait, ai({ includeAttachments: true, includeReplyFiles: ['receipt'] })])).status).toBe('completed');
+    expect(names()).toEqual(['quote.pdf', 'receipt.pdf']);
+  });
+
+  it('is refused when saved unless it names a wait step for a reply that comes first', async () => {
+    const save = (nodes: object[]) => admin.post('/api/workflows', { name: 'W ' + Math.random().toString(36).slice(2, 7), definition: definition(nodes) });
+    const nowhere = await save([wait, ai({ includeReplyFiles: ['nope'] })]);
+    expect(nowhere.status).toBe(400);
+    expect(JSON.stringify(nowhere.body)).toContain('is not a step of this workflow');
+    expect(JSON.stringify((await save([labels, ai({ includeReplyFiles: ['labels'] })])).body)).toContain('is not a wait step for a reply');
+    expect(JSON.stringify((await save([ai({ includeReplyFiles: ['receipt'] }), wait])).body)).toContain('does not come before this step');
+  });
+
+  it('attaches them to a message and reads them with a read action, by the wait step', async () => {
+    const tell = { id: 'tell', type: 'action', name: 'Tell accounts', action: 'notify_internal', params: { to: 'boss@acme.test', subject: 'Receipt', body: 'Attached.', attachments: [{ type: 'received', reply: 'receipt' }] } };
+    const told = await runWithReply([wait, tell]);
+    expect(told.status, told.error ?? '').toBe('completed');
+    expect((told.steps.find((s) => s.nodeId === 'tell')!.output as { attached: string[] }).attached).toEqual(['receipt.pdf']);
+
+    const read = { id: 'read', type: 'action', name: 'Read the note', action: 'read_attachment', params: { reply: 'receipt' } };
+    const done = await runWithReply([wait, read], [['note.txt', 'text/plain', Buffer.from('Paid in cash.')]]);
+    expect(done.steps.find((s) => s.nodeId === 'read')!.output).toMatchObject({ filename: 'note.txt', text: 'Paid in cash.' });
+
+    // Only a wait step that had a reply can be named.
+    const wrong = await runWithReply([wait, { ...read, params: { reply: 'nope' } }]);
+    expect(wrong.status).toBe('failed');
+    expect(wrong.error).toMatch(/No step "nope" of this job has had a reply/);
+  });
+
+  it('sends them to another system under the same rules as the request\'s files', async () => {
+    await addErp();
+    await admin.call('PATCH', '/api/actions/' + (await actionId('erp.store_base64')), { fileParams: ['document'] });
+    const erp = (await list()).find((c) => c.name === 'erp')!;
+    const store = (document: unknown) => ({ id: 'store', type: 'action', name: 'Store', action: 'erp.store_base64', params: { document } });
+
+    // The connector's setting is needed.
+    expect((await runWithReply([wait, store({ type: 'received', reply: 'receipt' })])).error).toMatch(/Files that came with a request may not be sent to erp/);
+    await admin.call('PATCH', '/api/connectors/' + erp.id, { takesRequestFiles: true });
+
+    // Which reply is written in the workflow, never filled in while the job runs.
+    const filled = await runWithReply([wait, store({ type: 'received', reply: '{{nodes.receipt.output.event}}ceipt' })]);
+    expect(filled.status).toBe('failed');
+    expect(filled.error).toMatch(/names the reply whose files it sends through an earlier step/);
+    expect(uploads).toHaveLength(0);
+
+    // The file is checked like any other.
+    const program = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(64), Buffer.from([0x90, 0xff, 0xfe])]);
+    expect((await runWithReply([wait, store({ type: 'received', reply: 'receipt' })], [['receipt.pdf', 'application/pdf', program]])).error).toMatch(/receipt.pdf" was not sent/);
+
+    const done = await runWithReply([wait, store({ type: 'received', reply: 'receipt' })]);
+    expect(done.status, done.error ?? '').toBe('completed');
+    // The requester's reply only: not the request's file, not the stranger's.
+    expect(uploads).toEqual([{ document: receipt.toString('base64') }]);
+    const sent = ((await admin.get('/api/audit-log')).body as AuditEntryDto[]).find((e) => e.action === 'request_file.sent')!;
+    expect(sent.detail).toMatchObject({ action: 'erp.store_base64', files: [{ filename: 'receipt.pdf' }] });
   });
 });
 

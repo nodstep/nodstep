@@ -77,6 +77,11 @@ export const AiNodeSchema = z
     includeAttachments: z.boolean().optional(),
     /** Give the model the files earlier steps got from other systems, such as a PDF an action returned or a step downloaded. */
     includeFiles: z.boolean().optional(),
+    /**
+     * Give the model the files that came with the requester's reply to these wait steps, each named by its id.
+     * A reply's files are read only by a step that names the wait step that received it.
+     */
+    includeReplyFiles: z.array(z.string().min(1)).min(1).max(10).optional(),
   })
   .strict();
 
@@ -543,6 +548,15 @@ export function validateWorkflow(def: WorkflowDefinition, actions?: Record<strin
     // Per-type rules.
     if (node.type === 'ai' && node.outputSchema.type !== 'object') {
       issues.push(`${label}: outputSchema must describe an object ("type": "object").`);
+    }
+    // Files of a reply: only of a wait step for a reply that comes before this step.
+    if (node.type === 'ai' && node.includeReplyFiles) {
+      for (const ref of node.includeReplyFiles) {
+        const wait = nodes.get(ref);
+        if (!wait) issues.push(`${label}: "includeReplyFiles" names "${ref}", which is not a step of this workflow.`);
+        else if (wait.type !== 'wait' || wait.event !== 'reply') issues.push(`${label}: "includeReplyFiles" names "${ref}", which is not a wait step for a reply ("event": "reply").`);
+        else if (!ancestors.get(node.id)?.has(ref)) issues.push(`${label}: "includeReplyFiles" names "${ref}", which does not come before this step.`);
+      }
     }
     if (node.type === 'condition' && edges.length === 0) issues.push(`${label}: a condition needs at least one edge.`);
     if (node.type === 'approval') {
