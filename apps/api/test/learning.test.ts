@@ -70,7 +70,7 @@ beforeEach(async () => {
 let counter = 0;
 function forwarded(customer = 'Hello, what is your price for 500 units?') {
   return [
-    'Authentication-Results: mx.acme.test; dmarc=pass header.from=acme.test',
+    'Authentication-Results: mx.acme.test; spf=pass smtp.mailfrom=acme.test; dmarc=pass header.from=acme.test',
     'From: mei@acme.test',
     'To: ai@acme.test',
     'Subject: Fwd: Bulk pricing',

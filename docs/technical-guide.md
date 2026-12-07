@@ -462,6 +462,11 @@ Nodstep can create the first system admin.
 - `SETUP_CODE` sets a code of your own instead. `SETUP_CODE=off` asks for no
   code; use it only where nobody else can reach the server before setup is
   complete.
+- Until **Finish** is pressed, the admin who started setting up, and nobody
+  else, can come back to the setup page: with the password they chose, at any
+  time, or, having forgotten it, with the setup code and a new password, for
+  24 hours after they started. With `SETUP_CODE=off` only the password gets
+  them back in. After that, `reset-password` on the server gives a link.
 
 To show the code again with Docker, for example after `docker compose up -d`,
 run this command, with `/opt/nodstep` replaced by the folder Nodstep was
@@ -488,10 +493,13 @@ time zone. The address the browser used becomes the saved web address. Email
 can be skipped with **Skip this step**; the installer closes when **Finish** is
 pressed on the last step, and the setup code is then deleted.
 
-Until **Finish** is pressed, setup can be resumed: entering the setup code with
-the same email address signs that admin back in and sets the password given.
-This works only for 24 hours after the first admin was created. After that,
-the admin signs in normally or uses **Forgot your password?**.
+Until **Finish** is pressed, setup can be resumed by the admin who started it,
+and by nobody else: a system admin added meanwhile signs in once setup is
+finished. The admin's email address and password sign them back in at any
+time. Having forgotten the password, they give the setup code and a new
+password, which becomes theirs; this works only for 24 hours after they
+started, and not at all with `SETUP_CODE=off`. After that, the
+`reset-password` command on the server prints a link to choose a new one.
 
 ### The mail catcher
 
@@ -526,6 +534,12 @@ nodstep.example.com {
 The proxy must pass the original `Host` header. When several companies are
 hosted, the host name selects the company.
 
+With the proxy on the same computer, set `BIND_ADDRESS=127.0.0.1` in `.env`.
+Docker Compose otherwise opens Nodstep's port on every network the computer
+is on, and a port Docker opens is not closed by the usual host firewalls
+(ufw, firewalld). Anyone who reached it directly would use Nodstep without
+TLS, and with `TRUST_PROXY` set would be believed about their own address.
+
 ### The web address (`APP_URL`)
 
 The address is saved under **Admin → Settings → Address and time zone**. The
@@ -550,6 +564,13 @@ to get round the sign-in limits. Behind a proxy, set:
 
 With the proxy trusted, the server recognises https requests, which enables the
 `Strict-Transport-Security` header.
+
+A number of hops trusts whoever connects to Nodstep directly as it would the
+proxy: they could give a different `X-Forwarded-For` on every request, which
+gets round the sign-in limits and writes false addresses to the audit log.
+So set `TRUST_PROXY` only where Nodstep can be reached through the proxy
+alone: with `BIND_ADDRESS=127.0.0.1` for a proxy on the same computer, or a
+firewall that lets only the proxy in.
 
 ### Database password
 
@@ -659,11 +680,13 @@ overrides a variable; a dash means environment only.
 | --- | --- | --- | --- |
 | `NODE_ENV` | `development` | — | `development`, `test` or `production`. The Docker image sets `production`. |
 | `PORT` | `3000` | — | Port the API server listens on. In Compose, also the published host port. |
+| `BIND_ADDRESS` | `0.0.0.0` | — | Compose only: the address of the host the port is opened on. `127.0.0.1` behind a reverse proxy on the same computer. |
 | `HOST` | `0.0.0.0` | — | Address the API server binds to. |
 | `TRUST_PROXY` | unset | — | Which proxies to trust. See [Trusting the proxy](#trusting-the-proxy-trust_proxy). |
 | `WEB_DIST` | unset | — | Folder of the built web UI to serve. The Docker image sets `/app/web`. |
 | `DATA_DIR` | `./data` | — | Folder for the encryption key and setup code. In development, `data` at the repository root; in Docker, `/app/data`. |
 | `TENANTS_FILE` | unset | — | Path of a JSON file listing hosted companies. See [Hosting several companies](#hosting-several-companies). |
+| `INSIDE_HOSTS` | unset | — | With several companies hosted: hosts inside the server's network that a company's connectors and AI server address may reach. See [Address restrictions](#address-restrictions). Not used with one company. |
 | `IMAP_POLL_SECONDS` | `30` | — | How often the AI mailbox and shared mailboxes are read. |
 | `MAIL_CATCHER_SMTP` | unset | — | Set by Compose: the catcher's SMTP address. Mail sent there is known not to be delivered. |
 | `MAIL_CATCHER_URL` | unset | — | Set by Compose: where the caught mail can be read. |
@@ -802,17 +825,58 @@ available, chosen with `SENDER_CHECK` or under **Admin → Settings → Email**:
 | `nodstep` | Nodstep verifies the DKIM signature itself. The signing domain must be exactly the `From` domain (not a parent or subdomain), the signature must pass, cover the whole body, be aligned with `From`, and cover the `To` or `Cc` header that names the AI mailbox. RSA-SHA1 signatures are refused. SPF is not used. | Works with any mailbox. The sender's mail system must sign with DKIM. |
 | `server` | Nodstep reads the DMARC verdict of the company's receiving mail server from the topmost `Authentication-Results` header that starts with `TRUSTED_AUTHSERV_ID`. Comments and quoted strings are removed before reading; more than one DMARC result counts as a failure. The verdict must be `pass` for the sender's own domain. | When the receiving server adds a trustworthy `Authentication-Results` header and removes forged ones that use its name. |
 
+### Written to the AI mailbox, as it reads
+
+A genuine email is not yet a request. Anyone who holds a genuine email from
+a user could send it to the AI mailbox again: one written to someone else,
+or an old request with a new subject or `Message-ID` put on it. So an email
+is acted on at once only when it is shown that its sender wrote it to the AI
+mailbox as it now reads:
+
+- with `nodstep`, one aligned signature covers the `To` or `Cc` header that
+  names the AI mailbox, the `Subject` and the `Message-ID`;
+- with `server`, the same, or the same `Authentication-Results` header shows
+  that the message came straight from the sender's own mail system: one
+  `spf=pass` whose `smtp.mailfrom` is in the sender's domain or a subdomain of
+  it. An email that someone else sends again arrives under their own envelope
+  sender, so it does not pass this.
+
+Otherwise the email is kept, nothing is started, and the sender is emailed a
+link to confirm it (at most ten such emails a person an hour; the link works
+for three days). Some mail services never sign the `To` header, so every
+request from them is confirmed this way unless it arrives straight from them
+under `server`.
+
+Where the server gives the envelope sender as `envelope-from=` in a part of
+its own after the SPF result, instead of `smtp.mailfrom=`, that is read too.
+
+#### Where to host the AI mailbox
+
+Host the AI mailbox outside the mail organisation of the people who write to
+it: at another mail service, under another domain. Many mail services neither
+sign nor check an email between two mailboxes of one organisation, so such an
+email carries nothing that shows it is genuine, and it is quarantined. An
+email that travels from one mail service to another is signed by the first
+and checked by the second. With `server`, it then passes the SPF check above
+and is acted on at once, whether or not the sender's service signs the `To`
+header. The receiving service must add one `Authentication-Results` header
+under one fixed name, with the SPF and DMARC results in it.
+
+At most 60 emails from one person are acted on in an hour, as for Slack.
+Further ones are quarantined.
+
 ### What is refused
 
 The following messages are quarantined:
 
 | Condition | Reason |
 | --- | --- |
-| More than one `From`, `Sender`, `Reply-To`, `To` or `Cc` header | May be forged. |
+| More than one `From`, `Sender`, `Reply-To`, `To`, `Cc`, `Subject`, `Date`, `Message-ID`, `In-Reply-To` or `References` header | May be forged: the reader sees the first of two, a signature covers the last. |
 | No `From`, or more than one `From` address | Not exactly one sender. |
 | Sender outside the company domains and listed addresses | Outside the company. |
 | The AI mailbox is not named in `To` or `Cc` | Could be a genuine old email resent by someone else. Requests sent as a blind copy (`Bcc`) are therefore quarantined. |
-| DKIM signature missing, failing, unaligned or not covering the addressing header (`nodstep`) | May be forged. |
+| DKIM signature missing, failing or unaligned (`nodstep`) | May be forged. |
+| More than 60 emails acted on from this sender in the last hour | Not a person writing. |
 | DMARC verdict missing, not `pass`, or for another domain (`server`) | May be forged. |
 | The sender is not an active user | Not a user. |
 
@@ -828,9 +892,11 @@ recorded, and so on), and the status of the latest mailbox check.
 
 An approver can decide by replying to the email that asked them.
 
-- A decision counts only as a reply to that very email, sent by a person it
-  was addressed to. A reply that merely mentions the job number decides
-  nothing; the person is sent the links instead.
+- A decision counts only as a reply to that very email, under its own subject
+  with the job number, sent by a person it was addressed to. A reply that
+  merely mentions the job number, or a reply under another subject to an
+  email made to look like part of the thread, decides nothing; the person is
+  sent the links instead.
 - A plain yes or no (for example "Approved", "Yes", "Rejected", "No") is read
   without a model call. Any other reply is read by one model call into
   approve, reject, provide information (with field values) or unclear. An
@@ -1084,6 +1150,11 @@ server also clears its header credentials and hand-registered client, so they
 are never sent to the new server unasked. Changing the hand-registered client
 ends the sign-in.
 
+A hand-registered client belongs to the sign-in service it is first used at.
+The connector's server says where its sign-in service is; if it later names
+another, the sign-in is refused and the client's secret is not sent there. If
+the service really moved, enter the client ID and secret again.
+
 A connector acts with its own credentials (a service account or the person
 who signed in), unless the requester has a key of their own for it (below).
 Nodstep's permission checks, rules and approvals stand in front of it; the
@@ -1329,19 +1400,33 @@ hosts it may download from are shown.
 
 ### Address restrictions
 
-Every outgoing connection to a connector, its sign-in service or a download
-host is checked against the address it actually resolves to, in the same name
+Every outgoing connection to a connector, its sign-in service, a download
+host or an AI server of the admin's choosing (the OpenAI-compatible address)
+is checked against the address it actually resolves to, in the same name
 lookup the connection uses, so the name cannot be repointed between check and
 connection.
 
 | Address class | Examples | Rule |
 | --- | --- | --- |
 | Never reached | Link-local (`169.254.0.0/16`, `fe80::/10`, including cloud metadata services), unspecified, multicast, reserved and documentation ranges, Teredo | Always refused. |
-| Inside a network | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `127.0.0.0/8`, `198.18.0.0/15`, `::1`, `fc00::/7`, `fec0::/10` | Reached only where a system admin chose them: a connector's own address, or a download host listed exactly (not through `*.`). |
+| Inside a network | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `127.0.0.0/8`, `198.18.0.0/15`, `::1`, `fc00::/7`, `fec0::/10` | One company: reached only where a system admin chose them: a connector's own address, an AI server's address, or a download host listed exactly (not through `*.`). Several companies hosted: refused, unless whoever runs the server listed the host in `INSIDE_HOSTS`. |
 | Public | Everything else | Allowed, subject to the host lists above. |
 
 IPv6 forms that carry an IPv4 address (mapped, translated, compatible, NAT64,
 6to4) are judged as that IPv4 address.
+
+With [several companies hosted](#hosting-several-companies), a company's
+system admin is not the person who runs the server, and the network inside is
+the server's: its database, its mail catcher, other services on the same
+host. `INSIDE_HOSTS` is a comma-separated list of the host names or addresses
+there that a company may reach, written exactly as they appear in the address
+the company types, for example `host.docker.internal` for an AI server on the
+same computer. It is set in the shared environment for every company, or in
+the tenants file for one, and cannot be changed in the web UI. Unset, no
+company reaches an address inside a network. Connections allowed there are
+kept apart from the others, so one company's open connection is never reused
+for another. The mail servers a company gives (SMTP and IMAP) are not covered
+by this check.
 
 ### Path parameter rules
 
@@ -1672,6 +1757,11 @@ address of each of these; for another server, such as vLLM or LiteLLM, give
 its address, which ends in `/v1` for most. The key is optional, since Ollama
 and LM Studio take none.
 
+A key belongs to the address it was given for. When the address is changed,
+the saved key is not used with the new one, in a test or after saving, until
+a key is typed with it; a key from the environment goes only to the
+environment's address.
+
 | Server | Address |
 | --- | --- |
 | Ollama | `http://localhost:11434/v1`, or `http://host.docker.internal:11434/v1` from Nodstep in Docker |
@@ -1788,8 +1878,12 @@ Rules for settings:
   `JOB_FILES_MAX_MB`, `JOB_FILES_KEEP_DAYS`,
   `TRUSTED_AUTHSERV_ID`, `SENDER_CHECK`, `SETUP_CODE` and the `SLACK_*`
   variables.
-- Everything else, such as an AI key or `CONNECTOR_SECRET_KEY`, comes from the
-  shared environment unless the company sets its own.
+- Everything else, such as an AI key, `CONNECTOR_SECRET_KEY` or
+  `INSIDE_HOSTS`, comes from the shared environment unless the company sets
+  its own.
+- A company's connectors and AI server address cannot reach addresses inside
+  the server's network unless the host is listed in `INSIDE_HOSTS`. See
+  [Address restrictions](#address-restrictions).
 - No two companies may share an id, a host name or a database (same host, port
   and database name). An invalid file stops the start-up with a list of every
   problem.

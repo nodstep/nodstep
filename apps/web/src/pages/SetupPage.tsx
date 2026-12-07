@@ -38,7 +38,11 @@ export function SetupPage({ codeRequired, adminCreated, onDone }: { codeRequired
       {adminCreated ? (
         <>
           <h2>Carry on setting up Nodstep</h2>
-          <p>Setting up was started but not finished. Enter the setup code and the email address you used, and a password, to carry on where you left off.</p>
+          <p>
+            {codeRequired
+              ? 'Setting up was started but not finished. Enter the setup code, the email address you used and your password to carry on where you left off. If you have forgotten the password, give a new one: for a day after you started, the setup code lets you choose it again.'
+              : 'Setting up was started but not finished. Enter the email address you used and the password you chose to carry on where you left off.'}
+          </p>
         </>
       ) : (
         <>
@@ -71,7 +75,7 @@ export function SetupPage({ codeRequired, adminCreated, onDone }: { codeRequired
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
         </label>
         <label>
-          {adminCreated ? 'Password (your current one, or a new one)' : 'Choose a password'}
+          {adminCreated ? (codeRequired ? 'Password (your current one, or a new one)' : 'Your password') : 'Choose a password'}
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={PASSWORD_MIN_LENGTH} autoComplete="new-password" required />
         </label>
         <label>

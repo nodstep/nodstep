@@ -312,9 +312,9 @@ export function EmailSettingsPage({
                   email, as Google Workspace and Microsoft 365 do once DKIM is turned on for your domain.
                 </p>
                 <p className="muted small">
-                  Some mail services, such as Microsoft 365 and NetEase, sign who an email is from but not who it was sent to. Such an email
-                  could be one written to someone else and passed on to the AI, so Nodstep first emails the sender a link to confirm it, and
-                  acts on it only once they do.
+                  Some mail services sign who an email is from but not who it was sent to, or not its subject. Such an email could be one
+                  written to someone else and passed on to the AI, or an old one sent again, so Nodstep first emails the sender a link to
+                  confirm it, and acts on it only once they do.
                 </p>
               </>
             ) : (
@@ -338,8 +338,19 @@ export function EmailSettingsPage({
                   message this mailbox received, view its full headers ("Show original" in Gmail, "View source" elsewhere), and copy the first
                   word after "Authentication-Results:". If the messages have no such line, choose "Nodstep checks" instead.
                 </p>
+                <p className="muted small">
+                  A genuine email that someone else sends on to this mailbox is not a request. So an email that did not come straight from
+                  the sender's own mail system, and whose signature does not cover who it was sent to, is first confirmed by its sender, by a
+                  link Nodstep emails them.
+                </p>
               </>
             )}
+            <p className="muted small">
+              Give the AI its mailbox outside the mail organisation of the people who write to it: at another mail service, under another
+              domain. Many mail services neither sign nor check an email between two mailboxes of one organisation, so such an email
+              cannot be shown to be genuine. An email that travels from one mail service to another is signed and checked on the way. With
+              "My mail server checks", it is then acted on at once, without asking its sender to confirm it.
+            </p>
             <div className="actions">
               <button type="button" disabled={busy} onClick={() => void testIncoming()}>
                 Test reading

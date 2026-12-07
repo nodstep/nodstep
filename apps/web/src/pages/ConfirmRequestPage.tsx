@@ -63,9 +63,9 @@ export function ConfirmRequestPage() {
           ) : (
             <>
               <p className="muted small">
-                Your email service signs who an email is from, but not who it was sent to. So Nodstep has not acted on this email yet: it
-                could be one you wrote to someone else, who then passed it on to the AI. If you did not send it to the AI, close this page
-                and nothing will happen.
+                Your email service signs who an email is from, but not everything else Nodstep goes by: who it was sent to, its subject
+                and its Message-ID. So Nodstep has not acted on this email yet: it could be one you wrote to someone else, who then passed
+                it on to the AI, or an old one sent again. If you did not send it to the AI, close this page and nothing will happen.
               </p>
               <button className="primary" disabled={busy} onClick={() => void confirm()}>
                 {busy ? 'Confirming…' : 'Yes, I sent it to the AI'}

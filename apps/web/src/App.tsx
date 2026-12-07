@@ -76,8 +76,9 @@ export function App() {
       </Centered>
     );
   }
-  if (session.state === 'setup') return <SetupPage codeRequired={session.codeRequired} adminCreated={session.adminCreated} onDone={refresh} />;
+  // Before the installer: a password link from the reset-password command must work while setting up is unfinished too.
   if (location.pathname === '/auth/verify') return <VerifyPage onDone={refresh} />;
+  if (session.state === 'setup') return <SetupPage codeRequired={session.codeRequired} adminCreated={session.adminCreated} onDone={refresh} />;
   if (location.pathname === '/auth/confirm-email') return <ConfirmEmailPage />;
   if (location.pathname === '/auth/confirm-request') return <ConfirmRequestPage />;
   if (session.state === 'anonymous') return <LoginPage onSignedIn={refresh} />;

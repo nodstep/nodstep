@@ -146,7 +146,7 @@ const LEAVE = {
 let counter = 0;
 function raw(body: string, { from = 'mei@acme.test', subject = 'Courier', inReplyTo }: { from?: string; subject?: string; inReplyTo?: string } = {}) {
   return [
-    'Authentication-Results: mx.acme.test; dmarc=pass header.from=acme.test',
+    'Authentication-Results: mx.acme.test; spf=pass smtp.mailfrom=acme.test; dmarc=pass header.from=acme.test',
     'From: ' + from,
     'To: ai@acme.test',
     'Subject: ' + subject,

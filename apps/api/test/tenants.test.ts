@@ -1,4 +1,6 @@
 /** Hosting several companies: each on its own database, reached by its own address. */
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { JobDto, JobSummaryDto, UserDto, WorkflowSummaryDto } from '@nodstep/shared';
@@ -11,6 +13,8 @@ import { testOutbox } from '../src/mailer';
 import { MockAdapter } from '../src/model';
 import { setupCode } from '../src/services/setup-code';
 import { saveWorkflow } from '../src/services/workflows';
+import { fetchModels } from '../src/model/catalog';
+import { guardedFetch } from '../src/services/guarded-fetch';
 import { allTenants, eachTenant, runInTenant, setTenants, tenantForHost, type Tenant } from '../src/tenancy';
 import { lastLinkToken, resetDb } from './helpers';
 
@@ -36,7 +40,7 @@ const FILE = () => ({
       id: 'bolt',
       name: 'Bolt Supplies',
       hosts: ['bolt.internal:8080'],
-      settings: { DATABASE_URL: databaseUrl('bolt'), APP_URL: 'https://bolt.nodstep.test', MAIL_FROM: 'Bolt AI <ai@bolt.test>', COMPANY_EMAIL_DOMAINS: 'bolt.test' },
+      settings: { DATABASE_URL: databaseUrl('bolt'), APP_URL: 'https://bolt.nodstep.test', MAIL_FROM: 'Bolt AI <ai@bolt.test>', COMPANY_EMAIL_DOMAINS: 'bolt.test', INSIDE_HOSTS: 'ollama.internal, 127.0.0.1' },
     },
   ],
 });
@@ -266,6 +270,35 @@ describe('several companies in one deployment', () => {
     expect(config.NODE_ENV).toBe('test');
     expect(runInTenant(bolt, () => config.COMPANY_EMAIL_DOMAINS)).toEqual(['bolt.test']);
     expect(await runInTenant(acme, async () => (await db.select().from(users)).length)).toBe(0);
+  });
+
+  it('keeps a company away from the network inside the server, unless whoever runs the server allowed the host', async () => {
+    const inside = createServer((_req, res) => res.end(JSON.stringify({ data: [{ id: 'secret-model' }] })));
+    await new Promise<void>((r) => inside.listen(0, '127.0.0.1', r));
+    const port = (inside.address() as AddressInfo).port;
+    const url = 'http://127.0.0.1:' + port + '/v1';
+    try {
+      // A company's system admin is not the person who runs the server: an address next to the server is not theirs to reach.
+      const refused = /inside the network of the server Nodstep runs on.*INSIDE_HOSTS/;
+      await expect(runInTenant(acme, () => guardedFetch(url))).rejects.toThrow(refused);
+      await expect(runInTenant(acme, () => guardedFetch('http://localhost:' + port + '/v1'))).rejects.toThrow(refused);
+      await expect(runInTenant(acme, () => guardedFetch('http://[::ffff:127.0.0.1]:' + port + '/v1'))).rejects.toThrow(refused);
+      // The address of an AI server goes through the same check.
+      const listed = await runInTenant(acme, () => fetchModels({ compatible: { baseUrl: url } }));
+      expect(listed).toMatchObject({ models: [], errors: [{ provider: 'compatible', error: expect.stringMatching(refused) }] });
+
+      // Bolt was allowed this host in the tenants file.
+      expect(runInTenant(bolt, () => config.INSIDE_HOSTS)).toEqual(['ollama.internal', '127.0.0.1']);
+      expect(await (await runInTenant(bolt, () => guardedFetch(url))).text()).toContain('secret-model');
+      expect((await runInTenant(bolt, () => fetchModels({ compatible: { baseUrl: url } }))).models).toMatchObject([{ id: 'compatible/secret-model' }]);
+      // The connection Bolt opened is not there for Acme to use.
+      await expect(runInTenant(acme, () => guardedFetch(url))).rejects.toThrow(refused);
+      // What is never reached stays so for everyone.
+      await expect(runInTenant(bolt, () => guardedFetch('http://169.254.169.254/latest/meta-data'))).rejects.toThrow(/Nodstep never connects to 169\.254\.169\.254/);
+    } finally {
+      inside.closeAllConnections();
+      await new Promise((r) => inside.close(r));
+    }
   });
 
   it('carries on with the other companies when one fails', async () => {

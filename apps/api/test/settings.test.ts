@@ -1,5 +1,7 @@
 /** Installing and configuring in the web UI: the setup code, and the Settings page. */
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -95,10 +97,19 @@ describe('first-run setup', () => {
     expect((await anyone.call('GET', '/api/setup/status')).body).toEqual({ needsSetup: true, codeRequired: true, adminCreated: true });
     expect((await anyone.call('POST', '/api/setup', { email: who.email, password: 'stolen-password-1' })).status).toBe(403);
     expect((await anyone.call('POST', '/api/setup', { email: 'evil@acme.test', password: 'stolen-password-1', code })).status).toBe(400);
+    // With the password chosen, the admin carries on and nothing changes.
+    expect((await new Browser().call('POST', '/api/setup', { email: who.email, password: who.password, code })).status).toBe(200);
+    expect((await admin.call('GET', '/api/me')).status).toBe(200);
+    // A system admin added meanwhile cannot use the installer to get in: only the admin who started it.
+    await db.insert(users).values({ email: 'second@acme.test', name: 'Second', isAdmin: true });
+    expect((await anyone.call('POST', '/api/setup', { email: 'second@acme.test', password: 'stolen-password-1', code })).status).toBe(400);
+    await db.delete(users).where(eq(users.email, 'second@acme.test'));
+    // Having forgotten the password, the admin chooses a new one with the code.
     const resumed = new Browser();
-    expect((await resumed.call('POST', '/api/setup', { email: who.email, password: who.password, code })).status).toBe(200);
+    const forgotten = 'chosen-again-password-2';
+    expect((await resumed.call('POST', '/api/setup', { email: who.email, password: forgotten, code })).status).toBe(200);
     expect(setupCode()).toBe(code);
-    // Carrying on sets the password again, which ends the admin's other sessions.
+    // A new password ends the admin's other sessions.
     expect((await admin.call('GET', '/api/me')).status).toBe(401);
 
     // A day later the code from the log no longer signs the admin in: they sign in like everyone else.
@@ -106,6 +117,8 @@ describe('first-run setup', () => {
     const late = await anyone.call('POST', '/api/setup', { email: who.email, password: 'stolen-password-1', code });
     expect(late.status).toBe(409);
     expect(errorOf(late)).toMatch(/more than 24 hours ago/);
+    // The password still carries on, however long ago setup was started.
+    expect((await new Browser().call('POST', '/api/setup', { email: who.email, password: forgotten, code })).status).toBe(200);
     expect((await resumed.call('GET', '/api/me')).status).toBe(200);
     expect((await resumed.call('POST', '/api/setup/finish')).status).toBe(200);
 
@@ -460,6 +473,66 @@ describe('the Settings page', () => {
     expect((await admin.call('PUT', '/api/settings/model', { defaultModel: 'claude-opus-5-5', addresses: { compatible: '' } })).status).toBe(200);
     expect((await get()).model).toMatchObject({ ready: { compatible: false }, addresses: {} });
     expect(config.OPENAI_COMPATIBLE_BASE_URL).toBe('');
+  });
+
+  it('never sends a server\'s key to another address than the one it was given for', async () => {
+    // Two servers, each noting the key it is called with.
+    const seen: Record<'first' | 'second', (string | undefined)[]> = { first: [], second: [] };
+    const server = (name: 'first' | 'second') =>
+      createServer((req, res) => {
+        seen[name].push(req.headers.authorization);
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ data: [{ id: 'llama' }] }));
+      });
+    const [first, second] = [server('first'), server('second')];
+    await Promise.all([first, second].map((s) => new Promise<void>((r) => s.listen(0, '127.0.0.1', r))));
+    const address = (s: typeof first) => 'http://127.0.0.1:' + (s.address() as AddressInfo).port + '/v1';
+    try {
+      const saved = await admin.call('PUT', '/api/settings/model', { defaultModel: 'compatible/llama', addresses: { compatible: address(first) }, apiKeys: { compatible: 'sk-for-the-first-server' } });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect((await admin.call('POST', '/api/settings/model/fetch', {})).status).toBe(200);
+      expect(seen.first).toEqual(['Bearer sk-for-the-first-server']);
+
+      // Asking another address for its models, or trying it, goes without the saved key.
+      expect((await admin.call('POST', '/api/settings/model/fetch', { addresses: { compatible: address(second) } })).status).toBe(200);
+      await admin.call('POST', '/api/settings/model/test', { defaultModel: 'compatible/llama', addresses: { compatible: address(second) } });
+      expect(seen.second.length).toBeGreaterThan(0);
+      expect(seen.second.every((key) => key === undefined || key === 'Bearer none')).toBe(true);
+
+      // Saving the new address without a key drops the old one: it is not kept for the new server.
+      expect((await admin.call('PUT', '/api/settings/model', { defaultModel: 'compatible/llama', addresses: { compatible: address(second) } })).status).toBe(200);
+      expect((await get()).model).toMatchObject({ keys: { compatible: false }, addresses: { compatible: address(second) } });
+      expect(config.OPENAI_COMPATIBLE_API_KEY).toBeFalsy();
+      // A key typed with an address goes to that address.
+      seen.second.length = 0;
+      expect((await admin.call('POST', '/api/settings/model/fetch', { addresses: { compatible: address(second) }, apiKeys: { compatible: 'sk-for-the-second' } })).status).toBe(200);
+      expect(seen.second).toEqual(['Bearer sk-for-the-second']);
+
+      // A key in the environment was given for the environment's address, and goes nowhere else.
+      await db.delete(settings).where(eq(settings.key, 'model'));
+      config.OPENAI_COMPATIBLE_BASE_URL = address(first);
+      config.OPENAI_COMPATIBLE_API_KEY = 'sk-from-the-environment';
+      await refreshSettings();
+      seen.first.length = 0;
+      seen.second.length = 0;
+      expect((await admin.call('POST', '/api/settings/model/fetch', {})).status).toBe(200);
+      expect(seen.first).toEqual(['Bearer sk-from-the-environment']);
+      expect((await admin.call('POST', '/api/settings/model/fetch', { addresses: { compatible: address(second) } })).status).toBe(200);
+      expect((await admin.call('PUT', '/api/settings/model', { defaultModel: 'compatible/llama', addresses: { compatible: address(second) } })).status).toBe(200);
+      expect((await admin.call('POST', '/api/settings/model/fetch', {})).status).toBe(200);
+      expect(seen.second.every((key) => key === undefined)).toBe(true);
+      expect(seen.second).toHaveLength(2);
+      // Back at the environment's address, its key is used again.
+      expect((await admin.call('PUT', '/api/settings/model', { defaultModel: 'compatible/llama', addresses: { compatible: address(first) } })).status).toBe(200);
+      seen.first.length = 0;
+      expect((await admin.call('POST', '/api/settings/model/fetch', {})).status).toBe(200);
+      expect(seen.first).toEqual(['Bearer sk-from-the-environment']);
+    } finally {
+      for (const s of [first, second]) {
+        s.closeAllConnections();
+        await new Promise((r) => s.close(r));
+      }
+    }
   });
 
   it('reads a key saved before each provider kept its own', async () => {

@@ -30,7 +30,7 @@ import {
   type SettingsDto,
 } from '@nodstep/shared';
 import { audit, type Actor } from '../audit';
-import { config } from '../config';
+import { config, environmentSetting } from '../config';
 import { db } from '../db/client';
 import { HttpError } from '../errors';
 import { adapterFor, currentDefaultModel, currentModelKey, KEY_CHECK_REQUEST, keyRefused, ModelError, needsKey, PROVIDER_BACKENDS, tierModels, type Connection } from '../model';
@@ -84,6 +84,25 @@ const configuredKey = (provider: ModelProvider): string | undefined => config[PR
 const configuredAddress = (provider: ModelProvider): string | undefined =>
   isServerProvider(provider) ? config[PROVIDERS[provider].server.setting] || undefined : undefined;
 
+/** An address without the slashes at its end. Cut off one by one: a pattern would try each run of slashes again. */
+const withoutEndSlashes = (address: string | undefined): string => {
+  let end = address?.length ?? 0;
+  while (end > 0 && address![end - 1] === '/') end--;
+  return (address ?? '').slice(0, end);
+};
+const sameAddress = (a: string | undefined, b: string | undefined): boolean => withoutEndSlashes(a) === withoutEndSlashes(b);
+/** A server's address and key as whoever runs the server gave them, in the environment or the tenants file. */
+const environmentAddress = (p: ServerProvider): string | undefined => environmentSetting(PROVIDERS[p].server.setting) || undefined;
+const environmentKey = (p: ModelProvider): string | undefined => environmentSetting(PROVIDERS[p].keySetting) || undefined;
+/**
+ * The key that goes with a server's address. A key belongs to the server it was given for: the
+ * one in force goes only to the address in force, and the environment's only to the
+ * environment's address. For any other address there is none until one is typed, so that
+ * changing the address never sends a key somewhere new.
+ */
+const keyWith = (p: ServerProvider, address: string | undefined): string | undefined =>
+  sameAddress(address, configuredAddress(p)) ? configuredKey(p) : sameAddress(address, environmentAddress(p)) ? environmentKey(p) : undefined;
+
 registerSection<StoredGeneral>('general', (v) => ({ APP_URL: v.appUrl, TIMEZONE: v.timezone }));
 registerSection<StoredModel>('model', (v) => {
   const provider = providerOf(v);
@@ -98,8 +117,16 @@ registerSection<StoredModel>('model', (v) => {
     // A saved key wins over the environment's. The provider in use always has
     // one: an empty string turns it off, where leaving it out would fall back
     // to the environment. Another provider without a saved key keeps the environment's.
+    // A server's saved address without a saved key has none, unless the address is the
+    // environment's own: the environment's key was given for that address only.
     ...Object.fromEntries(
-      MODEL_PROVIDERS.filter((p) => secrets[p] || p === provider).map((p) => [PROVIDERS[p].keySetting, secretOf(secrets[p])]),
+      MODEL_PROVIDERS.filter((p) => {
+        if (secrets[p] || p === provider) return true;
+        return isServerProvider(p) && v.addresses?.[p] !== undefined && !sameAddress(v.addresses[p], environmentAddress(p));
+      }).map((p) => {
+        const environments = !secrets[p] && isServerProvider(p) && v.addresses?.[p] !== undefined && sameAddress(v.addresses[p], environmentAddress(p));
+        return [PROVIDERS[p].keySetting, environments ? (environmentKey(p) ?? '') : secretOf(secrets[p])];
+      }),
     ),
     // The same for a server's address.
     ...Object.fromEntries(
@@ -251,15 +278,18 @@ type Typed = { apiKeys: Partial<Record<ModelProvider, string>>; addresses: Parti
 
 /**
  * What each provider is called with: the key and address just typed, else
- * those already in force. Only the providers that have what they need.
+ * those already in force. A server whose address was changed is called
+ * without the key in force, unless one is typed with it. Only the providers
+ * that have what they need.
  */
 function connectionsOf(input: Typed): Partial<Record<ModelProvider, Connection>> {
   return Object.fromEntries(
     MODEL_PROVIDERS.flatMap((p) => {
-      const apiKey = input.apiKeys[p] ?? configuredKey(p);
       // An address typed empty removes the one in force.
       const typedAddress = isServerProvider(p) ? input.addresses[p] : undefined;
       const baseUrl = typedAddress !== undefined ? typedAddress || undefined : configuredAddress(p);
+      // A server's key in force goes only to the address it was given for.
+      const apiKey = input.apiKeys[p] ?? (isServerProvider(p) ? keyWith(p, baseUrl) : configuredKey(p));
       return providerReady(p, { key: Boolean(apiKey), address: Boolean(baseUrl) }) ? [[p, { apiKey, baseUrl }]] : [];
     }),
   );
@@ -296,6 +326,8 @@ export async function saveModel(actor: Actor, body: unknown): Promise<void> {
     const typed = input.apiKeys[p];
     const key = connections[p]?.apiKey;
     // A key from the environment is stored too once the provider is in use, since the saved settings then win.
+    // A saved key is not kept for a server whose address changes: it was given for the old one.
+    if (!typed && isServerProvider(p) && input.addresses[p] !== undefined && !sameAddress(input.addresses[p], configuredAddress(p))) delete secrets[p];
     if (typed || (!secrets[p] && key && p === provider)) secrets[p] = encryptSecrets({ value: (typed ?? key)! });
   }
   // The same for a server's address. One typed empty is kept empty, so that the environment's does not come back.

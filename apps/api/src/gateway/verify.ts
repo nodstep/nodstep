@@ -12,10 +12,12 @@ const headerName = (key: string): string => key.replace(/(^|-)(\w)/g, (_m, dash:
 
 export type Verification =
   /**
-   * `recipientSigned` is false when the sender's signature does not cover the To or Cc line
-   * that names the AI mailbox, as with some mail services (NetEase, Microsoft 365). The email
-   * is genuinely theirs, but it may have been written to someone else and passed on, so it
-   * is acted on only once the sender confirms it.
+   * `recipientSigned` is false when it is not shown that the sender wrote this email to the
+   * AI mailbox, as it now reads. That is so when the sender's signature does not cover the
+   * To or Cc line that names the AI mailbox, as with some mail services, or does not cover
+   * its Subject or its Message-ID. The email is genuinely theirs, but it may have been
+   * written to someone else and passed on, or sent again with those lines changed, so it is
+   * acted on only once the sender confirms it.
    */
   | { ok: true; userId: string; email: string; recipientSigned: boolean }
   | { ok: false; reason: string };
@@ -46,14 +48,14 @@ export function withoutCommentsAndQuotes(header: string): string {
 }
 
 /**
- * The DMARC verdict of the company's own receiving mail server.
+ * What the company's own receiving mail server found, one result to an entry.
  *
  * Only the topmost Authentication-Results header that carries the trusted
  * server's name is read. Anyone can put such a header into a message they
  * send; the receiving server adds its own above all others and removes
  * forgeries that use its name.
  */
-export function dmarcVerdict(headers: string[], trustedId: string | undefined): { result: string; domain: string } | null {
+function trustedResults(headers: string[], trustedId: string | undefined): string[] | null {
   if (!trustedId) return null;
   for (const raw of headers) {
     // Comments and quoted strings can hold anything the sender chose, such as an envelope
@@ -61,17 +63,51 @@ export function dmarcVerdict(headers: string[], trustedId: string | undefined): 
     const header = withoutCommentsAndQuotes(raw);
     const [id, ...results] = header.split(';');
     if (id?.trim().split(/\s+/)[0]?.toLowerCase() !== trustedId.toLowerCase()) continue;
-    const found = results.map((r) => r.trim()).filter((r) => /^dmarc=/i.test(r));
-    // A mail server gives one DMARC result. More than one means something was slipped in.
-    if (found.length > 1) return { result: 'fail', domain: '' };
-    const dmarc = found[0];
-    if (!dmarc) return { result: 'none', domain: '' };
-    return {
-      result: dmarc.match(/^dmarc=(\w+)/i)?.[1]?.toLowerCase() ?? 'none',
-      domain: dmarc.match(/header\.from=([^\s;]+)/i)?.[1]?.toLowerCase() ?? '',
-    };
+    return results.map((r) => r.trim());
   }
   return null;
+}
+
+/** The DMARC verdict of the company's own receiving mail server. */
+export function dmarcVerdict(headers: string[], trustedId: string | undefined): { result: string; domain: string } | null {
+  const results = trustedResults(headers, trustedId);
+  if (!results) return null;
+  const found = results.filter((r) => /^dmarc=/i.test(r));
+  // A mail server gives one DMARC result. More than one means something was slipped in.
+  if (found.length > 1) return { result: 'fail', domain: '' };
+  const dmarc = found[0];
+  if (!dmarc) return { result: 'none', domain: '' };
+  return {
+    result: dmarc.match(/^dmarc=(\w+)/i)?.[1]?.toLowerCase() ?? 'none',
+    domain: dmarc.match(/header\.from=([^\s;]+)/i)?.[1]?.toLowerCase() ?? '',
+  };
+}
+
+/**
+ * Whether the company's receiving mail server took the message straight from the sender's
+ * own mail system: its SPF check passed for an envelope sender in the sender's domain, or
+ * a subdomain of it. A genuine email that someone else sends again arrives from their mail
+ * system, under their envelope sender, so it does not pass this.
+ */
+export function deliveredBySender(headers: string[], trustedId: string | undefined, domain: string): boolean {
+  const results = trustedResults(headers, trustedId) ?? [];
+  const found = results.filter((r) => /^spf=/i.test(r));
+  if (found.length !== 1 || !/^spf=pass(\s|$)/i.test(found[0]!)) return false;
+  let mailFrom = found[0]!.match(/smtp\.mailfrom=([^\s;]+)/i)?.[1]?.toLowerCase() ?? '';
+  if (!mailFrom) {
+    // Some servers give the envelope sender as "envelope-from=", in a part of its own after
+    // the SPF result, beside the client's address and greeting. It is read only from those
+    // parts, and only when there is one: the sender chooses the greeting, and could write a
+    // second "envelope-from" into it.
+    const at = results.indexOf(found[0]!);
+    let end = at + 1;
+    while (end < results.length && /^(client-ip|envelope-from|helo)=/i.test(results[end]!)) end++;
+    const given = results.slice(at + 1, end).filter((r) => /^envelope-from=/i.test(r));
+    const all = results.filter((r) => /envelope-from=/i.test(r));
+    if (given.length === 1 && all.length === 1) mailFrom = given[0]!.match(/^envelope-from=(\S+)$/i)?.[1]?.toLowerCase() ?? '';
+  }
+  const from = mailFrom.slice(mailFrom.lastIndexOf('@') + 1);
+  return Boolean(domain) && (from === domain || from.endsWith('.' + domain));
 }
 
 /** Who checks that a sender is genuine: Nodstep itself, or the receiving mail server. */
@@ -101,6 +137,9 @@ function headersNamingMailbox(email: InboundEmail): ('to' | 'cc')[] {
 const NOT_ADDRESSED =
   'The email was not addressed to the AI mailbox in its To or Cc line, so it may be an old email sent again by someone else. Send requests to the AI mailbox directly, not as a blind copy (Bcc).';
 
+/** Besides the To or Cc line, what a signature must cover for the email to count as written to the AI mailbox as it reads. */
+const ALSO_SIGNED = ['subject', 'message-id'];
+
 /**
  * Nodstep's own check: the message carries a valid DKIM signature made by
  * the sender's own domain. That is what DMARC accepts, held to the strict
@@ -109,10 +148,12 @@ const NOT_ADDRESSED =
  * used, because it can only be judged while the message is being delivered.
  *
  * The signature must also cover the From header the reader sees (alignment).
- * Whether it covers the To or Cc header that names the AI mailbox is reported:
- * without that, anyone who received a genuine email from an employee could
- * send it again to the AI mailbox, so such an email needs the sender's
- * confirmation before it counts as their request.
+ * Whether it covers the To or Cc header that names the AI mailbox, and the
+ * Subject and Message-ID, is reported. Without the first, anyone who received
+ * a genuine email from an employee could send it again to the AI mailbox.
+ * Without the others, anyone holding a genuine email to the AI mailbox could
+ * send it again as a new message, about something else. So such an email
+ * needs the sender's confirmation before it counts as their request.
  */
 export async function dkimCheck(
   raw: Buffer | string,
@@ -138,7 +179,8 @@ export async function dkimCheck(
     const aligned = passed.filter((r) => typeof r.status.aligned === 'string' && r.status.aligned.toLowerCase() === domain);
     if (!aligned.length) return problem('The signature of the sender\'s mail system does not cover the sender shown on the email, so it may be forged.');
     const signed = (r: (typeof aligned)[number]) => (r.signingHeaders?.keys ?? '').toLowerCase().split(':').map((k) => k.trim());
-    return { ok: true, recipientSigned: aligned.some((r) => addressedIn.some((h) => signed(r).includes(h))) };
+    // One signature must cover all of it: who it was sent to, what it is about and which message it is.
+    return { ok: true, recipientSigned: aligned.some((r) => addressedIn.some((h) => signed(r).includes(h)) && ALSO_SIGNED.every((h) => signed(r).includes(h))) };
   }
   if (own.some((r) => r.status.result === 'temperror')) {
     return problem('The signing key of the sender\'s mail system could not be looked up just now, so the email could not be shown to be genuine. Send it again.');
@@ -180,8 +222,12 @@ export async function verifySender(email: InboundEmail, raw: Buffer | string): P
   if (verdict.result !== 'pass') return { ok: false, reason: 'The email could not be shown to come from the sender\'s own mail system, so it may be forged (DMARC: ' + verdict.result + ').' };
   if (verdict.domain !== domain) return { ok: false, reason: 'The email was confirmed for a different domain than the sender\'s address, so it may be forged.' };
 
-  // The mail server's DMARC verdict says nothing about the To line; this check has always relied on it alone.
-  return activeUser(from, true);
+  // The verdict says the email is genuinely the sender's, not that they sent it here. It is
+  // theirs to the AI mailbox when it came straight from their own mail system, or when their
+  // signature covers who it was sent to. Otherwise someone else may have sent it again.
+  if (deliveredBySender(email.authenticationResults, config.TRUSTED_AUTHSERV_ID, domain)) return activeUser(from, true);
+  const checked = await dkimCheck(raw, domain, addressedIn);
+  return activeUser(from, checked.ok && checked.recipientSigned);
 }
 
 async function activeUser(from: string, recipientSigned: boolean): Promise<Verification> {

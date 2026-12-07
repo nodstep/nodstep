@@ -7,6 +7,70 @@ are called out here.
 
 ## Unreleased
 
+### Security
+
+- **An email can no longer hold up the worker.** A message with one very long
+  line could keep the worker busy for hours while it looked for quoted text,
+  and was read again after every restart. Lines are now read in time in
+  proportion to their length, and a message that stops the program three
+  times is skipped, with a line in the server log.
+- **A genuine email sent again by someone else needs the sender's
+  confirmation, whoever checks the sender.** With the mail server's check
+  (`SENDER_CHECK=server`), an email is acted on at once only when it came
+  straight from the sender's own mail system (`spf=pass` for the sender's
+  domain) or their signature covers who it was sent to. Before, a copy of a
+  genuine email sent on to the AI mailbox was taken as the sender's request.
+  **When upgrading:** if your mail server's `Authentication-Results` header
+  gives no `spf=pass` with `smtp.mailfrom` in your own domain, and your mail
+  service does not sign the `To` or `Cc` header that names the AI mailbox,
+  together with the subject and the Message-ID, each request by email now
+  asks its sender to confirm it. An approval or a question can still be
+  answered without confirming, with the link in its email.
+  The envelope sender is also read where the server gives it as
+  `envelope-from=`. To avoid the confirmation, host the AI mailbox at
+  another mail service than the people who write to it, and let that mail
+  server check senders (see the technical guide).
+- **The subject and Message-ID must be signed, and may appear once.** An email
+  with a second `Subject`, `Date`, `Message-ID`, `In-Reply-To` or `References`
+  header is quarantined, and one whose signature does not cover its subject
+  and Message-ID needs the sender's confirmation. Before, a genuine request
+  could be sent again as a new one, with another subject, any number of times.
+- **At most 60 emails from one person are acted on in an hour,** as for Slack.
+- **With several companies hosted, a company cannot reach the network inside
+  the server.** A connector, its sign-in service, a download host or an AI
+  server address that points inside a network (localhost, private ranges,
+  Docker service names) is refused, unless whoever runs the server lists the
+  host in the new `INSIDE_HOSTS` setting. **When upgrading a deployment with a
+  tenants file:** a company that uses an AI server or a connector inside your
+  network, such as Ollama at `host.docker.internal`, stops reaching it until
+  you list that host. One company on its own server is not affected. The AI
+  server address now also refuses link-local addresses, such as a cloud's
+  metadata service, in every deployment.
+- **A saved AI server key stays with its address.** Changing the address of an
+  OpenAI-compatible server no longer sends the key saved for the old address,
+  or the one in the environment, to the new one. **When upgrading:** after
+  changing that address, type the key again.
+- **An account moved to another address by a system admin starts afresh.** Its
+  password, its link to Slack and its own sign-ins to other systems are
+  removed, so whoever held it at the old address keeps no way in. The person
+  at the new address chooses a password with **Forgot your password?**.
+- **Only the admin who started setting up can carry on with it.** They come
+  back with their password at any time, or, for 24 hours, with the setup code
+  and a new password. A system admin added before **Finish** was pressed can
+  no longer be taken over through the setup page, and with `SETUP_CODE=off`
+  the setup page no longer sets a new password for anyone.
+- **An OAuth client registered by hand is used at one sign-in service only.**
+  If a connector's server later names a different sign-in service, the
+  sign-in is refused and the client's secret is not sent there.
+- **A decision by email reply needs the request's own subject.** A reply
+  counts as a decision only when its subject still carries the job number, so
+  a reply to an unrelated email made to look like part of the thread decides
+  nothing.
+- **The port can be kept to the server itself.** `BIND_ADDRESS=127.0.0.1` in
+  `.env` opens Nodstep's port only to a reverse proxy on the same computer.
+  The guide now says to set `TRUST_PROXY` only where Nodstep cannot be reached
+  except through the proxy.
+
 - **Keep a made file with the job.** A new built-in action, **Make a file**
   (`make_file`), makes a spreadsheet, CSV, Word document, calendar invite or
   text file from the job's data and keeps it with the job, so a later step

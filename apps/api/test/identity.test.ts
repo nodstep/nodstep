@@ -83,19 +83,24 @@ describe('first-run setup', () => {
     expect((await first.post('/api/setup', ADMIN)).status).toBe(200);
     expect((await first.call('PUT', '/api/settings/general', { appUrl: 'http://localhost:3000', timezone: 'Asia/Hong_Kong' })).status).toBe(200);
 
-    // The browser is closed. A new one carries on, with the same address and a new password.
+    // The browser is closed. A new one carries on, with the same address and the password chosen.
     const later = new Client(app);
     expect((await later.get('/api/me')).status).toBe(401);
-    const back = await later.post('/api/setup', { email: 'ADMIN@acme.test', password: 'a-new-password-456' });
+    // No setup code is asked for here, so nothing but the password shows who is asking: a new one is not taken.
+    const stranger = await new Client(app).post('/api/setup', { email: 'admin@acme.test', password: 'a-new-password-456' });
+    expect(stranger.status).toBe(401);
+    const back = await later.post('/api/setup', { email: 'ADMIN@acme.test', password: 'test-password-123' });
     expect(back.status).toBe(200);
+    // The browser that started is still signed in: carrying on with the password changes nothing.
+    expect((await first.get('/api/me')).status).toBe(200);
     const me = (await later.get('/api/me')).body as { user: { email: string; name: string } };
     expect(me.user).toMatchObject({ email: 'admin@acme.test', name: 'Ada Admin' });
     expect(((await later.get('/api/settings')).body as { general: { timezone: string } }).general.timezone).toBe('Asia/Hong_Kong');
-    // Still one admin, and the new password is the one that works.
+    // Still one admin, and the password is the one they chose.
     expect((await db.select().from(users)).length).toBe(1);
-    expect((await new Client(app).post('/api/auth/password', { email: 'admin@acme.test', password: 'test-password-123' })).status).toBe(401);
-    expect((await new Client(app).post('/api/auth/password', { email: 'admin@acme.test', password: 'a-new-password-456' })).status).toBe(200);
-    expect(await auditActions(later)).toContain('setup.resumed');
+    expect((await new Client(app).post('/api/auth/password', { email: 'admin@acme.test', password: 'a-new-password-456' })).status).toBe(401);
+    expect((await new Client(app).post('/api/auth/password', { email: 'admin@acme.test', password: 'test-password-123' })).status).toBe(200);
+    expect(await auditActions(later)).toEqual(expect.arrayContaining(['setup.resumed', 'setup.resume_refused']));
   });
 });
 

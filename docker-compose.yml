@@ -76,7 +76,9 @@ services:
       # reached at http://host.docker.internal:11434/v1, on Linux as well.
       - "host.docker.internal:host-gateway"
     ports:
-      - "${PORT:-3000}:3000"
+      # BIND_ADDRESS=127.0.0.1 keeps the port to this computer: use it when a
+      # reverse proxy on the same computer is in front of Nodstep.
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-3000}:3000"
     depends_on:
       postgres:
         condition: service_healthy

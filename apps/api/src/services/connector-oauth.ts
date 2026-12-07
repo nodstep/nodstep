@@ -83,6 +83,12 @@ export interface StoredOAuth {
 export interface RegisteredClient {
   clientId: string;
   clientSecret?: string;
+  /**
+   * The sign-in service the application was first used at. The connector's server says where
+   * its sign-in service is, and could later name another: the application and its secret go
+   * to this one only. Set at the first sign-in; giving the application again clears it.
+   */
+  signInService?: string;
 }
 
 /** What a connector's encrypted credentials hold. */
@@ -153,6 +159,20 @@ async function startSignIn(connector: ConnectorRow, known: (StoredOAuth | undefi
 
   const redirectUri = appUrl(OAUTH_CALLBACK_PATH);
   const given = storedSecrets(connector).registeredClient;
+  // An application registered by hand belongs to one sign-in service. Its secret is never sent to another the server names later.
+  if (given?.signInService && given.signInService !== info.authorizationServerUrl) {
+    throw new HttpError(
+      400,
+      host +
+        ' now gives ' +
+        hostOf(info.authorizationServerUrl) +
+        ' as its sign-in service, but the application registered by hand was first used at ' +
+        hostOf(given.signInService) +
+        ', so nothing was sent there. If the sign-in service really moved, ' +
+        (forPerson ? 'a system admin gives' : 'give') +
+        ' the client ID and secret again under Edit on the Connectors page.',
+    );
+  }
   const reusable = known.find(
     (k) => k !== undefined && k.authorizationServerUrl === info.authorizationServerUrl && k.redirectUri === redirectUri && (given === undefined || k.client.client_id === given.clientId),
   );
@@ -215,6 +235,18 @@ async function startSignIn(connector: ConnectorRow, known: (StoredOAuth | undefi
   };
 }
 
+/** Note the sign-in service an application registered by hand is first used at. From then on it goes nowhere else. */
+async function keepSignInService(connectorId: string, signInService: string): Promise<void> {
+  const [connector] = await db.select().from(connectors).where(eq(connectors.id, connectorId));
+  if (!connector) return;
+  const secrets = storedSecrets(connector);
+  if (!secrets.registeredClient || secrets.registeredClient.signInService) return;
+  await db
+    .update(connectors)
+    .set({ configEncrypted: encryptSecrets({ ...secrets, registeredClient: { ...secrets.registeredClient, signInService } } satisfies StoredSecrets) })
+    .where(eq(connectors.id, connectorId));
+}
+
 /**
  * Start a sign-in: returns the address of the server's sign-in page, to send
  * the admin's browser to.
@@ -232,6 +264,7 @@ export async function beginConnectorSignIn(connectorId: string): Promise<string>
     .update(connectors)
     .set({ configEncrypted: encryptSecrets({ ...secrets, oauth: { ...oauth, ...kept } } satisfies StoredSecrets) })
     .where(eq(connectors.id, connectorId));
+  await keepSignInService(connectorId, oauth.authorizationServerUrl);
   return url;
 }
 
@@ -353,6 +386,7 @@ export async function beginPersonSignIn(actor: Actor, connectorId: string): Prom
   const configEncrypted = encryptSecrets({ ...own, oauth: { ...oauth, ...kept } } satisfies StoredUserSecrets);
   if (row) await db.update(connectorUserCredentials).set({ configEncrypted }).where(eq(connectorUserCredentials.id, row.id));
   else await db.insert(connectorUserCredentials).values({ connectorId, userId: actor.id, configEncrypted, setBy: actor.email });
+  await keepSignInService(connectorId, oauth.authorizationServerUrl);
   return url;
 }
 

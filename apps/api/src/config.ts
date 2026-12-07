@@ -211,6 +211,19 @@ const EnvSchema = z.object({
    */
   SETUP_CODE: optional(z.string().min(3)),
   /**
+   * With several companies hosted: the names or addresses inside the server's
+   * own network that a company's connectors and AI server address may reach,
+   * separated by commas, for example host.docker.internal for an AI server
+   * on the same computer. Unset: none, so a company's system admin cannot
+   * make the server call what is next to it. Set here for every company, or
+   * for one in the tenants file; it cannot be changed in the web UI. With
+   * one company it is not used: its system admin chooses such addresses.
+   */
+  INSIDE_HOSTS: z
+    .string()
+    .default('')
+    .transform((v) => v.split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)),
+  /**
    * Hosting several companies: the path of a JSON file that lists them, each
    * with its own database and settings. Unset: one company, set up here.
    */
@@ -368,6 +381,12 @@ const overrides = new Map<string, Partial<Settings>>();
 export function setSettingOverrides(values: Partial<Settings>): void {
   overrides.set(currentTenant()?.id ?? '', values);
 }
+
+/**
+ * A setting as whoever runs the server gave it, in the environment or the tenants file,
+ * whatever was saved in the web UI since.
+ */
+export const environmentSetting = <K extends Key>(key: K): Settings[K] => ((currentTenant()?.settings as Settings | undefined) ?? baseConfig)[key];
 
 /**
  * The settings in force right now: the current company's when several are

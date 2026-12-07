@@ -7,7 +7,9 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AuditEntryDto, EmailChangeDto, MeDto, UserDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
-import { pool } from '../src/db/client';
+import { eq } from 'drizzle-orm';
+import { db, pool } from '../src/db/client';
+import { users } from '../src/db/schema';
 import { testOutbox } from '../src/mailer';
 import { Client, company, lastLinkToken, resetDb } from './helpers';
 
@@ -127,14 +129,20 @@ describe('a system admin changing an address', () => {
     const oldLink = lastLinkToken('mei@acme.test');
     expect((await mei.get('/api/me')).status).toBe(200);
 
+    await db.update(users).set({ slackUserId: 'U-MEI', slackName: 'Mei', slackLinkedAt: new Date() }).where(eq(users.id, id));
+
     const res = await admin.patch('/api/users/' + id, { email: 'Mei.Chan@acme.test' });
     expect((res.body as UserDto).email).toBe('mei.chan@acme.test');
+    // The account may now be someone else's: the password and the Slack account of whoever held it are gone with the old address.
+    const [moved] = await db.select().from(users).where(eq(users.id, id));
+    expect(moved).toMatchObject({ passwordHash: null, slackUserId: null, slackName: null, slackLinkedAt: null });
     // Whoever held the account at the old address is signed out, and the old link no longer works.
     expect((await mei.get('/api/me')).status).toBe(401);
     expect((await new Client(app).post('/api/auth/verify', { token: oldLink, password: 'another-password-456' })).status).toBe(400);
     const notice = testOutbox.find((m) => m.subject === 'Your Nodstep email address has changed');
     expect(notice?.to).toEqual(['mei@acme.test', 'mei.chan@acme.test']);
     expect(notice?.text).toContain('A system admin changed');
+    expect(notice?.text).toContain('choose "Forgot your password?"');
     expect((await admin.patch('/api/users/' + id, { email: 'sam@acme.test' })).status).toBe(409);
     // Unchanged when the same address is sent again, as the edit form does.
     expect((await admin.patch('/api/users/' + id, { email: 'mei.chan@acme.test', name: 'Mei Chan' })).status).toBe(200);

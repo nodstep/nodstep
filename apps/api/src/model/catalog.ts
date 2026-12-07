@@ -7,6 +7,7 @@
  * embeddings, which an AI step cannot use.
  */
 import { MODEL_PROVIDERS, type FetchedModels, type ModelOption, type ModelProvider } from '@nodstep/shared';
+import { guardedFetch } from '../services/guarded-fetch';
 import type { Listed } from './listing';
 import { PROVIDER_BACKENDS, type Connection } from './providers';
 
@@ -23,7 +24,7 @@ function newestOfEachFamily(models: Listed[]): ModelOption[] {
 }
 
 /** Ask each provider given for its models. A provider that cannot be asked is reported, and the others are still listed. */
-export async function fetchModels(connections: Partial<Record<ModelProvider, Connection>>, fetchFn: Fetch = fetch): Promise<FetchedModels> {
+export async function fetchModels(connections: Partial<Record<ModelProvider, Connection>>, fetchFn: Fetch = guardedFetch as Fetch): Promise<FetchedModels> {
   const result: FetchedModels = { models: [], offered: {}, errors: [] };
   const providers = MODEL_PROVIDERS.filter((p) => connections[p]);
   const lists = await Promise.all(

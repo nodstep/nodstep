@@ -33,6 +33,8 @@ let registrations: Record<string, unknown>[];
 let tokenRequests: URLSearchParams[];
 let offerSignIn: boolean;
 let offerRegistration: boolean;
+/** Another address the server names as its sign-in service, when it is made to point elsewhere. */
+let signInAt: string | null = null;
 /** Seconds an access token is said to last. */
 let lifetime: number;
 /** The token address answers as a proxy does when the service behind it is down. */
@@ -59,15 +61,17 @@ beforeAll(async () => {
     const send = (status: number, value: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
 
     if (url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
-      return offerSignIn ? send(200, { resource: mcpUrl, authorization_servers: [base] }) : send(404, {});
+      return offerSignIn ? send(200, { resource: mcpUrl, authorization_servers: [signInAt ?? base] }) : send(404, {});
     }
     if (url.pathname.startsWith('/.well-known/')) {
       if (!offerSignIn || !url.pathname.includes('oauth-authorization-server')) return send(404, {});
+      // The sign-in service at whatever name it was asked under.
+      const self = 'http://' + req.headers.host;
       return send(200, {
-        issuer: base,
-        authorization_endpoint: base + '/authorize',
-        token_endpoint: base + '/token',
-        ...(offerRegistration ? { registration_endpoint: base + '/register' } : {}),
+        issuer: self,
+        authorization_endpoint: self + '/authorize',
+        token_endpoint: self + '/token',
+        ...(offerRegistration ? { registration_endpoint: self + '/register' } : {}),
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
         code_challenge_methods_supported: ['S256'],
@@ -389,6 +393,20 @@ describe('signing in to an MCP server on its own sign-in page', () => {
     const whoami = await findAction('erp.whoami');
     expect(await whoami!.call({}, WHO, {})).toMatchObject({ token: 'at-2' });
     expect(tokenRequests.at(-1)!.get('client_secret')).toBe('shh');
+
+    // The server later names another sign-in service. The application was registered at the first one: its secret is not sent to the other.
+    signInAt = base.replace('127.0.0.1', 'localhost');
+    expect(signInAt).not.toBe(base);
+    const sent = tokenRequests.length;
+    try {
+      const moved = await admin.post('/api/connectors/' + id + '/sign-in');
+      expect(moved.status).toBe(400);
+      expect((moved.body as { error: string }).error).toMatch(/now gives localhost:\d+ as its sign-in service.*first used at 127\.0\.0\.1:\d+, so nothing was sent there/);
+    } finally {
+      signInAt = null;
+    }
+    expect(tokenRequests).toHaveLength(sent);
+    expect((await list()).signIn).not.toBeNull();
 
     // The same client ID without a new secret keeps the stored one, and the sign-in.
     await admin.patch('/api/connectors/' + id, { oauthClient: { clientId: 'by-hand' } });

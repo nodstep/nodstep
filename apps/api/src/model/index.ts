@@ -68,7 +68,8 @@ export function resolveModel(model: string | undefined): string | undefined {
 /** The key configured for a provider: the one in the settings, else the environment's. */
 export function keyFor(provider: ModelProvider): string | undefined {
   const setting = PROVIDERS[provider].keySetting;
-  return config[setting] || process.env[setting] || undefined;
+  // A server's key goes with its address: with none in the settings there is none, whatever the environment holds.
+  return config[setting] || (isServerProvider(provider) ? undefined : process.env[setting]) || undefined;
 }
 
 /** The address configured for a server, such as Ollama: the one in the settings, else the environment's. */

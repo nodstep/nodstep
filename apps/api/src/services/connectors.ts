@@ -338,7 +338,9 @@ function changedSecrets(connector: ConnectorRow, body: ReturnType<typeof UpdateC
     const { clientId, clientSecret } = body.oauthClient;
     // No new secret for the same client: keep the stored one.
     const secret = clientSecret ?? (registeredClient?.clientId === clientId ? registeredClient.clientSecret : undefined);
-    const next = { clientId, ...(secret ? { clientSecret: secret } : {}) };
+    // The same application stays at the sign-in service it was first used at; one given anew starts afresh.
+    const same = registeredClient?.clientId === clientId && secret === registeredClient.clientSecret;
+    const next = { clientId, ...(secret ? { clientSecret: secret } : {}), ...(same && registeredClient?.signInService ? { signInService: registeredClient.signInService } : {}) };
     clientChanged = !sameJson(next, registeredClient ?? null);
     registeredClient = next;
   }
