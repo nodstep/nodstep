@@ -163,7 +163,10 @@ export async function draftWorkflow(model: ModelAdapter, request: DraftRequest):
         .map((t) => {
           const kind = granted.has(t.name) ? 'write, but a rule lets it run without an approval in this workflow' : t.class;
           const files = t.fileParams.length
-            ? '\n  takes a file of the job in: ' + t.fileParams.join(', ') + ' (give the file\'s id, such as "{{nodes.<id>.output.files.0.id}}", or a list of files where the parameter is a list)'
+            ? '\n  takes a file of the job in: ' + t.fileParams.join(', ') + ' (give the file\'s id, such as "{{nodes.<id>.output.files.0.id}}", or a list of files where the parameter is a list' +
+              (t.takesRequestFiles
+                ? '; or, for the files that came with the request, write {"type": "received"} in the step itself, with "filename" or "index" (counting from 0) for one of them: only "filename" and "index" may be filled in from an earlier step)'
+                : '; the files that came with the request may not be sent to this system)')
             : '';
           return '- ' + t.name + ' (' + kind + '): ' + t.description + '\n  params: ' + JSON.stringify(t.paramSchema) + files;
         })

@@ -185,6 +185,18 @@ function Connector({ connector, onChange }: { connector: ConnectorDto; onChange:
             private files, such as payroll or HR.
           </p>
         </CheckSetting>
+        <CheckSetting
+          saved={connector.takesRequestFiles}
+          busy={busy}
+          save={(takesRequestFiles) => run(() => api('PATCH', '/api/connectors/' + connector.id, { takesRequestFiles }))}
+          label="Files that came with a request may be sent to this system"
+        >
+          <p className="muted small">
+            A request can come with files: an email's attachments, or files attached in Nodstep. Tick this only if a workflow may hand them to this system, for
+            example to file an invoice a supplier sent. Each file is checked first: only documents, pictures and text are sent. Leave it off for a system
+            outside the company that should not get what people send in.
+          </p>
+        </CheckSetting>
         <DownloadHosts connector={connector} busy={busy} save={(downloadHosts) => run(() => api('PATCH', '/api/connectors/' + connector.id, { downloadHosts }))} />
         <PeopleKeys connector={connector} busy={busy} run={run} />
         {waiting > 0 && (

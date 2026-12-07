@@ -86,6 +86,7 @@ export async function listConnectors(): Promise<ConnectorDto[]> {
       lastSyncedAt: c.lastSyncedAt?.toISOString() ?? null,
       lastError: c.lastError,
       filesMayLeave: c.filesMayLeave,
+      takesRequestFiles: c.takesRequestFiles,
       downloadHosts: c.downloadHosts,
       userCredentials: c.userCredentials,
       userKeys: keys.get(c.id) ?? [],
@@ -366,6 +367,7 @@ export async function updateConnector(actor: Actor, connectorId: string, input: 
   if (forgotten) set.configEncrypted = forgotten.configEncrypted;
   if (body.status !== undefined) set.status = body.status;
   if (body.filesMayLeave !== undefined && body.filesMayLeave !== connector.filesMayLeave) set.filesMayLeave = body.filesMayLeave;
+  if (body.takesRequestFiles !== undefined && body.takesRequestFiles !== connector.takesRequestFiles) set.takesRequestFiles = body.takesRequestFiles;
   if (body.downloadHosts !== undefined && !sameJson(body.downloadHosts, connector.downloadHosts)) set.downloadHosts = body.downloadHosts;
   if (body.userCredentials !== undefined && body.userCredentials !== connector.userCredentials) set.userCredentials = body.userCredentials;
   if (body.peopleSignIn !== undefined && body.peopleSignIn !== connector.peopleSignIn) {
@@ -413,6 +415,7 @@ export async function updateConnector(actor: Actor, connectorId: string, input: 
       ...(changed?.clientChanged && storedSecrets(connector).oauth?.tokens ? { signInRemoved: true } : {}),
       ...(body.status !== undefined ? { status: body.status } : {}),
       ...(set.filesMayLeave !== undefined ? { filesMayLeave: set.filesMayLeave } : {}),
+      ...(set.takesRequestFiles !== undefined ? { takesRequestFiles: set.takesRequestFiles } : {}),
       ...(set.downloadHosts !== undefined ? { downloadHosts: set.downloadHosts } : {}),
       ...(set.userCredentials !== undefined ? { userCredentials: set.userCredentials } : {}),
       ...(set.peopleSignIn !== undefined ? { peopleSignIn: set.peopleSignIn } : {}),

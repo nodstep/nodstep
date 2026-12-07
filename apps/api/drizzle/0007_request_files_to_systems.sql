@@ -1,0 +1,1 @@
+ALTER TABLE "connectors" ADD COLUMN "takes_request_files" boolean DEFAULT false NOT NULL;

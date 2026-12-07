@@ -274,7 +274,7 @@ function FileParams({
   return (
     <details className="small" open={fileParams.length > 0}>
       <summary className="muted">Takes a file{fileParams.length ? ': ' + fileParams.join(', ') : '?'}</summary>
-      <p className="muted small">Tick the parameters that take a file of the job, such as a PDF to attach to a record. Text parameters get the file in base64; others get its name, type and contents.</p>
+      <p className="muted small">Tick the parameters that take a file of the job, such as a PDF to attach to a record. Text parameters get the file in base64; others get its name, type and contents. A workflow gives a file another system returned by its id, or the files that came with the request as {'{"type": "received"}'}, where the Connectors page allows that for this system.</p>
       {candidates.map((name) => (
         <label key={name} className="check">
           <input type="checkbox" checked={fileParams.includes(name)} disabled={busy} onChange={(e) => toggle(name, e.target.checked)} /> {name}

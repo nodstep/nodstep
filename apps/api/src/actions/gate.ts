@@ -12,7 +12,7 @@ import { audit } from '../audit';
 import { db } from '../db/client';
 import { approvals, proposedActions, stepRuns } from '../db/schema';
 import { StepError, type JobContext } from '../engine/types';
-import { fileParamValue, keepReturnedFiles, withoutReturnedFiles } from '../services/job-files';
+import { REQUEST_FILES_LABEL, fileParamValue, keepReturnedFiles, namesRequestFiles, requestFilesFor, requestFilesValue, withoutReturnedFiles, type SentRequestFile } from '../services/job-files';
 import { hardRulesFor, ruleRef } from '../services/rules';
 import { loadUserPermissions } from '../services/users';
 import type { ActedAs } from '../services/connector-oauth';
@@ -61,8 +61,8 @@ export function withoutEmptyOptionals(value: unknown, schema: unknown): unknown 
 const usesKeys = (t: RegisteredAction): boolean => t.remote || t.definition.name === 'download_file';
 
 /** Every known action in full, for the workflow creator. */
-export async function actionDescriptions(): Promise<(ActionDefinition & { fileParams: string[]; usesKeys: boolean })[]> {
-  return (await allActions()).map((t) => ({ ...t.definition, fileParams: t.fileParams, usesKeys: usesKeys(t) }));
+export async function actionDescriptions(): Promise<(ActionDefinition & { fileParams: string[]; takesRequestFiles: boolean; usesKeys: boolean })[]> {
+  return (await allActions()).map((t) => ({ ...t.definition, fileParams: t.fileParams, takesRequestFiles: t.takesRequestFiles === true, usesKeys: usesKeys(t) }));
 }
 
 /** Every known action and its class, for the workflow validator. */
@@ -124,8 +124,26 @@ export async function callAction(given: GateCall): Promise<GateResult> {
   // carries them: the job's records, approvals and the audit log keep the ids.
   const properties = ((action.paramSchema as { properties?: Record<string, unknown> }).properties ?? {}) as Record<string, unknown>;
   const sent = { ...call.params };
+  const written = (node.params ?? {}) as Record<string, unknown>;
+  const fromRequest: (Omit<SentRequestFile, 'content'> & { param: string })[] = [];
   for (const param of found.fileParams) {
-    if (param in sent && param in properties) sent[param] = await fileParamValue(call.identity.jobId, sent[param], properties[param], param, found.connectorId ?? null);
+    if (!(param in sent && param in properties)) continue;
+    if (!namesRequestFiles(sent[param])) {
+      sent[param] = await fileParamValue(call.identity.jobId, sent[param], properties[param], param, found.connectorId ?? null);
+      continue;
+    }
+    // Files that came with the request. That a step sends them is fixed when the workflow is approved,
+    // never filled in while it runs: only which of them may come from an earlier step.
+    if (!namesRequestFiles(written[param])) {
+      await deny(call, '"' + param + '" of ' + action.name + ' would get the files that came with the request, but the workflow does not say so as written. Write {"type": "received"} in the step itself, so the person approving the workflow sees it.', { param });
+    }
+    // And they reach another system only where a system admin said they may.
+    if (!found.takesRequestFiles) {
+      await deny(call, 'Files that came with a request may not be sent to ' + (found.connectorName ?? 'this system') + '. A system admin can allow it on the Connectors page ("' + REQUEST_FILES_LABEL + '").', { param });
+    }
+    const files = await requestFilesFor(call.identity.jobId, sent[param]);
+    sent[param] = requestFilesValue(files, properties[param], param);
+    fromRequest.push(...files.map(({ content: _, ...file }) => ({ param, ...file })));
   }
   const validate = ajv.compile(action.paramSchema);
   if (!validate(sent)) {
@@ -185,7 +203,7 @@ export async function callAction(given: GateCall): Promise<GateResult> {
   // The action's own check, if it has one: for example, an email action never
   // reaches people outside the company unless a system admin allows it. Made
   // here, so a test run stops where a real one would.
-  const refusal = await found.check?.({ params: call.params, written: (node.params ?? {}) as Record<string, unknown>, identity: call.identity });
+  const refusal = await found.check?.({ params: call.params, written, identity: call.identity });
   if (refusal) await deny(call, refusal.reason, refusal.detail ?? {});
 
   // In a test run an action with an effect is stubbed. Reads still run, so later steps have real data.
@@ -209,7 +227,19 @@ export async function callAction(given: GateCall): Promise<GateResult> {
   // In the audit log, an approver the step acted as is named: the requester stays the one who asked.
   const by = call.identity.actingFor;
   const audited = () => ({ ...acted(), ...(actedAs === 'approver' && by ? { approver: { id: by.userId, name: by.name, email: by.email }, approverOf: by.approverOf } : {}) });
+  // A request's file handed to another system is recorded, whether the action reads or writes: which
+  // files, by name and fingerprint, and where they went. Never their contents.
+  const recordRequestFiles = async () => {
+    if (!fromRequest.length) return;
+    await audit(db, {
+      actor: { id: call.identity.userId, email: call.identity.email },
+      action: 'request_file.sent',
+      object: 'job:' + call.identity.jobId,
+      detail: { action: action.name, node: call.nodeId, system: found.connectorName ?? null, files: fromRequest },
+    });
+  };
   if (action.repeatable) {
+    await recordRequestFiles();
     const answer = await found.call(sent, call.identity, { nodeId: call.nodeId, onCredentials });
     return { result: await keep(answer), rules: applied, ...acted() };
   }
@@ -244,6 +274,7 @@ export async function callAction(given: GateCall): Promise<GateResult> {
     .returning();
   let answer: unknown;
   try {
+    await recordRequestFiles();
     answer = await found.call(sent, call.identity, { idempotencyKey: proposed!.idempotencyKey, nodeId: call.nodeId, onCredentials });
     // Recorded as done before any file it returned is looked at: a file that cannot be kept must never make it look undone.
     await db.update(proposedActions).set({ status: 'executed', result: withoutReturnedFiles(answer) }).where(eq(proposedActions.id, proposed!.id));

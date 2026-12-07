@@ -1192,6 +1192,32 @@ inserts the contents (base64 for a text parameter; `{ filename, contentType,
 data }` for an object; a list of those for a list) only at the moment of the
 call. Records, approvals and the audit log keep the id, never the contents.
 
+A file parameter can also be given the files that came with the request (an
+email's attachments, or files attached in the web UI), written as
+`{ "type": "received" }` for all of them, or with `"filename"` or `"index"`
+(counting from 0) for one. Four things hold for every such call:
+
+- **The connector allows it.** **Files that came with a request may be sent
+  to this system** on the Connectors page is off by default; while off, the
+  step is refused.
+- **It is written in the workflow.** `"type": "received"` must stand in the
+  step itself, so whoever approves the workflow sees that the step sends the
+  request's files. Only `filename` and `index` may be filled in from an
+  earlier step; a value that turns into `{ "type": "received" }` while the
+  job runs is refused.
+- **Each file is checked first**, as a file from another system is before it
+  is kept: the type is taken from the contents, only the types in the table
+  below pass, and none is larger than `FILE_MAX_MB`. A request's files are
+  stored as they arrived and, with a shared mailbox trigger, may come from
+  anyone, so an archive, a program or an old Office file never reaches
+  another system this way. One refused file stops the step.
+- **It is recorded.** Each call writes `request_file.sent` to the audit log:
+  the action, the step, the system, and each file's name, type, size and
+  SHA-256 fingerprint. Never the contents.
+
+Only the files of the request that started the job can be named, never those
+of another job or of a later reply.
+
 ### Files from connected systems
 
 Every job has its own file store. Files arrive from the request, from
@@ -1707,7 +1733,9 @@ any action. For every call it checks, in order:
 1. The action is the one listed at this step of this workflow version.
 2. An imported action has been classified by an administrator.
 3. The parameters, with empty optional fields removed and file contents
-   inserted, match the action's schema.
+   inserted, match the action's schema. Files that came with the request are
+   inserted only where the workflow says so as written and the connector
+   allows it, after the same type check as files from other systems.
 4. The requester's groups allow the action and its class.
 5. Every hard `check` rule in scope passes.
 6. A write has an approval before it in the definition, and one of those
@@ -1828,6 +1856,8 @@ pages.
 - [ ] Leave `OUTSIDE_EMAIL` off unless a workflow needs it, and leave
       **Files from this system may go to other systems and to people outside
       the company** off for sensitive systems.
+- [ ] Leave **Files that came with a request may be sent to this system**
+      off for any system that should not receive what people send in.
 - [ ] Give connectors the narrowest credentials their actions need, and
       classify every action deliberately.
 - [ ] Review group permissions, especially `actions.write` and
