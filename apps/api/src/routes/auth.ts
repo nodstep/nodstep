@@ -119,9 +119,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   /**
    * The installer's first page. With the setup code from the server log, it
    * creates the admin account and signs the admin in. Until the installation
-   * is finished it can be used again, with the same email address, to get
-   * back in: the password given becomes the admin's password. That is how
-   * an admin who closed the browser, or forgot the password, carries on.
+   * is finished, the admin who started it, and nobody else, can use it again
+   * to get back in. With the password they chose, at any time. With the
+   * setup code and a new password, which becomes theirs, for a day after
+   * they started: that is how an admin who forgot the password carries on.
+   * Where no setup code is asked for there is nothing to show who is
+   * asking, so only the password gets them back in.
    */
   app.post('/api/setup', limited(10), async (req, reply) => {
     const body = SetupBody.parse(req.body);
@@ -140,17 +143,28 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       const admins = await systemAdmins(tx);
 
       if (admins.length > 0) {
-        // Carrying on: only as the admin who started.
-        const admin = admins.find((a) => a.email === email);
-        if (!admin) throw new HttpError(400, 'Use the email address you gave when you started setting up.');
-        // The code is in the server log for anyone who can read it, so it gets the admin back in only
-        // for a short while. After that the admin signs in like everyone else.
+        // Carrying on: only as the admin who started, the first one. A system admin added since signs in once setup is finished.
+        const admin = admins[0]!;
+        if (admin.email !== email) throw new HttpError(400, 'Use the email address you gave when you started setting up.');
+        const [row] = await tx.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, admin.id));
+        if (await verifyPassword(body.password, row?.passwordHash ?? null)) {
+          await audit(tx, { actor: { id: admin.id, email }, action: 'setup.resumed', object: `user:${admin.id}`, detail: { with: 'password' } });
+          return createSession(tx, admin.id, 'setup');
+        }
+        // Not their password. A new one is taken only with the setup code, which is in the server log for
+        // anyone who can read it, so only for a short while.
+        const refuse = async (status: number, message: string): Promise<never> => {
+          // Outside the transaction, so that the refusal is kept.
+          await audit(db, { actor: null, action: 'setup.resume_refused', detail: { email, ip: req.ip } });
+          throw new HttpError(status, message);
+        };
+        if (!setupCodeRequired()) await refuse(401, 'That is not the password you chose when you started setting up. This installation asks for no setup code, so only that password carries on.');
         if (Date.now() - admin.createdAt.getTime() > SETUP_RESUME_HOURS * 3_600_000) {
-          throw new HttpError(409, 'Setup was started more than ' + SETUP_RESUME_HOURS + ' hours ago, so the setup code no longer signs the admin in. Sign in with your password, or choose "Forgot your password?".');
+          await refuse(409, 'Setup was started more than ' + SETUP_RESUME_HOURS + ' hours ago, so the setup code no longer sets a new password. Carry on with the password you chose when you started. If you have lost it, run the reset-password command on the server.');
         }
         await tx.update(users).set({ passwordHash, ...(body.name ? { name: body.name } : {}) }).where(eq(users.id, admin.id));
         await tx.delete(sessions).where(eq(sessions.userId, admin.id));
-        await audit(tx, { actor: { id: admin.id, email }, action: 'setup.resumed', object: `user:${admin.id}` });
+        await audit(tx, { actor: { id: admin.id, email }, action: 'setup.resumed', object: `user:${admin.id}`, detail: { with: 'setup code' } });
         return createSession(tx, admin.id, 'setup');
       }
 

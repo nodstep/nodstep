@@ -9,6 +9,7 @@
  */
 import OpenAI from 'openai';
 import { PROVIDERS } from '@nodstep/shared';
+import { StepError } from '../engine/types';
 import { ModelError, type CompleteRequest, type CompleteResult, type ModelAdapter, type ModelFile } from './adapter';
 import { noteKeyRefused, noteKeyWorks } from './key-check';
 import { listingFailure, type Listing } from './listing';
@@ -172,6 +173,8 @@ function toModelError(err: unknown, baseUrl: string): ModelError {
     return new ModelError('provider', 'The AI server refused the API key, or it needs one.', false, { cause: err });
   }
   if (err instanceof OpenAI.RateLimitError) return new ModelError('provider', 'The AI server is rate limiting requests.', true, { cause: err });
+  // An address Nodstep does not connect to: said as it is, and trying again would not help.
+  if (err instanceof OpenAI.APIConnectionError && err.cause instanceof StepError) return new ModelError('provider', err.cause.message, false, { cause: err });
   if (err instanceof OpenAI.APIConnectionError) return new ModelError('provider', unreachable(baseUrl), true, { cause: err });
   if (err instanceof OpenAI.APIError) {
     const status = typeof err.status === 'number' ? err.status : 0;
@@ -196,7 +199,7 @@ export async function listCompatibleModels(connection: { baseUrl?: string; apiKe
       signal: AbortSignal.timeout(20_000),
     });
   } catch (err) {
-    if (err instanceof Error && err.name === 'TimeoutError') throw err;
+    if (err instanceof Error && (err.name === 'TimeoutError' || err instanceof StepError)) throw err;
     throw new Error(unreachable(connection.baseUrl));
   }
   if (!res.ok) throw new Error(await listingFailure(res));

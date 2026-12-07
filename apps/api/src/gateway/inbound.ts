@@ -63,6 +63,11 @@ export const CONFIRM_HOURS = 72;
  * email them a request to confirm.
  */
 const CONFIRM_PER_HOUR = 10;
+/**
+ * One person's emails that are acted on in an hour, as for Slack. Each can cost a call to the
+ * AI and start a job, and more than this in an hour is not a person writing.
+ */
+export const EMAILS_PER_HOUR = 60;
 
 export class Gateway {
   constructor(private readonly deps: { model: ModelAdapter }) {}
@@ -86,6 +91,21 @@ export class Gateway {
     const auth = await authForUser(sender.userId);
     if (!auth) return this.quarantine(email, 'The sender is not an active user.');
     if (!sender.recipientSigned) return this.askToConfirm(email, raw, auth);
+    const [recent] = await db
+      .select({ n: count() })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.channel, 'email'),
+          eq(messages.direction, 'inbound'),
+          eq(messages.from, auth.user.email),
+          gt(messages.createdAt, new Date(Date.now() - 3_600_000)),
+          sql`${messages.authResult}->>'disposition' = 'accepted'`,
+        ),
+      );
+    if (Number(recent?.n ?? 0) >= EMAILS_PER_HOUR) {
+      return this.quarantine(email, 'More emails came from this sender in an hour than Nodstep acts on (' + EMAILS_PER_HOUR + '), so this one was left alone.');
+    }
     const message = await this.store(email, { disposition: 'accepted', dmarc: 'pass', checkedBy: senderCheck() });
     return this.handle(email, message, auth);
   }
@@ -157,8 +177,9 @@ export class Gateway {
   }
 
   /**
-   * The sender's own mail system signed the email, but not the To or Cc line naming the AI
-   * mailbox: it may be an email they wrote to someone else, sent on to the AI mailbox. Keep
+   * The email is genuinely the sender's, but their mail system did not sign the To or Cc line
+   * naming the AI mailbox, or its subject or Message-ID: it may be an email they wrote to
+   * someone else, sent on to the AI mailbox, or an old one sent again with those changed. Keep
    * it, start nothing, and ask the sender, at their own address, to confirm it. The link
    * carries a secret that is in no email but that one, so nobody else can confirm it.
    */
@@ -171,7 +192,7 @@ export class Gateway {
       return this.quarantine(email, 'Too many emails from this sender are waiting to be confirmed, so no more requests to confirm were sent this hour.');
     }
 
-    const reason = 'The sender\'s mail system does not sign the To line, so Nodstep cannot tell the email was written to the AI. The sender was asked to confirm it.';
+    const reason = 'The sender\'s mail system does not sign the To line, the subject or the Message-ID, and the email did not come straight from it, so Nodstep cannot tell the sender wrote it to the AI as it reads. The sender was asked to confirm it.';
     const message = await this.store(email, { disposition: 'awaiting_confirmation', checkedBy: senderCheck(), reason });
     const token = newToken();
     const [confirmation] = await db
@@ -185,6 +206,13 @@ export class Gateway {
       })
       .returning();
     const words = email.authorText.trim();
+    // A reply to an approval or a question can be given in Nodstep instead, where the person is
+    // signed in and nothing needs confirming. Say so only for an email Nodstep sent to them.
+    const item = itemOfMessageId(email.inReplyTo);
+    const [asked] = item
+      ? await db.select({ to: messages.to }).from(messages).where(and(eq(messages.messageId, email.inReplyTo!), eq(messages.direction, 'outbound')))
+      : [];
+    const inNodstep = item && asked?.to.some((a) => a.toLowerCase() === auth.user.email) ? await itemLink(item) : null;
     try {
       await sendPlatformMail({
         to: [auth.user.email],
@@ -196,12 +224,13 @@ export class Gateway {
           'Subject: ' + (email.subject || '(no subject)'),
           ...(words ? ['', ...(words.length > 300 ? words.slice(0, 299) + '…' : words).split('\n').map((line) => '> ' + line)] : []),
           '',
-          'Your email service signs who an email is from, but not who it was sent to. So Nodstep cannot be sure you wrote this email to the AI, and not to someone else who then passed it on.',
+          'Your email service signs who an email is from, but not everything else Nodstep goes by: who it was sent to, its subject and its Message-ID. So Nodstep cannot be sure you wrote this email to the AI as it reads, and that nobody else passed it on or sent it again.',
           '',
           'If you sent it to the AI, confirm it here:',
           appUrl('/auth/confirm-request#token=' + token),
           '',
           'The link works once and expires in ' + CONFIRM_HOURS / 24 + ' days. Replying to this email does not confirm it. If you did not send this email to the AI, ignore this message: nothing will happen.',
+          ...(inNodstep ? ['', 'Next time, you can skip this step: decide or answer in Nodstep with the link in the request email. Nothing needs confirming there:', inNodstep] : []),
         ].join('\n'),
       });
     } catch (err) {
@@ -272,10 +301,17 @@ export class Gateway {
 
   /* ---------- A reply about an existing job ---------- */
 
-  /** The approval or question this email replies to: only an email the platform sent to this person. */
-  private async answeredItem(email: InboundEmail, auth: AuthContext): Promise<string | null> {
+  /**
+   * The approval or question this email replies to: only an email the platform sent to this
+   * person, and only under its own subject, which names the job. The Message-ID of that email
+   * travels with everything the person sends on from its thread, so someone who has seen it
+   * could write to them about something else under that Message-ID, with the AI's address to
+   * reply to. The reply to such an email carries their subject, not the job's.
+   */
+  private async answeredItem(email: InboundEmail, auth: AuthContext, job: JobRow): Promise<string | null> {
     const item = itemOfMessageId(email.inReplyTo);
     if (!item) return null;
+    if (!email.subject.toLowerCase().includes('[job-' + job.number + ']')) return null;
     const [sent] = await db
       .select({ to: messages.to })
       .from(messages)
@@ -294,7 +330,7 @@ export class Gateway {
     // A decision by email counts only as a reply to the email that asked for it. Matching by the
     // job alone would let anyone who can get a "Yes" out of the approver, for example by writing
     // to them with the job number and the AI's address to reply to, decide in their name.
-    const answered = await this.answeredItem(email, auth);
+    const answered = await this.answeredItem(email, auth, job);
     const mine = [
       ...pendingApprovals
         .filter(({ approval, step }) => mayDecide(auth, approval, step.input as ApprovalStepInput, version!.workflowId, job.requesterUserId))
@@ -307,7 +343,7 @@ export class Gateway {
       const lines = [
         answered
           ? 'What your reply answers is no longer waiting for you, so nothing has changed.'
-          : 'Your reply does not answer an email that asked you to decide, so nothing has changed. To decide by email, reply to that email itself.',
+          : 'Your reply does not answer an email that asked you to decide, so nothing has changed. To decide by email, reply to that email itself, and leave its subject as it is.',
         '',
         mine.length > 1 ? 'Or decide each one here:' : 'Or decide here:',
       ];

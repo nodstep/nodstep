@@ -13,9 +13,9 @@ import { CreateMailboxSchema, UpdateMailboxSchema, type MailboxDto, type Mailbox
 import { audit, type Actor } from '../audit';
 import { config } from '../config';
 import { db } from '../db/client';
-import { auditLog, messageAttachments, messages, sharedMailboxes, triggerDeliveries, triggerSources } from '../db/schema';
+import { auditLog, messageAttachments, messages, settings, sharedMailboxes, triggerDeliveries, triggerSources } from '../db/schema';
 import { HttpError } from '../errors';
-import { readNewMail, testMailbox, type MailboxConnection } from '../gateway/imap';
+import { readNewMail, testMailbox, type MailboxConnection, type MailboxCursor } from '../gateway/imap';
 import { ownAddress } from '../gateway/outbound';
 import { parseEmail } from '../gateway/parse';
 import { decryptSecrets, encryptSecrets } from './secrets';
@@ -25,6 +25,9 @@ type MailboxRow = typeof sharedMailboxes.$inferSelect;
 
 /** How long one worker may hold a mailbox while reading it. */
 const LOCK_MINUTES = 10;
+
+/** Where it is kept which message of a shared mailbox is being read now: this, then the mailbox's id. */
+const TRYING_KEY_PREFIX = 'shared_mailbox_trying:';
 
 function connectionOf(row: MailboxRow): MailboxConnection {
   return {
@@ -279,15 +282,22 @@ export async function pollSharedMailboxes(): Promise<number> {
       .returning();
     if (!row) continue;
     try {
+      // Which message is being read is kept apart from the mailbox's own row, under the mailbox's id.
+      const tryingKey = TRYING_KEY_PREFIX + row.id;
+      const [trying] = await db.select().from(settings).where(eq(settings.key, tryingKey));
       await readNewMail(
         connectionOf(row),
-        { uidValidity: row.uidValidity, lastUid: row.lastUid },
+        { uidValidity: row.uidValidity, lastUid: row.lastUid, trying: (trying?.value as MailboxCursor['trying']) ?? null },
         async (raw) => {
           const result = await receiveSharedMail(row, raw);
           started += result.jobIds.length;
           console.log('Shared mailbox "' + row.name + '": ' + result.disposition + (result.reason ? ' (' + result.reason + ')' : ''));
         },
-        (cursor) => db.update(sharedMailboxes).set(cursor).where(eq(sharedMailboxes.id, row.id)),
+        async ({ trying: now, ...cursor }) => {
+          await db.update(sharedMailboxes).set(cursor).where(eq(sharedMailboxes.id, row.id));
+          if (now) await db.insert(settings).values({ key: tryingKey, value: now }).onConflictDoUpdate({ target: settings.key, set: { value: now } });
+          else await db.delete(settings).where(eq(settings.key, tryingKey));
+        },
       );
       await db.update(sharedMailboxes).set({ lastCheckedAt: new Date(), lastError: null, lockedUntil: null }).where(eq(sharedMailboxes.id, row.id));
     } catch (err) {

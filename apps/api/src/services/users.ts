@@ -288,9 +288,15 @@ export async function changeEmail(
   await tx.delete(emailChanges).where(eq(emailChanges.userId, change.userId));
   // Sign-in and password links already sent to the old address stop working.
   await tx.delete(loginTokens).where(and(eq(loginTokens.userId, change.userId), isNull(loginTokens.usedAt)));
-  // An admin moving an account, for example to someone who took over the role, signs out whoever
-  // held it. A person who moved their own account stays signed in.
-  if (change.byAdmin) await tx.delete(sessions).where(eq(sessions.userId, change.userId));
+  // An admin may be moving the account to someone who took over the role, so whoever held it
+  // keeps no way in: they are signed out, and the password, the Slack account and the person's
+  // own sign-ins to other systems, which were all theirs, go. Whoever reads the new address
+  // chooses a password from there. A person who moved their own account keeps everything.
+  if (change.byAdmin) {
+    await tx.delete(sessions).where(eq(sessions.userId, change.userId));
+    await tx.update(users).set({ passwordHash: null, slackUserId: null, slackName: null, slackLinkedAt: null }).where(eq(users.id, change.userId));
+    await tx.delete(connectorUserCredentials).where(eq(connectorUserCredentials.userId, change.userId));
+  }
   await audit(tx, {
     actor: change.actor,
     action: 'user.email_changed',
@@ -312,6 +318,12 @@ export async function sendEmailChangedNotice(change: { name: string; from: strin
       '',
       `From now on, sign in with ${change.to}. Emails to the AI count as yours only when they come from that address.`,
       '',
+      ...(change.byAdmin
+        ? [
+            'The account\'s password, its link to Slack and its own sign-ins to other systems were removed with the old address. To sign in, choose "Forgot your password?" on the sign-in page and give the new address.',
+            '',
+          ]
+        : []),
       'If you did not expect this, tell your system admin.',
     ].join('\n'),
   });

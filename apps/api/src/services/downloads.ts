@@ -11,7 +11,9 @@
  * - the name is looked up once and the connection goes to that address, so
  *   the name cannot point elsewhere between the check and the download;
  * - an address inside a network (private, loopback) is refused unless the
- *   admin named that exact host; link-local and metadata addresses always;
+ *   admin named that exact host, and, with several companies hosted, unless
+ *   whoever runs the server allowed it too; link-local and metadata
+ *   addresses always;
  * - redirects are followed only to allowed hosts, at most three;
  * - the connector's credentials go only to its own server;
  * - size and time are limited.
@@ -27,6 +29,7 @@ import { db } from '../db/client';
 import { connectors } from '../db/schema';
 import { StepError } from '../engine/types';
 import { addressKind } from './addresses';
+import { insideAllowed } from './guarded-fetch';
 import { signInHeaders, type Requester } from './connector-oauth';
 
 export { addressKind };
@@ -97,6 +100,10 @@ async function checkedAddresses(url: URL, allowed: Allowed): Promise<{ address: 
     if (kind === 'never') throw new StepError(host + ' points to an address Nodstep never downloads from (' + address + ').');
     if (kind === 'inside' && !allowed.exact) {
       throw new StepError(host + ' points to an address inside a network (' + address + '). A system admin can allow it by listing ' + host + ' itself, not *., for the connector on the Connectors page.');
+    }
+    // With several companies hosted, the network inside is the server's, not the company's.
+    if (kind === 'inside' && !insideAllowed(host)) {
+      throw new StepError(host + ' points to an address inside the network of the server Nodstep runs on (' + address + '). With several companies hosted, only whoever runs the server can allow it, by listing ' + host + ' in INSIDE_HOSTS.');
     }
   }
   // Connect to the address as found; it was judged by the IPv4 address it carries, if any.

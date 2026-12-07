@@ -306,7 +306,7 @@ describe('for the requester of a job asked for in Slack', () => {
 
 describe('for the requester of a job asked for by email', () => {
   const email = (body: string) =>
-    ['Authentication-Results: mx.acme.test; dmarc=pass header.from=acme.test', 'From: mei@acme.test', 'To: ai@acme.test', 'Subject: Label printers', 'Message-ID: <in-' + ++sent + '@mail.acme.test>', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', body].join('\r\n');
+    ['Authentication-Results: mx.acme.test; spf=pass smtp.mailfrom=acme.test; dmarc=pass header.from=acme.test', 'From: mei@acme.test', 'To: ai@acme.test', 'Subject: Label printers', 'Message-ID: <in-' + ++sent + '@mail.acme.test>', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', body].join('\r\n');
 
   it('an approval is asked by email, even though they linked Slack', async () => {
     await setUp(ASK);

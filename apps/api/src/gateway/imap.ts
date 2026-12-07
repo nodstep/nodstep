@@ -20,7 +20,19 @@ export interface MailboxConnection {
 export interface MailboxCursor {
   uidValidity: string | null;
   lastUid: number;
+  /**
+   * The message being read now, and how many times reading it has begun. Kept only while it
+   * is being read: if the program stops in the middle, the next start finds it here.
+   */
+  trying?: { uid: number; attempts: number } | null;
 }
+
+/**
+ * How many times reading one message is begun. A message that stops the program each time,
+ * or that it never finishes reading, is left alone after that, so it cannot hold up the
+ * mailbox for good.
+ */
+export const MAX_ATTEMPTS = 3;
 
 /** The most messages taken from a mailbox in one pass; the rest wait for the next. */
 const MAX_PER_PASS = 50;
@@ -56,9 +68,11 @@ export async function testMailbox(conn: MailboxConnection): Promise<number> {
  * Read the messages that arrived in a mailbox (the AI mailbox or a shared
  * one) since the cursor,
  * oldest first, without changing the mailbox in any way: nothing is marked
- * as read, moved or deleted. `handle` is told the new cursor after each
- * message so progress survives a stop. The first pass over a mailbox only
- * notes where it ends: mail that was already there is left alone.
+ * as read, moved or deleted. The new cursor is saved after each message so
+ * progress survives a stop, and before each message it is saved that the
+ * message is being tried: one that stops the program is tried at most
+ * MAX_ATTEMPTS times. The first pass over a mailbox only notes where it
+ * ends: mail that was already there is left alone.
  */
 export async function readNewMail(
   conn: MailboxConnection,
@@ -72,19 +86,29 @@ export async function readNewMail(
     const uidValidity = String(box.uidValidity);
     if (cursor.uidValidity !== uidValidity) {
       // First pass, or the server renumbered the folder: start from its end.
-      await saveCursor({ uidValidity, lastUid: box.uidNext - 1 });
+      await saveCursor({ uidValidity, lastUid: box.uidNext - 1, trying: null });
       return 0;
     }
     const found = (await client.search({ uid: cursor.lastUid + 1 + ':*' }, { uid: true })) || [];
     // "n:*" always matches the newest message, even when it is older than n.
     const uids = found.filter((uid) => uid > cursor.lastUid).sort((a, b) => a - b).slice(0, MAX_PER_PASS);
     let handled = 0;
+    let lastUid = cursor.lastUid;
     for (const uid of uids) {
+      const attempts = cursor.trying?.uid === uid ? cursor.trying.attempts : 0;
+      if (attempts >= MAX_ATTEMPTS) {
+        console.error('Skipped message uid ' + uid + ' in ' + conn.folder + ': reading it was begun ' + attempts + ' times and never finished.');
+        lastUid = uid;
+        await saveCursor({ uidValidity, lastUid, trying: null });
+        continue;
+      }
+      await saveCursor({ uidValidity, lastUid, trying: { uid, attempts: attempts + 1 } });
       // A message far larger than any real request is skipped before it is downloaded and read.
       const header = await client.fetchOne(String(uid), { size: true }, { uid: true });
       if (header && header.size && header.size > MAX_MESSAGE_BYTES) {
         console.error('Skipped message uid ' + uid + ' in ' + conn.folder + ': ' + Math.round(header.size / 1024 / 1024) + ' MB is more than ' + MAX_MESSAGE_BYTES / 1024 / 1024 + ' MB');
-        await saveCursor({ uidValidity, lastUid: uid });
+        lastUid = uid;
+        await saveCursor({ uidValidity, lastUid, trying: null });
         continue;
       }
       const message = await client.fetchOne(String(uid), { source: true }, { uid: true });
@@ -97,7 +121,8 @@ export async function readNewMail(
         }
         handled++;
       }
-      await saveCursor({ uidValidity, lastUid: uid });
+      lastUid = uid;
+      await saveCursor({ uidValidity, lastUid, trying: null });
     }
     return handled;
   });

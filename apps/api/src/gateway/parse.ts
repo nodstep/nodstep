@@ -39,16 +39,28 @@ export interface InboundEmail {
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
-/** Lines that mark the start of quoted or forwarded content. */
+/** A quoted line. */
+const QUOTED = /^\s*>/;
+
+/**
+ * Lines that mark the start of quoted or forwarded content. Anyone can write
+ * to the mailbox, so each pattern must take time in proportion to the line
+ * and no more: none has two open-ended parts that can share the same text.
+ */
 const MARKERS = [
-  /^\s*>/, // quoted line
   /^-{2,}\s*Original Message\s*-{2,}/i,
   /^-{3,}\s*Forwarded message\s*-{3,}/i,
   /^Begin forwarded message:/i,
   /^_{10,}\s*$/, // Outlook separator
   /^在.+写道[:：]\s*$/,
-  /^.+於.+寫道[:：]\s*$/,
+  /^.[^於]*於.+寫道[:：]\s*$/,
 ];
+
+/**
+ * A line that introduces quoted text is a short one. Longer lines are not
+ * tried against the markers at all, whatever patterns are added later.
+ */
+const MAX_MARKER_LINE = 1000;
 const HEADER_LINE = /^(From|Sent|Date|To|Subject|发件人|發件人|寄件者|发送时间|主题|主旨)\s*[:：]/i;
 
 /**
@@ -61,10 +73,11 @@ export function splitAuthorText(body: string): { authorText: string; quotedData:
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const next = lines[i + 1] ?? '';
-    const attribution = /^On\s.+/.test(line) && (/wrote:\s*$/.test(line) || /wrote:\s*$/.test(next));
+    const short = line.length <= MAX_MARKER_LINE;
+    const attribution = short && /^On\s/.test(line) && (line.trimEnd().endsWith('wrote:') || (next.length <= MAX_MARKER_LINE && next.trimEnd().endsWith('wrote:')));
     // A block of mail headers inside the body: "From: ..." followed by "Sent:", "To:" or "Subject:".
     const headerBlock = HEADER_LINE.test(line) && lines.slice(i + 1, i + 5).some((l) => HEADER_LINE.test(l));
-    if (attribution || headerBlock || MARKERS.some((m) => m.test(line))) {
+    if (QUOTED.test(line) || attribution || headerBlock || (short && MARKERS.some((m) => m.test(line)))) {
       cut = i;
       break;
     }
@@ -83,8 +96,13 @@ const addresses = (field: unknown): string[] => {
     .filter(Boolean);
 };
 
-/** Headers RFC 5322 allows at most once that decide who a message is from and to. */
-const SINGLE_HEADERS = ['from', 'sender', 'reply-to', 'to', 'cc'];
+/**
+ * Headers RFC 5322 allows at most once that decide who a message is from and to, what it is
+ * about, and which message and conversation it is. The parser reads the first of two and a
+ * DKIM signature covers the last, so a second one placed on top of a genuine email would
+ * be read in place of the signed one.
+ */
+const SINGLE_HEADERS = ['from', 'sender', 'reply-to', 'to', 'cc', 'subject', 'date', 'message-id', 'in-reply-to', 'references'];
 
 /** Parse a raw RFC 5322 message. */
 export async function parseEmail(raw: Buffer | string): Promise<InboundEmail> {

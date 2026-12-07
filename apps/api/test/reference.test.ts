@@ -113,7 +113,7 @@ beforeEach(async () => {
 /* ---------- Mail ---------- */
 
 let counter = 0;
-const PASS = 'Authentication-Results: mx.acme.test; spf=pass; dkim=pass; dmarc=pass (p=REJECT) header.from=acme.test';
+const PASS = 'Authentication-Results: mx.acme.test; spf=pass smtp.mailfrom=acme.test; dkim=pass; dmarc=pass (p=REJECT) header.from=acme.test';
 
 interface Mail {
   from?: string;
