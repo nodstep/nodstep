@@ -113,8 +113,14 @@ definition.
 | `discarded` | A draft that was replaced or discarded. |
 
 - **Approving a draft** makes it the active version. Only a system admin may
-  do it, as only system admins write, test, retire and delete workflows and
-  set up their triggers. The author of a draft may approve it.
+  do it, as only system admins write, test, rename, retire and delete
+  workflows and set up their triggers. The author of a draft may approve it.
+- **Renaming a workflow** (the **Rename** button on its page, or
+  `PATCH /api/workflows/:id`) changes only its name. Its versions, jobs,
+  triggers, rules and permissions stay, as they refer to the workflow by id.
+  No two workflows may have names that differ only in case, and a name may not
+  hold line breaks, other control characters or text-direction marks. A
+  workflow file loaded later under the old name adds a new workflow.
 - **Drafts written by AI** (from **Workflows → New workflow**, or a change
   request in plain words) and manual edits in the web UI are always saved as
   drafts.

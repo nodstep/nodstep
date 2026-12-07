@@ -74,7 +74,8 @@ arrives in a shared mailbox.
 ## Rules
 
 Rules say how the company works. System admins manage them on the **Rules**
-page. A rule can apply to the whole company, one workflow or one step.
+page. A rule can apply to the whole company, one workflow, one step or, for
+limits and checks, one action wherever it is used.
 There are four kinds:
 
 - **Guidance** in plain language, such as *"Reply to customers in the language
