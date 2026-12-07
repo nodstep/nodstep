@@ -141,6 +141,14 @@ describe('the tenants file', () => {
     expect(problem([one('Not An Id', a)])).toMatch(/lower-case/);
   });
 
+  it('refuses a setup code of its own that is easier to guess than a made one', () => {
+    expect(problem([one('a', { ...a, SETUP_CODE: 'abc' })])).toMatch(/at least 16 characters.*SETUP_CODE/s);
+    // Spaces and hyphens do not count: they are dropped when the code is typed.
+    expect(problem([one('a', { ...a, SETUP_CODE: 'AB-CD-EF-GH-JK-LM-NP-Q' })])).toMatch(/at least 16 characters/);
+    expect(problem([one('a', { ...a, SETUP_CODE: 'ABCD-EFGH-JKLM-NPQR' })])).toBe('');
+    expect(problem([one('a', { ...a, SETUP_CODE: 'off' })])).toBe('');
+  });
+
   it('never hands one company the shared mailbox or domains', () => {
     const shared = {
       ...env,

@@ -1,12 +1,16 @@
 # `docker compose up` brings up a working instance at http://localhost:3000.
-# No .env file is needed: a system admin sets everything up in the web UI.
-# A .env file next to this one can still preset values; see .env.example.
+# It needs a .env file next to this one with a random database password:
+#
+#   echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
+#
+# Everything else a system admin sets up in the web UI. The .env file can
+# still preset other values; see .env.example.
 services:
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: nodstep
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nodstep}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env to a long random password of letters and digits. See the README.}
       POSTGRES_DB: nodstep
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -29,7 +33,7 @@ services:
     build: .
     image: nodstep
     environment: &app-env
-      DATABASE_URL: postgres://nodstep:${POSTGRES_PASSWORD:-nodstep}@postgres:5432/nodstep
+      DATABASE_URL: postgres://nodstep:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env to a long random password of letters and digits. See the README.}@postgres:5432/nodstep
       APP_URL: ${APP_URL:-http://localhost:${PORT:-3000}}
       SMTP_URL: ${SMTP_URL:-smtp://mailpit:1025}
       # Tells the app that mail sent there is caught, not delivered, and where to read it.
