@@ -1194,7 +1194,9 @@ removing a key is recorded in the audit log (`connector.user_key_set`,
 it used in the step's trace (`actedAs`: `requester` or `shared`), shown on
 the job page, and in the `action.write_executed` audit entry for writes.
 
-People's keys are removed with their connector or their user, and when the
+People's keys are removed with their connector or their user, when a system
+admin moves the user to another email address (see
+[Passwords and sign-in limits](#passwords-and-sign-in-limits)), and when the
 connector's address moves to another server (as with the shared headers);
 they are kept when the address changes on the same server.
 
@@ -1757,7 +1759,8 @@ address of each of these; for another server, such as vLLM or LiteLLM, give
 its address, which ends in `/v1` for most. The key is optional, since Ollama
 and LM Studio take none.
 
-A key belongs to the address it was given for. When the address is changed,
+A key belongs to the address it was given for. When the address is changed
+(slashes at its end do not count),
 the saved key is not used with the new one, in a test or after saving, until
 a key is typed with it; a key from the environment goes only to the
 environment's address.
@@ -2003,6 +2006,18 @@ themselves with a token or signature are exempt: `POST /api/events/:id`,
   reveals whether the address has an account.
 - Accounts can be given an expiry date; the worker disables expired accounts
   within a minute and ends their sessions.
+- A person changes their own email address with their current password (if
+  they have one) and a link sent to the new address, which works once and for
+  24 hours; the address changes only when it is opened. A system admin can
+  change it directly under **Admin → Users**, for someone who cannot confirm
+  it, such as with single sign-on. Either way, the change is refused while
+  another user has the address or an active or draft workflow step names the
+  old one; unused sign-in and password links stop working; the old address is
+  told; and `user.email_changed` is recorded in the audit log. When an admin
+  makes the change, the account may now belong to someone else, so whoever
+  held it keeps no way in: their sessions end, and the password, the Slack
+  link and their own connector sign-ins and keys are removed. The new address
+  is told too, and chooses a password with **Forgot your password?**.
 
 ### File serving
 
