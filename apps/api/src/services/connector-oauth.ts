@@ -100,6 +100,9 @@ export interface StoredSecrets {
 
 export const storedSecrets = (row: Pick<ConnectorRow, 'configEncrypted'>): StoredSecrets => decryptSecrets<StoredSecrets>(row.configEncrypted) ?? {};
 
+/** How long one call to a sign-in service may take. */
+const SIGN_IN_TIMEOUT_MS = 30_000;
+
 const hostOf = (url: string): string => {
   try {
     return new URL(url).host;
@@ -114,7 +117,9 @@ const hostOf = (url: string): string => {
  * undici's it could not tell a refused renewal from a service that is down.
  */
 const signInFetch = async (input: string | URL, init?: RequestInit): Promise<Response> => {
-  const res = await guardedFetch(input, init);
+  // A sign-in service that never answers must not hold a sign-in, or a renewal and the row it has locked, for good.
+  const limit = AbortSignal.timeout(SIGN_IN_TIMEOUT_MS);
+  const res = await guardedFetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, limit]) : limit });
   const body = [101, 204, 205, 304].includes(res.status) ? null : await res.arrayBuffer();
   return new Response(body, { status: res.status, statusText: res.statusText, headers: new Headers([...res.headers]) });
 };

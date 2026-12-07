@@ -577,6 +577,16 @@ So set `TRUST_PROXY` only where Nodstep can be reached through the proxy
 alone: with `BIND_ADDRESS=127.0.0.1` for a proxy on the same computer, or a
 firewall that lets only the proxy in.
 
+The proxy must set `X-Forwarded-Host` and `X-Forwarded-Proto` itself, and not
+pass on what a client sent. With several companies hosted, the host name
+picks the company, so a proxy that passes a client's `X-Forwarded-Host` on
+would let a client reach one company's address under a rule written for
+another.
+
+Requests that change something are accepted only from Nodstep's own pages.
+Where Nodstep is served over https, a page at the same name over plain http
+does not count as its own.
+
 ### Database password
 
 Compose needs `POSTGRES_PASSWORD` in `.env` and does not start without it.
@@ -725,8 +735,13 @@ overrides a variable; a dash means environment only.
 
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
+<<<<<<< HEAD
 | `CONNECTOR_SECRET_KEY` | generated | — | Key for encrypting stored credentials (at least 16 characters). Unset: a random key is generated at first start and kept as `secret.key` in the data folder. |
 | `SETUP_CODE` | generated | — | The code the setup page asks for (at least 16 characters, not counting spaces and hyphens), or `off`. |
+=======
+| `CONNECTOR_SECRET_KEY` | generated | — | Key for encrypting stored credentials (at least 16 characters; a random one of 32 or more is advised, such as the output of `openssl rand -hex 32`, and a shorter one is warned about at start). Unset: a random key is generated at first start and kept as `secret.key` in the data folder. |
+| `SETUP_CODE` | generated | — | The code the setup page asks for (at least 3 characters), or `off`. |
+>>>>>>> Close smaller gaps in sign-in, email, connectors and the engine
 | `SESSION_DAYS` | `30` | — | How long a sign-in session lasts. |
 | `LOGIN_LINK_MINUTES` | `15` | — | How long a password-reset link works. |
 | `INVITE_LINK_DAYS` | `7` | — | How long an invitation link works. |
@@ -821,6 +836,10 @@ can be tested.
   `noreply`-type senders and Nodstep's own messages.
 - Every outgoing message carries the job number in its subject (`[JOB-1234]`)
   and standard threading headers, so replies return to the job.
+- An email is added to a job only when the job concerns its sender: they
+  asked for it, it waits for them, Nodstep has written to them about it, or
+  they are a system admin. Anyone else who names a job by its number is told
+  that their email was not added.
 
 ### Who may write to the AI
 
@@ -908,6 +927,9 @@ attachments are not stored. System admins are notified by email, at most once
 every ten minutes. **Admin → Received email** lists every message received
 with what became of it (job started, quarantined and why, ignored, reply
 recorded, and so on), and the status of the latest mailbox check.
+
+The words of an email that was refused, ignored or never confirmed are
+removed after 30 days. Its line on the Received email page stays.
 
 ### Approval and answers by reply
 

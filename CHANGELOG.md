@@ -24,6 +24,42 @@ are called out here.
   counting spaces and hyphens. **When upgrading:** the server does not start
   with a shorter `SETUP_CODE`. Make it longer or, once setup is finished,
   remove it: it is not used after that.
+- **Older links end when a password is set.** Setting or changing a password
+  now ends every other invitation and reset link sent to that person. Before,
+  an unused older link could set the password again until it expired.
+- **Only a system admin can start a job with data.** `data` in
+  `POST /api/jobs` is what an event from another system fills in, and a
+  workflow may rely on it. Anyone else who sends it is refused. The web UI
+  never sends it.
+- **An email is added to a job only when the job concerns its sender:** they
+  asked for it, it waits for them, Nodstep has written to them about it, or
+  they are a system admin. Before, any user could add an email and its files
+  to any job by putting its number in the subject.
+- **The words of refused email are removed after 30 days.** The line on the
+  Received email page stays.
+- **A download's credentials are not sent to an address another host chose.**
+  When a host other than the connector's own sends a download on, the
+  connector's credentials are no longer attached, even if the new address is
+  on the connector's own server.
+- **A connector path parameter may not hold a `.` or `..` part,** plain or
+  encoded, such as `../admin`. Values with a slash are still allowed.
+- **Answers from other systems are read up to a limit.** Before, an answer was
+  read whole and then cut, so a very large one could fill the worker's
+  memory.
+- **Calls to a sign-in service end after 30 seconds,** so one that never
+  answers cannot hold up a sign-in or a renewal.
+- **People who do not manage a connector see its address without what follows
+  `?`,** where a key is often carried.
+- **A page over plain http is not Nodstep's own where Nodstep is served over
+  https.** Requests that change something are refused from it.
+- **A timeout no longer writes over a decision made at the same moment.**
+- **Emails are not printed to the log on a real server.** With no outgoing
+  mail server set and `NODE_ENV=production`, the log says only that the email
+  was not sent. Before, it held the whole email, including links that sign
+  someone in. A development machine still prints them.
+- **A short encryption key is warned about at start.** A
+  `CONNECTOR_SECRET_KEY` under 32 characters could be guessed by someone
+  holding a copy of the database.
 
 ## 0.7.0 (2026-12-07)
 

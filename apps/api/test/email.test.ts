@@ -469,6 +469,32 @@ describe('approval by reply', () => {
     expect((await gateway.receive(raw({ from: 'boss@acme.test', subject: 'RE: ' + request.subject, body: 'Yes', inReplyTo: request.messageId }))).disposition).toBe('approval_decided');
   });
 
+  it('does not add an email to a job that does not concern its sender', async () => {
+    const id = await startByEmail();
+    const { number } = await job(mei, id);
+    // Sam did not ask for the job and was never written to about it: a guessed number is not enough.
+    const received = await gateway.receive(raw({ from: 'sam@acme.test', subject: 'Re: [JOB-' + number + '] Purchase request', body: 'Please add a third printer.' }));
+    expect(received).toMatchObject({ disposition: 'not_a_job', reason: expect.stringMatching(/does not concern its sender/) });
+    expect(received.jobId).toBeUndefined();
+    expect(lastTo('sam@acme.test', /was not added to the job/)).toBeDefined();
+    expect(await db.select().from(messages).where(and(eq(messages.jobId, id), eq(messages.from, 'sam@acme.test')))).toHaveLength(0);
+    // The requester's own email under that number is added, as before.
+    const own = await gateway.receive(raw({ subject: 'Re: [JOB-' + number + '] Purchase request', body: 'One more thing.' }));
+    expect(own.jobId).toBe(id);
+  });
+
+  it('removes the words of a refused email after a month, and keeps its line', async () => {
+    const refused = await gateway.receive(raw({ from: 'someone@elsewhere.test', body: 'Secret words.' }));
+    expect(refused.disposition).toBe('quarantined');
+    const accepted = await startByEmail();
+    await runMaintenance(new Date(Date.now() + 29 * 24 * 3_600_000));
+    const stored = async () => (await db.select().from(messages).where(eq(messages.direction, 'inbound'))).map((m) => [m.outcome, m.authorText !== '']);
+    expect(await stored()).toEqual(expect.arrayContaining([['quarantined', true]]));
+    await runMaintenance(new Date(Date.now() + 31 * 24 * 3_600_000));
+    expect(await stored()).toEqual(expect.arrayContaining([['quarantined', false], ['job_started', true]]));
+    expect((await db.select().from(messages).where(eq(messages.jobId, accepted))).length).toBeGreaterThan(0);
+  });
+
   it('rejects on a plain "No"', async () => {
     const id = await startByEmail();
     const request = lastTo('boss@acme.test', /Approval needed/);
@@ -496,14 +522,14 @@ describe('approval by reply', () => {
   it('does not let anyone else decide by email', async () => {
     const id = await startByEmail();
     const state = await job(mei, id);
-    for (const from of ['sam@acme.test', 'mei@acme.test']) {
+    for (const [from, disposition] of [['sam@acme.test', 'not_a_job'], ['mei@acme.test', 'recorded']] as const) {
       const received = await gateway.receive(raw({ from, subject: 'Re: [JOB-' + state.number + '] Approval needed', body: 'Approve' }));
-      expect(received.disposition).toBe('recorded');
+      expect(received.disposition).toBe(disposition);
     }
     await engine.runUntilIdle();
     expect((await job(mei, id)).currentStep).toBe('Manager approval');
-    // An outsider's reply is not answered; the requester is told nothing was waiting for them.
-    expect(sentTo('sam@acme.test')).toHaveLength(0);
+    // Someone the job does not concern is told their email was not added; the requester is told nothing was waiting for them.
+    expect(sentTo('sam@acme.test', /was not added to the job/)).toHaveLength(1);
     expect(sentTo('mei@acme.test', /recorded/)).toHaveLength(1);
   });
 

@@ -158,7 +158,7 @@ export async function myConnectors(userId: string): Promise<MyConnectorDto[]> {
           : null;
     const open = c.peopleSignIn && c.status === 'active';
     if (!open && ownDto?.kind !== 'sign-in') return [];
-    return [{ connectorId: c.id, name: c.name, url: addressOf(c.settings), maySignIn: open, own: ownDto }];
+    return [{ connectorId: c.id, name: c.name, url: withoutSecrets(addressOf(c.settings)), maySignIn: open, own: ownDto }];
   });
 }
 
@@ -289,6 +289,18 @@ export async function createConnector(actor: Actor, input: unknown): Promise<str
 }
 
 const addressOf = (settings: unknown): string => String((settings as { url?: unknown; baseUrl?: unknown }).url ?? (settings as { baseUrl?: unknown }).baseUrl ?? '');
+/**
+ * An address as people who do not manage the connector see it: without a user name and password,
+ * and without what follows "?", where a key is often carried.
+ */
+export const withoutSecrets = (address: string): string => {
+  try {
+    const url = new URL(address);
+    return url.origin + url.pathname;
+  } catch {
+    return address.split('?')[0]!;
+  }
+};
 const originOf = (address: string): string => {
   try {
     return new URL(address).origin;

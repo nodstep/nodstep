@@ -72,19 +72,25 @@ const CONTENT_SECURITY_POLICY = [
 export function fromOwnPage(req: FastifyRequest): boolean {
   const origin = req.headers.origin;
   if (typeof origin === 'string') {
-    let host: string;
+    let page: URL;
     try {
-      host = new URL(origin).host.toLowerCase();
+      page = new URL(origin);
     } catch {
       return false;
     }
-    const own = [req.host.toLowerCase()];
+    const host = page.host.toLowerCase();
+    let app: URL | null = null;
     try {
-      own.push(new URL(config.APP_URL).host.toLowerCase());
+      app = new URL(config.APP_URL);
     } catch {
       // No usable address set yet: the address the request came to is enough.
     }
-    return own.includes(host);
+    const atApp = app?.host.toLowerCase() === host;
+    if (!atApp && req.host.toLowerCase() !== host) return false;
+    // A page loaded over plain http can be changed by anyone on the network between, so where
+    // Nodstep is served over https, a page at the same name over http is not one of its own.
+    const served = (atApp && app!.protocol === 'https:') || req.protocol === 'https';
+    return !(served && page.protocol === 'http:');
   }
   const site = req.headers['sec-fetch-site'];
   return site === undefined || site === 'same-origin' || site === 'none';

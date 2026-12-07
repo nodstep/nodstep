@@ -67,6 +67,7 @@ beforeAll(async () => {
   });
   storage = createServer((req, res) => {
     seen.push({ server: 'storage', url: req.url!, headers: req.headers });
+    if (req.url === '/files/back.pdf') return void res.writeHead(302, { location: erpUrl + '/files/secret.pdf' }).end();
     res.writeHead(200, { 'content-type': 'application/pdf' }).end(pdf);
   });
   await Promise.all([new Promise<void>((r) => erp.listen(0, '127.0.0.1', r)), new Promise<void>((r) => storage.listen(0, '127.0.0.1', r))]);
@@ -216,6 +217,24 @@ describe('downloading a file a system links to', () => {
     // The storage host got the request, without the ERP's credentials.
     const got = seen.find((s) => s.server === 'storage')!;
     expect(got.headers.authorization).toBeUndefined();
+  });
+
+  it('does not send the credentials to an address another host chose, even on the connector\'s own server', async () => {
+    const erpConnector = await addErp();
+    await admin.call('PATCH', '/api/connectors/' + erpConnector.id, { downloadHosts: [{ host: 'localhost:' + storagePort, allowHttp: true }] });
+    const back = await run(labelsWorkflow('erp', 'http://localhost:' + storagePort + '/files/back.pdf'));
+    expect(back.status).toBe('failed');
+    expect(back.error).toMatch(/answered 401/);
+    const got = seen.find((s) => s.server === 'erp' && s.url === '/files/secret.pdf')!;
+    expect(got.headers.authorization).toBeUndefined();
+  });
+
+  it('takes data for a new job only from a system admin', async () => {
+    await addErp();
+    const saved = await admin.post('/api/workflows', labelsWorkflow());
+    expect((await mei.post('/api/jobs', { workflowId: saved.body.id, text: '42', data: { approved: true } })).status).toBe(403);
+    expect((await mei.post('/api/jobs', { workflowId: saved.body.id, text: '42' })).status).toBe(201);
+    expect((await admin.post('/api/jobs', { workflowId: saved.body.id, text: '42', data: { approved: true } })).status).toBe(201);
   });
 
   it('follows a redirect only to an allowed host', async () => {
