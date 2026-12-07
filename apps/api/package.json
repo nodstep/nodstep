@@ -24,7 +24,7 @@
     "test:model": "tsx src/scripts/test-model.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.16.0",
+    "@anthropic-ai/sdk": "^1.17.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/rate-limit": "^11.3.0",
     "@fastify/static": "^10.1.11",
