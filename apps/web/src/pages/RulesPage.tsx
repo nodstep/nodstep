@@ -406,8 +406,10 @@ function NewRule({ onClose, onSaved }: { onClose: () => void; onSaved: () => Pro
   useEffect(() => {
     api<WorkflowSummaryDto[]>('GET', '/api/workflows')
       .then((all) => {
-        setWorkflows(all);
-        setWorkflowId(all[0]?.id ?? '');
+        // A rule is written for a workflow in use, not for a proposed, retired or discarded one.
+        const active = all.filter((w) => w.active);
+        setWorkflows(active);
+        setWorkflowId(active[0]?.id ?? '');
       })
       .catch(() => setWorkflows([]));
     // Which actions are writes. Without permission to see them, every action is offered.
@@ -520,6 +522,7 @@ function NewRule({ onClose, onSaved }: { onClose: () => void; onSaved: () => Pro
                 </option>
               ))}
             </select>
+            {workflows.length === 0 && <span className="muted">No workflow is in use yet. Put one into use first.</span>}
           </label>
         )}
         {scope === 'node' && (

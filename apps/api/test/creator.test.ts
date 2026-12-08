@@ -396,7 +396,7 @@ describe('change requests, diffs and test runs', () => {
     // A second request is discarded; a request the creator cannot do is refused.
     const second = await admin.post('/api/workflows/' + id + '/change-request', { request: 'Remove the last step.' });
     expect((await admin.post('/api/workflows/' + id + '/versions/' + second.body.versionId + '/discard')).status).toBe(200);
-    expect((await workflowList(manager)).find((w) => w.id === id)).toMatchObject({ version: 2, draftVersionId: null, proposed: false });
+    expect((await workflowList(manager)).find((w) => w.id === id)).toMatchObject({ version: 2, draftVersionId: null, proposed: false, active: true });
     // A discarded draft was never in use, so it is not called retired.
     expect(((await admin.get('/api/workflows/' + id + '/versions')).body as WorkflowVersionDto[]).map((v) => v.status)).toEqual(['discarded', 'active', 'retired']);
     creator = () => ({ possible: false, reason: 'There is no action for sending faxes.', name: '', description: '', trigger_examples: [], definition_json: '' });
