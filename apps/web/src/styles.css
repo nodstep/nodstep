@@ -200,6 +200,11 @@ button.primary:active:not(:disabled) { background: var(--accent); }
 button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
 button.danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger); }
 button:disabled { opacity: 0.5; cursor: default; }
+/* A small button that shows only an icon, such as the pencil beside a name. Its aria-label says what it does. */
+button.icon { display: inline-flex; align-items: center; justify-content: center; background: none; border-color: transparent; color: var(--muted); padding: 0; min-height: 0; width: 30px; height: 30px; }
+button.icon:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
+.title-edit { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); }
+.title-edit h1 { margin: 0; }
 button.link { background: none; border: none; padding: 0; min-height: 0; font-weight: inherit; text-align: left; }
 button.link:hover:not(:disabled), button.link:active:not(:disabled) { background: none; }
 .who button.link { color: var(--muted); text-decoration: none; }
