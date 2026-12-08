@@ -257,7 +257,10 @@ p.error:empty, div.error:empty { display: none; }
 .kv > div { display: grid; grid-template-columns: minmax(110px, 180px) 1fr; gap: var(--space-3); }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; min-width: 0; }
-.kv .kv { margin: 0; }
+/* A nested object: each label above its value, set in under a rule, so deep values keep the panel's
+   width instead of losing a label column at every level and breaking a few letters per line. */
+.kv .kv { margin: 0; padding-left: var(--space-3); border-left: 2px solid var(--line); }
+.kv .kv > div { grid-template-columns: 1fr; gap: 2px; }
 /* Details inside a narrow table cell: each label above its text, so the text has the cell's width. */
 td .step-details .kv > div { grid-template-columns: 1fr; gap: 2px; }
 
@@ -298,6 +301,7 @@ dialog.confirm::backdrop { background: rgba(15, 17, 20, 0.45); }
 .step h3 { margin: var(--space-3) 0 var(--space-1); }
 .step p { margin: var(--space-2) 0 0; }
 .io { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 var(--space-5); }
+.io > div { min-width: 0; }
 .evidence { margin: 0; padding-left: 18px; }
 
 .class-filter { display: flex; align-items: center; gap: var(--space-2); font-weight: 500; }
