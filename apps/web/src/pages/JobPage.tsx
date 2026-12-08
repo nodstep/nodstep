@@ -87,7 +87,10 @@ export function JobPage() {
       setError(errorMessage(err));
     }
   }, [id]);
-  usePolling(load, 3000);
+  // A completed, failed or cancelled job no longer changes by itself: stop asking for it.
+  // Retry sets the job running again, and the reload after it turns polling back on.
+  const ended = !!job && job.id === id && (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled');
+  usePolling(load, 3000, !ended);
 
   const act = async (action: 'cancel' | 'retry') => {
     try {

@@ -227,13 +227,19 @@ export function StepLines({ steps, ruleValues }: { steps: StepLine[]; ruleValues
   );
 }
 
-/** Run `load` now and then every few seconds while the page is open. */
-export function usePolling(load: () => void | Promise<void>, ms = 4000) {
+/**
+ * Run `load` now and then every few seconds while the page is open.
+ * With `enabled` false it still loads once, but does not repeat until `enabled` turns true again.
+ */
+export function usePolling(load: () => void | Promise<void>, ms = 4000, enabled = true) {
   useEffect(() => {
     void load();
+  }, [load]);
+  useEffect(() => {
+    if (!enabled) return;
     const timer = setInterval(() => void load(), ms);
     return () => clearInterval(timer);
-  }, [load, ms]);
+  }, [load, ms, enabled]);
 }
 
 /** Whether an AI model is connected. Without one, the features that need the AI are turned off. */
