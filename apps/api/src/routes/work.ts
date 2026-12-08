@@ -285,6 +285,7 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
         // Never put into use yet: no version, or only a draft.
         proposed: !version || version.status === 'draft',
         retired: version?.status === 'retired',
+        active: version?.status === 'active',
         triggerExamples: workflow.triggerExamples,
         definition: (version?.definition as WorkflowDefinition | undefined) ?? null,
       }))

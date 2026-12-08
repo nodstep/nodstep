@@ -206,7 +206,7 @@ describe('retiring a workflow', () => {
 
     expect(((await mei.get('/api/workflows')).body as WorkflowSummaryDto[]).some((w) => w.id === purchase)).toBe(false);
     expect((await mei.post('/api/jobs', { workflowId: purchase, text: 'A chair, GBP 240.' })).status).toBe(404);
-    expect(((await admin.get('/api/workflows/' + purchase)).body as WorkflowDto)).toMatchObject({ retired: true, proposed: false, canStart: false });
+    expect(((await admin.get('/api/workflows/' + purchase)).body as WorkflowDto)).toMatchObject({ retired: true, proposed: false, active: false, canStart: false });
     expect(((await admin.get('/api/workflows/' + purchase + '/triggers')).body as TriggerDto[])[0]).toMatchObject({ status: 'paused' });
     expect((await admin.post('/api/workflows/' + purchase + '/retire')).status).toBe(409);
 
