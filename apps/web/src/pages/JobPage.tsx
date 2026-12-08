@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { describeLogic, fieldName, logicPaths, outcomeLabel, pathLabel, ruleTitle, type ExplainNames, type JobDto, type StepDto } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
-import { fileSize, KeyValues, Status, usePolling, Value } from '../components';
+import { fileSize, isFlat, KeyValues, Status, usePolling, Value } from '../components';
 
 /** Where a piece of evidence came from: "Request", or a file's name exactly as it was sent. */
 const sourceName = (source: string): string => (/\.[a-z0-9]{2,5}$/i.test(source) ? source : fieldName(source));
@@ -244,7 +244,8 @@ function Step({ step, names, dryRun, ended, requester }: { step: StepDto; names:
       {condition && <ConditionCheck step={step} names={names} />}
 
       {!condition && (hasInput || output !== null) && (
-        <div className="io">
+        // Nested input or output needs the card's whole width: then Input sits above Output, not beside it.
+        <div className={isFlat(hasInput ? step.input : null) && isFlat(output) ? 'io' : 'io io-wide'}>
           {hasInput && (
             <div>
               <h3>Input</h3>

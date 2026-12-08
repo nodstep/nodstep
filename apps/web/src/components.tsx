@@ -15,6 +15,16 @@ export function useActionTitle(): (name: string) => string {
   return (name) => titles[name] ?? name;
 }
 
+type FieldMap = Record<string, unknown>;
+const isFields = (value: unknown): value is FieldMap => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** A value that reads on a line or two: text, a number, yes or no, or a list of those. */
+const isSimple = (value: unknown) => !isFields(value) && (!Array.isArray(value) || value.every((item) => item === null || typeof item !== 'object'));
+
+/** True when every field of a value is simple, so it reads as one labelled line per field with nothing nested. */
+export function isFlat(value: unknown): boolean {
+  return Array.isArray(value) ? isSimple(value) : !isFields(value) || Object.values(value).every(isSimple);
+}
+
 /** Show any value as people read it: text as text, objects as labelled fields, lists one item per line. */
 export function Value({ value }: { value: unknown }) {
   if (value === null || value === undefined || value === '') return <span className="muted">None</span>;
@@ -23,10 +33,24 @@ export function Value({ value }: { value: unknown }) {
   if (typeof value === 'number') return <span>{String(value)}</span>;
   if (Array.isArray(value)) {
     if (value.length === 0) return <span className="muted">None</span>;
+    if (value.every(isFields)) {
+      // One record reads as its fields; several flat ones, such as order lines or search results, as a table.
+      if (value.length === 1) return <KeyValues data={value[0]} />;
+      if (value.every(isFlat)) return <RecordTable records={value} />;
+      return (
+        <ul className="records">
+          {value.map((item, i) => (
+            <li key={i}>
+              <KeyValues data={item} />
+            </li>
+          ))}
+        </ul>
+      );
+    }
     return (
       <ul className="plain">
         {value.map((item, i) => (
-          <li key={i}>{item !== null && typeof item === 'object' && !Array.isArray(item) ? <KeyValues data={item} /> : <Value value={item} />}</li>
+          <li key={i}>{isFields(item) ? <KeyValues data={item} /> : <Value value={item} />}</li>
         ))}
       </ul>
     );
@@ -34,9 +58,46 @@ export function Value({ value }: { value: unknown }) {
   return <KeyValues data={value} />;
 }
 
+/** One field's value; an amount reads as on the approval card and in emails, "25,000". */
+function FieldValue({ name, value }: { name: string; value: unknown }) {
+  return typeof value === 'number' && readsAsAmount(name) ? <span>{value.toLocaleString('en')}</span> : <Value value={value} />;
+}
+
+/** Text longer than this wraps in a table cell; shorter values stay on one line. */
+const LONG_TEXT = 40;
+
+/** Records with simple fields, one row each, with a column for every field any of them has. */
+function RecordTable({ records }: { records: FieldMap[] }) {
+  const columns = [...new Set(records.flatMap((record) => Object.keys(record)))];
+  return (
+    <div className="records-table">
+      <table>
+        <thead>
+          <tr>
+            {columns.map((column) => (
+              <th key={column}>{fieldName(column)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {records.map((record, i) => (
+            <tr key={i}>
+              {columns.map((column) => (
+                <td key={column} className={typeof record[column] === 'string' && (record[column] as string).length > LONG_TEXT ? 'long' : undefined}>
+                  <FieldValue name={column} value={record[column]} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /** A labelled list of the fields of an object. */
 export function KeyValues({ data }: { data: unknown }) {
-  if (data === null || typeof data !== 'object' || Array.isArray(data)) return <Value value={data} />;
+  if (!isFields(data)) return <Value value={data} />;
   const entries = Object.entries(data);
   if (entries.length === 0) return <span className="muted">None</span>;
   return (
@@ -45,8 +106,7 @@ export function KeyValues({ data }: { data: unknown }) {
         <div key={key}>
           <dt>{fieldName(key)}</dt>
           <dd>
-            {/* An amount reads as on the approval card and in emails, "25,000". */}
-            {typeof value === 'number' && readsAsAmount(key) ? <span>{value.toLocaleString('en')}</span> : <Value value={value} />}
+            <FieldValue name={key} value={value} />
           </dd>
         </div>
       ))}
