@@ -67,6 +67,7 @@ describe('writing, testing and putting workflows into use', () => {
       ['test a draft', () => manager.post(w + '/versions/' + draft + '/test-run', { text: 'A chair, GBP 240.' })],
       ['approve a draft', () => approve(manager)],
       ['discard a draft', () => manager.post(w + '/versions/' + draft + '/discard')],
+      ['rename', () => manager.patch(w, { name: 'Buying things' })],
       ['retire', () => manager.post(w + '/retire')],
       ['put back into use', () => manager.post(w + '/reuse')],
       ['delete', () => manager.del(w)],
@@ -205,7 +206,7 @@ describe('retiring a workflow', () => {
 
     expect(((await mei.get('/api/workflows')).body as WorkflowSummaryDto[]).some((w) => w.id === purchase)).toBe(false);
     expect((await mei.post('/api/jobs', { workflowId: purchase, text: 'A chair, GBP 240.' })).status).toBe(404);
-    expect(((await admin.get('/api/workflows/' + purchase)).body as WorkflowDto)).toMatchObject({ retired: true, proposed: false, canStart: false });
+    expect(((await admin.get('/api/workflows/' + purchase)).body as WorkflowDto)).toMatchObject({ retired: true, proposed: false, active: false, canStart: false });
     expect(((await admin.get('/api/workflows/' + purchase + '/triggers')).body as TriggerDto[])[0]).toMatchObject({ status: 'paused' });
     expect((await admin.post('/api/workflows/' + purchase + '/retire')).status).toBe(409);
 
@@ -213,6 +214,55 @@ describe('retiring a workflow', () => {
     expect((await mei.post('/api/jobs', { workflowId: purchase, text: 'A chair, GBP 240.' })).status).toBe(201);
     // Triggers stay paused until someone turns them on again.
     expect(((await admin.get('/api/workflows/' + purchase + '/triggers')).body as TriggerDto[])[0]).toMatchObject({ status: 'paused' });
+  });
+});
+
+describe('renaming a workflow', () => {
+  it('changes only the name, keeps who may start it, and records the change', async () => {
+    await admin.post('/api/workflows/' + purchase + '/triggers', { kind: 'event', name: 'ERP', text: 'An order came in.' });
+    const before = (await admin.get('/api/workflows/' + purchase)).body as WorkflowDto;
+    const res = await admin.patch('/api/workflows/' + purchase, { name: '  Buying things  ' });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ name: 'Buying things' });
+
+    const after = (await admin.get('/api/workflows/' + purchase)).body as WorkflowDto;
+    expect(after).toMatchObject({ id: purchase, name: 'Buying things', version: before.version, description: before.description, access: before.access });
+    expect(((await admin.get('/api/workflows/' + purchase + '/triggers')).body as TriggerDto[])[0]).toMatchObject({ status: 'active' });
+    // People who could start it still can, under its new name.
+    expect(((await mei.get('/api/workflows')).body as WorkflowSummaryDto[]).find((w) => w.id === purchase)?.name).toBe('Buying things');
+    expect((await mei.post('/api/jobs', { workflowId: purchase, text: 'A chair, GBP 240.' })).status).toBe(201);
+
+    const entry = (await auditLog()).find((e) => e.action === 'workflow.renamed');
+    expect(entry?.detail).toEqual({ workflow: before.name, newName: 'Buying things' });
+  });
+
+  it('refuses a name another workflow has, in any case, but lets a workflow change the case of its own', async () => {
+    const leave = await addWorkflow('leave-request');
+    const leaveName = ((await admin.get('/api/workflows/' + leave)).body as WorkflowDto).name;
+    const clash = await admin.patch('/api/workflows/' + purchase, { name: leaveName.toUpperCase() });
+    expect(clash.status).toBe(409);
+    expect((clash.body as { error: string }).error).toContain(leaveName);
+
+    const own = ((await admin.get('/api/workflows/' + purchase)).body as WorkflowDto).name;
+    expect((await admin.patch('/api/workflows/' + purchase, { name: own.toLowerCase() })).status).toBe(200);
+    // The same name again changes nothing and records nothing.
+    expect((await admin.patch('/api/workflows/' + purchase, { name: own.toLowerCase() })).status).toBe(200);
+    expect((await auditLog()).filter((e) => e.action === 'workflow.renamed')).toHaveLength(1);
+  });
+
+  it('refuses an empty name, a long one, and line breaks or text-direction marks that could disguise it', async () => {
+    const w = '/api/workflows/' + purchase;
+    for (const name of ['', '   ', 'x'.repeat(121), 'Pay\nnow', 'Tab\there', 'Invoice \u202Efdp.exe', 'Bell\u0007']) {
+      expect((await admin.patch(w, { name })).status, JSON.stringify(name)).toBe(400);
+    }
+    expect((await admin.patch(w, { name: 'Fine', description: 'Something else' })).status).toBe(400);
+    expect((await admin.patch(w, { name: 'Réception de commandes – étape 1 📦' })).status).toBe(200);
+  });
+
+  it('keeps the one-off plans of the past and unknown workflows out', async () => {
+    const [plan] = await db.insert(workflows).values({ name: 'Book a courier', kind: 'one_off' }).returning();
+    expect((await admin.patch('/api/workflows/' + plan!.id, { name: 'Something' })).status).toBe(404);
+    expect((await admin.patch('/api/workflows/00000000-0000-4000-8000-000000000000', { name: 'Something' })).status).toBe(404);
   });
 });
 

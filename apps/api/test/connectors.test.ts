@@ -716,7 +716,7 @@ describe('addresses a connector may not reach', () => {
 
   it('never moves a call up out of its own address', async () => {
     const rest = remoteConnector('http', { baseUrl: 'http://127.0.0.1:9/api', actions: [action] }, null);
-    for (const value of ['..', '.', '%2e%2E', '.%2e', '', ' ']) {
+    for (const value of ['..', '.', '%2e%2E', '.%2e', '', ' ', '../admin', 'SO-1/../../admin', '..\\admin', '..%2Fadmin', 'a/%2e%2e/b']) {
       const error = await rest.call('cancel', { order_id: value }).catch((e: unknown) => e);
       expect(error, JSON.stringify(value)).toBeInstanceOf(StepError);
       expect((error as Error).message, JSON.stringify(value)).toMatch(/is not a valid part of an address/);

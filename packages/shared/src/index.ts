@@ -307,6 +307,8 @@ export interface WorkflowSummaryDto {
   canStart: boolean;
   /** Taken out of use: nobody can start it until it is put back into use. */
   retired: boolean;
+  /** In use: its current version is approved and not retired. */
+  active: boolean;
   /** A draft version waiting for approval, if there is one. */
   draftVersionId: string | null;
   /** True for a template the creator proposed that has never been approved. */

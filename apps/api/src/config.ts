@@ -67,6 +67,15 @@ if (!process.env.CONNECTOR_SECRET_KEY?.trim() && process.env.NODE_ENV !== 'test'
   else console.warn('No encryption key: ' + dataDir + ' cannot be written to. Passwords cannot be saved until it can, or until CONNECTOR_SECRET_KEY is set.');
 }
 
+/** The length of a generated setup code without its hyphens, and the least a code of one's own may have. */
+export const MIN_SETUP_CODE_CHARS = 16;
+
+// A key someone chose is turned into the encryption key in one step, so a short or memorable
+// one could be guessed by whoever holds a copy of the database. The key made above cannot.
+if (process.env.NODE_ENV !== 'test' && process.env.CONNECTOR_SECRET_KEY && process.env.CONNECTOR_SECRET_KEY.trim().length < 32) {
+  console.warn('CONNECTOR_SECRET_KEY is shorter than 32 characters. Use a long random one, such as the output of "openssl rand -hex 32". Changing it means entering stored passwords and keys again.');
+}
+
 const emptyToUndefined = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
 const optional = <T extends z.ZodTypeAny>(schema: T) => z.preprocess(emptyToUndefined, schema.optional());
 
@@ -207,9 +216,21 @@ const EnvSchema = z.object({
   /**
    * The code the first-run setup page asks for. Unset: one is made at first
    * start and written to the server log. "off": no code is asked for; use
-   * only where nobody else can reach the server before setup is done.
+   * only where nobody else can reach the server before setup is done. A code
+   * of one's own needs as many characters as a generated one, not counting
+   * spaces and hyphens: the setup page is limited per address only, so a
+   * short code could be guessed from many addresses.
    */
-  SETUP_CODE: optional(z.string().min(3)),
+  SETUP_CODE: optional(
+    z
+      .string()
+      .refine((v) => v === 'off' || v.replace(/[\s-]/g, '').length >= MIN_SETUP_CODE_CHARS, {
+        message:
+          'Use at least ' +
+          MIN_SETUP_CODE_CHARS +
+          ' characters, not counting spaces and hyphens, or leave it empty to have a code made. It is needed only until setup is finished: an installation already set up can drop it.',
+      }),
+  ),
   /**
    * With several companies hosted: the names or addresses inside the server's
    * own network that a company's connectors and AI server address may reach,

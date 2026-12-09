@@ -285,6 +285,7 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
         // Never put into use yet: no version, or only a draft.
         proposed: !version || version.status === 'draft',
         retired: version?.status === 'retired',
+        active: version?.status === 'active',
         triggerExamples: workflow.triggerExamples,
         definition: (version?.definition as WorkflowDefinition | undefined) ?? null,
       }))
@@ -347,6 +348,12 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/jobs', WITH_FILES, async (req, reply): Promise<JobSummaryDto> => {
     const auth = requireUser(req);
     const { workflowId, files, ...trigger } = StartBody.parse(req.body);
+    // "data" is what an event from another system fills in, and a workflow may rely on it as
+    // that system's word. A person starting a job gives their request in words; only a system
+    // admin, who can publish the workflow anyway, may give data, to try a workflow out.
+    if (trigger.data !== undefined && trigger.data !== null && !auth.permissions.system.admin) {
+      throw new HttpError(403, 'Only a system admin can start a job with data. Describe the request in words instead.');
+    }
     const job = await startJob(auth, workflowId, { ...trigger, ...ownWords(trigger.text), files: decodeFiles(files) });
     const [record] = await jobQuery().where(eq(jobs.id, job.id));
     reply.code(201);

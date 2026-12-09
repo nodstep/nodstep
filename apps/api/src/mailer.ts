@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-import { config, isTest } from './config';
+import { config, isProduction, isTest } from './config';
 
 export interface OutgoingMail {
   to: string | string[];
@@ -67,7 +67,13 @@ export async function sendMail(mail: OutgoingMail): Promise<void> {
   }
   const transport = transportFor(config.SMTP_URL);
   if (!transport) {
-    // No SMTP configured: print the message so local sign-in still works.
+    // No SMTP configured. On a development machine, print the message so sign-in still works.
+    // On a real server only say that it was not sent: an email can carry a link that signs
+    // someone in, and the log is read by more people, and kept longer, than a mailbox.
+    if (isProduction) {
+      console.warn('An email to ' + [mail.to].flat().join(', ') + ' ("' + mail.subject + '") was not sent: no outgoing mail server is set. Set one under Settings, in Email.');
+      return;
+    }
     console.log(
       `\n----- email (SMTP_URL not set; not sent) -----\nTo: ${[mail.to].flat().join(', ')}\nSubject: ${mail.subject}\n${mail.attachments?.length ? 'Attached: ' + mail.attachments.map((a) => a.filename).join(', ') + '\n' : ''}\n${mail.text}\n----------------------------------------------\n`,
     );

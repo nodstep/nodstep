@@ -113,8 +113,14 @@ definition.
 | `discarded` | A draft that was replaced or discarded. |
 
 - **Approving a draft** makes it the active version. Only a system admin may
-  do it, as only system admins write, test, retire and delete workflows and
-  set up their triggers. The author of a draft may approve it.
+  do it, as only system admins write, test, rename, retire and delete
+  workflows and set up their triggers. The author of a draft may approve it.
+- **Renaming a workflow** (the **Rename** button on its page, or
+  `PATCH /api/workflows/:id`) changes only its name. Its versions, jobs,
+  triggers, rules and permissions stay, as they refer to the workflow by id.
+  No two workflows may have names that differ only in case, and a name may not
+  hold line breaks, other control characters or text-direction marks. A
+  workflow file loaded later under the old name adds a new workflow.
 - **Drafts written by AI** (from **Workflows → New workflow**, or a change
   request in plain words) and manual edits in the web UI are always saved as
   drafts.
@@ -279,13 +285,16 @@ triggers reject `UPDATE`, `DELETE` and `TRUNCATE`.
 ```bash
 git clone https://github.com/nodstep/nodstep.git
 cd nodstep
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
 docker compose up --build
 ```
 
+The third line makes the `.env` file with a random
+[database password](#database-password); Compose does not start without one.
 When Nodstep is ready, the terminal shows the address to open and the
 [setup code](#first-run-setup-and-the-setup-code). To use another port, set
-`PORT`, for example `PORT=8080 docker compose up --build`. No `.env` file is
-needed.
+`PORT`, for example `PORT=8080 docker compose up --build`. Nothing else needs
+to be in `.env`.
 
 The Compose file starts four services:
 
@@ -459,9 +468,11 @@ Nodstep can create the first system admin.
   keeps it in the data folder and, once it is ready, writes it to the log with
   the address to open. With `docker compose up`, that is the terminal. Spaces,
   hyphens and letter case do not matter when it is typed.
-- `SETUP_CODE` sets a code of your own instead. `SETUP_CODE=off` asks for no
-  code; use it only where nobody else can reach the server before setup is
-  complete.
+- `SETUP_CODE` sets a code of your own instead, of at least 16 characters
+  not counting spaces and hyphens, as hard to guess as a generated one: the
+  setup page limits attempts per client address, not in total. The server
+  does not start with a shorter one. `SETUP_CODE=off` asks for no code; use
+  it only where nobody else can reach the server before setup is complete.
 - Until **Finish** is pressed, the admin who started setting up, and nobody
   else, can come back to the setup page: with the password they chose, at any
   time, or, having forgotten it, with the setup code and a new password, for
@@ -572,12 +583,38 @@ So set `TRUST_PROXY` only where Nodstep can be reached through the proxy
 alone: with `BIND_ADDRESS=127.0.0.1` for a proxy on the same computer, or a
 firewall that lets only the proxy in.
 
+The proxy must set `X-Forwarded-Host` and `X-Forwarded-Proto` itself, and not
+pass on what a client sent. With several companies hosted, the host name
+picks the company, so a proxy that passes a client's `X-Forwarded-Host` on
+would let a client reach one company's address under a rule written for
+another.
+
+Requests that change something are accepted only from Nodstep's own pages.
+Where Nodstep is served over https, a page at the same name over plain http
+does not count as its own.
+
 ### Database password
 
-The Compose database password defaults to `nodstep`. Set `POSTGRES_PASSWORD` in
-`.env` before the database is first created; the password is fixed when the
-`pgdata` volume is initialised, so changing it later also requires changing it
-inside PostgreSQL. The database port is not published outside Docker.
+Compose needs `POSTGRES_PASSWORD` in `.env` and does not start without it.
+There is no default password. Use a long random string of letters and digits
+only, for example from `openssl rand -hex 24`: Compose puts it into the
+database address (`DATABASE_URL`), where characters such as `@`, `/` or `:`
+break it. The database port is not published outside Docker.
+
+The password is fixed when the `pgdata` volume is first created. Setting a new
+one in `.env` later does not change it inside PostgreSQL, and Nodstep can then
+no longer connect. To change it on an existing installation, put the new
+password in `.env` and run, from the installation folder:
+
+```bash
+docker compose up -d postgres
+docker compose exec -T postgres sh -c 'psql -U nodstep -d nodstep -c "ALTER USER nodstep PASSWORD '\''$POSTGRES_PASSWORD'\''"'
+docker compose up -d
+```
+
+The first command restarts the database with the new value in its
+environment, the second sets it inside PostgreSQL, and the third restarts
+Nodstep with it.
 
 ### Backups
 
@@ -697,15 +734,20 @@ overrides a variable; a dash means environment only.
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | `postgres://localhost:5432/nodstep_dev` | — | PostgreSQL connection string. Compose builds it from `POSTGRES_PASSWORD`. |
-| `POSTGRES_PASSWORD` | `nodstep` | — | Compose only: the database password. |
+| `POSTGRES_PASSWORD` | none, required | — | Compose only: the database password, letters and digits only. See [Database password](#database-password). |
 | `MAILPIT_PORT` | `8025` | — | Compose only: the mail catcher's port on `127.0.0.1`. |
 
 ### Security and accounts
 
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
+<<<<<<< HEAD
 | `CONNECTOR_SECRET_KEY` | generated | — | Key for encrypting stored credentials (at least 16 characters). Unset: a random key is generated at first start and kept as `secret.key` in the data folder. |
+| `SETUP_CODE` | generated | — | The code the setup page asks for (at least 16 characters, not counting spaces and hyphens), or `off`. |
+=======
+| `CONNECTOR_SECRET_KEY` | generated | — | Key for encrypting stored credentials (at least 16 characters; a random one of 32 or more is advised, such as the output of `openssl rand -hex 32`, and a shorter one is warned about at start). Unset: a random key is generated at first start and kept as `secret.key` in the data folder. |
 | `SETUP_CODE` | generated | — | The code the setup page asks for (at least 3 characters), or `off`. |
+>>>>>>> Close smaller gaps in sign-in, email, connectors and the engine
 | `SESSION_DAYS` | `30` | — | How long a sign-in session lasts. |
 | `LOGIN_LINK_MINUTES` | `15` | — | How long a password-reset link works. |
 | `INVITE_LINK_DAYS` | `7` | — | How long an invitation link works. |
@@ -800,6 +842,10 @@ can be tested.
   `noreply`-type senders and Nodstep's own messages.
 - Every outgoing message carries the job number in its subject (`[JOB-1234]`)
   and standard threading headers, so replies return to the job.
+- An email is added to a job only when the job concerns its sender: they
+  asked for it, it waits for them, Nodstep has written to them about it, or
+  they are a system admin. Anyone else who names a job by its number is told
+  that their email was not added.
 
 ### Who may write to the AI
 
@@ -887,6 +933,9 @@ attachments are not stored. System admins are notified by email, at most once
 every ten minutes. **Admin → Received email** lists every message received
 with what became of it (job started, quarantined and why, ignored, reply
 recorded, and so on), and the status of the latest mailbox check.
+
+The words of an email that was refused, ignored or never confirmed are
+removed after 30 days. Its line on the Received email page stays.
 
 ### Approval and answers by reply
 
@@ -1194,7 +1243,9 @@ removing a key is recorded in the audit log (`connector.user_key_set`,
 it used in the step's trace (`actedAs`: `requester` or `shared`), shown on
 the job page, and in the `action.write_executed` audit entry for writes.
 
-People's keys are removed with their connector or their user, and when the
+People's keys are removed with their connector or their user, when a system
+admin moves the user to another email address (see
+[Passwords and sign-in limits](#passwords-and-sign-in-limits)), and when the
 connector's address moves to another server (as with the shared headers);
 they are kept when the address changes on the same server.
 
@@ -1757,7 +1808,8 @@ address of each of these; for another server, such as vLLM or LiteLLM, give
 its address, which ends in `/v1` for most. The key is optional, since Ollama
 and LM Studio take none.
 
-A key belongs to the address it was given for. When the address is changed,
+A key belongs to the address it was given for. When the address is changed
+(slashes at its end do not count),
 the saved key is not used with the new one, in a test or after saving, until
 a key is typed with it; a key from the environment goes only to the
 environment's address.
@@ -2003,6 +2055,18 @@ themselves with a token or signature are exempt: `POST /api/events/:id`,
   reveals whether the address has an account.
 - Accounts can be given an expiry date; the worker disables expired accounts
   within a minute and ends their sessions.
+- A person changes their own email address with their current password (if
+  they have one) and a link sent to the new address, which works once and for
+  24 hours; the address changes only when it is opened. A system admin can
+  change it directly under **Admin → Users**, for someone who cannot confirm
+  it, such as with single sign-on. Either way, the change is refused while
+  another user has the address or an active or draft workflow step names the
+  old one; unused sign-in and password links stop working; the old address is
+  told; and `user.email_changed` is recorded in the audit log. When an admin
+  makes the change, the account may now belong to someone else, so whoever
+  held it keeps no way in: their sessions end, and the password, the Slack
+  link and their own connector sign-ins and keys are removed. The new address
+  is told too, and chooses a password with **Forgot your password?**.
 
 ### File serving
 
@@ -2019,8 +2083,8 @@ pages.
       every address.
 - [ ] Save the public address under **Admin → Settings → Address and time
       zone**.
-- [ ] Change `POSTGRES_PASSWORD` before first start, and keep the database off
-      public networks.
+- [ ] Give `POSTGRES_PASSWORD` a long random value before first start, and
+      keep the database off public networks.
 - [ ] Complete setup promptly; never use `SETUP_CODE=off` on a reachable
       server.
 - [ ] Back up the database and the `nodstep-data` volume (or

@@ -5,7 +5,63 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
-## Unreleased
+## 0.7.1 (2026-12-07)
+
+### Security
+
+- **The database no longer has a default password.** Docker Compose now
+  needs `POSTGRES_PASSWORD` in `.env` and does not start without it. A new
+  installation makes a random one with one extra line, shown in the README.
+  Before, the database password was `nodstep` unless it was changed.
+  **When upgrading:** if your `.env` already sets `POSTGRES_PASSWORD`, nothing
+  changes. If it does not, your database still has the password `nodstep`.
+  Put a new random password in `.env` and set it inside PostgreSQL as the
+  technical guide describes under "Database password". Or, to upgrade first
+  and change it later, put `POSTGRES_PASSWORD=nodstep` in `.env`.
+- **A setup code of your own must be as long as a generated one.** The setup
+  page limits attempts per client address, so a short `SETUP_CODE` could be
+  guessed from many addresses. It now needs at least 16 characters, not
+  counting spaces and hyphens. **When upgrading:** the server does not start
+  with a shorter `SETUP_CODE`. Make it longer or, once setup is finished,
+  remove it: it is not used after that.
+- **Older links end when a password is set.** Setting or changing a password
+  now ends every other invitation and reset link sent to that person. Before,
+  an unused older link could set the password again until it expired.
+- **Only a system admin can start a job with data.** `data` in
+  `POST /api/jobs` is what an event from another system fills in, and a
+  workflow may rely on it. Anyone else who sends it is refused. The web UI
+  never sends it.
+- **An email is added to a job only when the job concerns its sender:** they
+  asked for it, it waits for them, Nodstep has written to them about it, or
+  they are a system admin. Before, any user could add an email and its files
+  to any job by putting its number in the subject.
+- **The words of refused email are removed after 30 days.** The line on the
+  Received email page stays.
+- **A download's credentials are not sent to an address another host chose.**
+  When a host other than the connector's own sends a download on, the
+  connector's credentials are no longer attached, even if the new address is
+  on the connector's own server.
+- **A connector path parameter may not hold a `.` or `..` part,** plain or
+  encoded, such as `../admin`. Values with a slash are still allowed.
+- **Answers from other systems are read up to a limit.** Before, an answer was
+  read whole and then cut, so a very large one could fill the worker's
+  memory.
+- **Calls to a sign-in service end after 30 seconds,** so one that never
+  answers cannot hold up a sign-in or a renewal.
+- **People who do not manage a connector see its address without what follows
+  `?`,** where a key is often carried.
+- **A page over plain http is not Nodstep's own where Nodstep is served over
+  https.** Requests that change something are refused from it.
+- **A timeout no longer writes over a decision made at the same moment.**
+- **Emails are not printed to the log on a real server.** With no outgoing
+  mail server set and `NODE_ENV=production`, the log says only that the email
+  was not sent. Before, it held the whole email, including links that sign
+  someone in. A development machine still prints them.
+- **A short encryption key is warned about at start.** A
+  `CONNECTOR_SECRET_KEY` under 32 characters could be guessed by someone
+  holding a copy of the database.
+
+## 0.7.0 (2026-12-07)
 
 ### Security
 
@@ -71,6 +127,8 @@ are called out here.
   The guide now says to set `TRUST_PROXY` only where Nodstep cannot be reached
   except through the proxy.
 
+### New and changed
+
 - **Keep a made file with the job.** A new built-in action, **Make a file**
   (`make_file`), makes a spreadsheet, CSV, Word document, calendar invite or
   text file from the job's data and keeps it with the job, so a later step
@@ -116,6 +174,27 @@ are called out here.
   admin can set the limit, from 1,000 to 100,000, under **Settings →
   Workflows** (or with `WORKFLOW_DESCRIPTION_MAX_CHARS`). A description that
   is too long is refused with a message saying how long it may be.
+
+### Upgrading
+
+Version 0.6.0 was not published as a release, so a server on 0.5.0 moves
+straight to this version; the notes for 0.6.0 below apply as well. Two
+database columns are added on start. After upgrading, check the following:
+
+- **Requests by email may ask their sender to confirm them.** This happens
+  when the sender's mail service does not sign the `To` or `Cc` header, the
+  subject and the Message-ID, and the mail server's header shows no
+  `spf=pass` for the sender's domain. To avoid it, host the AI mailbox at
+  another mail service than the people who write to it, and let that mail
+  server check senders. Approvals and questions can always be answered with
+  the link in their email.
+- **A reply that decides an approval must keep the subject of the email it
+  answers.**
+- **After changing an AI server's address, type its key again.**
+- **Changing someone's email address as an admin** makes them choose a new
+  password and link Slack again.
+- **With several companies hosted,** list in `INSIDE_HOSTS` each host inside
+  the server's network that a company may reach.
 
 ## 0.6.0 (2026-12-05)
 

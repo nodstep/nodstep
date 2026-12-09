@@ -216,6 +216,10 @@ export async function downloadFile(
   if (url.username || url.password) throw new StepError('A download address may not carry a user name or password.');
 
   const limit = config.FILE_MAX_MB * MB;
+  // Once another host has sent the download on, the address is that host's choice, even when it
+  // points back at the connector's own server. The credentials are not sent to an address
+  // another host chose.
+  let onlyOwnSoFar = true;
   for (let hop = 0; ; hop++) {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new StepError('Only https:// addresses can be downloaded from.');
     const allowed = allowedFor(url, address, connector.downloadHosts);
@@ -231,7 +235,8 @@ export async function downloadFile(
     const addresses = await checkedAddresses(url, allowed);
     // The connector's credentials go to its own server only, never to another host: the own key of
     // the person the step acts for where they have one, otherwise the connector's shared credentials.
-    const headers = allowed.own ? await signInHeaders(connector, owner.keyOf ?? { userId: owner.requester.id, name: owner.requester.name ?? owner.requester.email }) : {};
+    onlyOwnSoFar &&= allowed.own;
+    const headers = onlyOwnSoFar ? await signInHeaders(connector, owner.keyOf ?? { userId: owner.requester.id, name: owner.requester.name ?? owner.requester.email }) : {};
     let got: Fetched | null = null;
     for (const [n, pinned] of addresses.entries()) {
       try {
