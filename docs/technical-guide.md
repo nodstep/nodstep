@@ -13,7 +13,7 @@ deploy it, and every setting it reads. For a non-technical overview, see the
 - [Production deployment](#production-deployment)
 - [Configuration reference](#configuration-reference)
 - [Email](#email)
-- [Slack](#slack)
+- [Chat channels](#chat-channels)
 - [Notifications](#notifications)
 - [Triggers](#triggers)
 - [Connectors](#connectors)
@@ -38,8 +38,8 @@ engine, not the AI model, decides which step runs next.
 
 | Component | What it does | Started by |
 | --- | --- | --- |
-| API server | Serves the JSON API under `/api`, receives Slack deliveries and event triggers, and serves the built web UI. Applies database migrations when it starts. | `node dist/server.js` |
-| Worker | Runs jobs, polls the AI mailbox and shared mailboxes, fires schedules, processes Slack messages, and performs housekeeping. Holds no state of its own: everything is in the database, so it can be stopped and started at any time. | `node dist/worker.js` |
+| API server | Serves the JSON API under `/api`, receives deliveries from chat apps and event triggers, and serves the built web UI. Applies database migrations when it starts. | `node dist/server.js` |
+| Worker | Runs jobs, polls the AI mailbox and shared mailboxes, fires schedules, processes chat messages, and performs housekeeping. Holds no state of its own: everything is in the database, so it can be stopped and started at any time. | `node dist/worker.js` |
 | PostgreSQL | Holds all data: users, workflows, jobs, files, settings, audit log. PostgreSQL 16 is used by the supplied Compose file. | — |
 | Web UI | A React single-page application, built into static files and served by the API server. | — |
 | Data folder | Holds the encryption key for stored credentials and the one-time setup code, outside the database. Shared by the API server and the worker. | — |
@@ -55,13 +55,13 @@ workers can share the database safely.
 ### How a job flows
 
 1. **Trigger.** A request arrives: an email to the AI mailbox, a message to
-   the Slack bot, **Ask the AI** in the web inbox, a direct start through the
+   the bot in the company's chat app, **Ask the AI** in the web inbox, a direct start through the
    API, a schedule, an event from another system, or a message in a shared
    mailbox.
-2. **Sender check.** For email and Slack, the sender is verified and matched
+2. **Sender check.** For email and chat, the sender is verified and matched
    to an active user. Anything that fails is quarantined or ignored and starts
    nothing.
-3. **Allocator.** For free-text requests (email, Slack, **Ask the AI**), one
+3. **Allocator.** For free-text requests (email, chat, **Ask the AI**), one
    model call chooses which of the workflows the requester may start fits the
    request, asks a clarifying question, or reports that no workflow fits.
    Below `ALLOCATOR_CONFIDENCE` it asks instead of guessing. Schedules, events
@@ -85,7 +85,8 @@ workers can share the database safely.
 | `apps/api` | The API server and worker (Fastify, Drizzle ORM, TypeScript). |
 | `apps/api/src/engine` | The workflow engine and the runner for each node type. |
 | `apps/api/src/actions` | The action gate, the action registry, connector clients and the built-in actions (`actions/builtin`, one module per action). |
-| `apps/api/src/gateway` | Inbound and outbound email, the allocator, approval-by-reply parsing, and Slack. |
+| `apps/api/src/gateway` | Inbound and outbound email, the allocator, approval-by-reply parsing, and chat messages. |
+| `apps/api/src/channels` | The chat channels: the registry, the package loader and the built-in Slack channel. |
 | `apps/api/src/services` | Connectors and their sign-in, downloads, address checks, encryption, settings, triggers, shared mailboxes, rules, users and workflows. |
 | `apps/api/src/routes` | HTTP routes. |
 | `apps/api/src/scripts` | Command-line scripts (migrate, load a workflow, reset a password, reset settings, test the model). |
@@ -254,7 +255,7 @@ step's `otherwise` group is asked.
 
 **System admin** is a flag on a user, set under **Admin → Users**, not a group.
 A system admin has every permission and is the only kind of user who can
-manage users, groups, connectors, settings, shared mailboxes and Slack, and
+manage users, groups, connectors, settings, shared mailboxes and chat apps, and
 read the audit log and received email. The first system admin is created by
 the setup wizard. A system admin is still subject to workflow rules and to the
 restriction on deciding their own requests.
@@ -530,9 +531,10 @@ Copy invitation link** copies the password-setup link to share directly.
 ### Reverse proxy and https
 
 Run Nodstep behind a reverse proxy such as Caddy or nginx that terminates TLS,
-and give it a public `https` address. Links in emails and Slack messages, the
+and give it a public `https` address. Links in emails and chat messages, the
 OAuth return address for connectors and the Slack app description are all
-built from that address. Slack requires a public `https` address.
+built from that address. Slack, and any chat app that delivers over the
+internet, requires a public `https` address.
 
 Example Caddy configuration:
 
@@ -804,14 +806,14 @@ overrides a variable; a dash means environment only.
 | `JOB_FILES_KEEP_DAYS` | `0` | Files | Days after a job finishes when the contents of those files are removed (0 keeps them; at most 3650). |
 | `WORKFLOW_DESCRIPTION_MAX_CHARS` | `20000` | Workflows | Longest description of a new workflow, or of a change asked of one (1,000 to 100,000 characters). |
 
-### Slack
+### Slack variables
 
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
-| `SLACK_BOT_TOKEN` | unset | Slack | The bot token (`xoxb-...`). |
-| `SLACK_SIGNING_SECRET` | unset | Slack | The app's signing secret. |
-| `SLACK_TEAM_ID` | unset | Slack | The one workspace whose messages are accepted. Filled in automatically when saved in the web UI. |
-| `SLACK_TEAM_NAME` | unset | Slack | The workspace's name, for display. |
+| `SLACK_BOT_TOKEN` | unset | Chat | The bot token (`xoxb-...`). |
+| `SLACK_SIGNING_SECRET` | unset | Chat | The app's signing secret. |
+| `SLACK_TEAM_ID` | unset | Chat | The one workspace whose messages are accepted. Filled in automatically when saved in the web UI. |
+| `SLACK_TEAM_NAME` | unset | Chat | The workspace's name, for display. |
 
 Slack is active only when the token, the signing secret and the workspace id
 are all set.
@@ -909,7 +911,7 @@ and is acted on at once, whether or not the sender's service signs the `To`
 header. The receiving service must add one `Authentication-Results` header
 under one fixed name, with the SPF and DMARC results in it.
 
-At most 60 emails from one person are acted on in an hour, as for Slack.
+At most 60 emails from one person are acted on in an hour, as for chat.
 Further ones are quarantined.
 
 ### What is refused
@@ -951,7 +953,7 @@ An approver can decide by replying to the email that asked them.
   without a model call. Any other reply is read by one model call into
   approve, reject, provide information (with field values) or unclear. An
   unclear reply changes nothing and the person is sent the link.
-- A step marked `uiOnly` cannot be decided by email or Slack.
+- A step marked `uiOnly` cannot be decided by email or in chat.
 - For a step that asks for information, partial answers are kept and the
   person is asked only for what is missing.
 - A question from an AI step is answered by replying to the question email.
@@ -987,12 +989,12 @@ See [Triggers](#triggers).
 
 ---
 
-## Slack
+## Chat channels
 
 ### What it does
 
-With a Slack workspace connected, people can work with Nodstep in a direct
-message with its bot:
+With a chat app connected, people can work with Nodstep in a direct message
+with its bot:
 
 - A new message to the bot is a new request. The bot answers in a thread
   under it, and replies in that thread concern that request or its job.
@@ -1002,21 +1004,51 @@ message with its bot:
 - The AI's questions are answered by replying in the thread.
 - The result is posted when the job finishes.
 
-A person who has linked Slack is told there: approvals, questions and results.
-Everyone else is told by email, and email is used whenever a Slack message
-cannot be delivered. Nodstep reads only direct messages to its bot, never
-channels, and does not accept files sent in Slack. Each person's messages are
-acted on at most 60 times an hour. Slack deliveries are verified with the
-signing secret and refused when older than five minutes.
+A person who has linked their chat account is told there: approvals,
+questions and results. Everyone else is told by email, and email is used
+whenever a chat message cannot be delivered. Nodstep reads only direct
+messages to its bot, never group conversations, and does not accept files
+sent in chat. Each person's messages are acted on at most 60 times an hour.
+Every delivery from the chat app is checked to come from it, and from the
+connected workspace, before anything in it is read.
 
-### Setting it up
+Each chat app is a **chat channel**. Slack is built in. Others can be added
+to an installation as packages (see
+[Adding a chat channel package](#adding-a-chat-channel-package)). A system
+admin connects one under **Admin → Settings → Chat**. A company uses one chat
+app at a time: to switch, disconnect the one in use first.
+
+One workspace can be connected per installation (per company, when several
+are hosted). Connecting a different workspace removes everyone's links.
+Disconnecting deletes the stored secrets, keeps people's links, and tells
+people by email from then on.
+
+### Account linking
+
+Each person links their own chat account. Until they do, nothing they write
+to the bot is read by the AI or acted on.
+
+1. The first time a chat account messages the bot, the bot replies only with
+   a single-use link, valid for 15 minutes (at most one new link every ten
+   minutes per account).
+2. The person opens the link while signed in to Nodstep and confirms.
+3. The email address the chat app gives for the account must match the
+   person's Nodstep email address; otherwise linking is refused. An email
+   match alone never links an account: both the link and the signed-in
+   confirmation are required.
+4. The bot confirms in the chat app which Nodstep account is now linked.
+
+A chat account can be linked to only one Nodstep account. People unlink on
+their account page; a system admin can unlink anyone under **Admin → Users**.
+
+### Slack
 
 Requirements: a system admin in Nodstep, permission to create an app in the
 Slack workspace, and a public `https` address for Nodstep.
 
 1. In Nodstep, save the public address under **Admin → Settings → Address and
    time zone**.
-2. Open **Admin → Settings → Slack** and press **Copy the app description**.
+2. Open **Admin → Settings → Chat** and press **Copy the app description**.
 3. At <https://api.slack.com/apps>, choose **Create New App → Paste a
    manifest**, pick the workspace, and paste the description.
 4. In the new app, open **Install App** and install it. Copy the **Bot User
@@ -1035,32 +1067,54 @@ The app description requests these bot scopes and nothing else:
 | `im:history` | Reading direct messages sent to the bot. |
 | `files:write` | Sharing files with people (for the **Tell people** action). Without it, files are sent by email instead. |
 | `users:read` | Looking up people's Slack names. |
-| `users:read.email` | Checking that a Slack account's email address matches the Nodstep user linking it. |
+| `users:read.email` | Checking that a Slack account's email address matches the Nodstep user linking it. Without it, no account can be linked. |
 
-It subscribes to `message.im` events at `/api/slack/events` and enables
-interactivity at `/api/slack/interactions`.
+It subscribes to `message.im` events at `/api/channels/slack/hooks/events`
+and enables interactivity at `/api/channels/slack/hooks/interactions`. Slack
+apps set up with an earlier version of Nodstep deliver to
+`/api/slack/events` and `/api/slack/interactions`, which still work. Slack deliveries are verified
+with the signing secret and refused when older than five minutes.
 
-One workspace can be connected per installation (per company, when several
-are hosted). Connecting a different workspace removes everyone's links.
-**Disconnect Slack** deletes the stored token and signing secret.
+Slack can also be set with the `SLACK_*` variables (see
+[Configuration reference](#slack-variables)). Settings saved in the web UI
+replace them.
 
-### Account linking
+### Adding a chat channel package
 
-Each person links their own Slack account. Until they do, nothing they write
-to the bot is read by the AI or acted on.
+A chat app other than Slack is added as a **chat channel package**: code
+written outside Nodstep, for example by the organisation itself or a
+supplier, and added to the installation's Docker image. How to write one,
+and how to build the image, is in
+[Writing a chat channel](writing-a-chat-channel.md).
 
-1. The first time a Slack account messages the bot, the bot replies only with
-   a single-use link, valid for 15 minutes (at most one new link every ten
-   minutes per account).
-2. The person opens the link while signed in to Nodstep and confirms.
-3. The Slack profile's email address must match the person's Nodstep email
-   address; otherwise linking is refused. This requires the
-   `users:read.email` scope. An email match alone never links an account:
-   both the link and the signed-in confirmation are required.
-4. The bot confirms in Slack which Nodstep account is now linked.
+**A package runs inside Nodstep with its full rights.** It can read the
+database, the encryption key and, when several companies are hosted, every
+company's data. Add only packages whose authors you trust as much as
+Nodstep's own.
 
-A Slack account can be linked to only one Nodstep account. People unlink on
-their account page; a system admin can unlink anyone under **Admin → Users**.
+Nodstep loads packages from `CHANNELS_DIR` (`/app/channels` in the Docker
+image), once, when the API server and the worker start. Nothing in the web
+UI, the API or the database can add one. A package is loaded only if:
+
+- Nodstep's own user could not have changed it: the directory, the package's
+  folder and every file and folder in it must not belong to that user, and
+  must not be writable by anyone else. In practice, root owns them, and
+  Nodstep does not run as root. A package may hold no links.
+- It was built for this version of Nodstep or an earlier one that still
+  works with it. This is checked before any of its code runs.
+- It is complete, and its names and versions agree.
+
+A package that is not loaded is skipped, and the reason is logged and shown
+under **Admin → Settings → Chat**; the rest of Nodstep starts as usual. Each
+loaded package is logged at start-up, and shown on that page, with the
+version of Nodstep it was built for and the SHA-256 of its code. Check it
+against the one its author gives.
+
+**Taking a package out.** Build the image without it. Its settings and
+people's links are kept, so it works again if it is put back. Until then,
+people are told by email, and **Admin → Settings → Chat** offers to remove
+its settings, which deletes its secrets and lets another chat app be
+connected.
 
 ---
 
@@ -1070,22 +1124,22 @@ Nodstep tells people of five things on its own:
 
 | Notification | Who | What |
 | --- | --- | --- |
-| Your request was started | The requester | The reply to a request sent by email or in Slack: the workflow it started and the job number. |
+| Your request was started | The requester | The reply to a request sent by email or in chat: the workflow it started and the job number. |
 | Your job ended | The requester | How the job ended, and what each step did. |
 | A job waits for you | Approvers, and whoever the AI asks | An approval, a request for information, or a question from the AI. |
 | Reminders | Approvers | The approval is still waiting. |
 | A rule is proposed | System admins | The AI proposes a rule from a decision someone made. |
 
 A system admin sets, under **Settings → Notifications**, whether each is sent
-by email and in Slack for everyone. Everything is on until they change it.
+by email and in the chat app for everyone. Everything is on until they change it.
 Each person can choose otherwise on their account page; their choice wins.
 A choice left at "Default" follows the system admin's, also when that changes
 later.
 
-Where both email and Slack are on, a person is told the usual way (see
+Where both email and chat are on, a person is told the usual way (see
 [What it does](#what-it-does)). Where only one is on, only that one is used:
-for example, with email off and Slack on, the requester of an emailed request
-is told in Slack, if they have linked it. Where both are off, they are not
+for example, with email off and chat on, the requester of an emailed request
+is told in the chat app, if they have linked it. Where both are off, they are not
 told. Turning off "A job waits for you" does not stop the job: it waits in
 the person's Inbox in Nodstep.
 
@@ -1095,7 +1149,7 @@ are not notifications, and are always sent.
 
 ## Triggers
 
-Besides email, Slack and the web inbox, a workflow can be started by a
+Besides email, chat and the web inbox, a workflow can be started by a
 trigger. Triggers are set up on the workflow's page by someone who may put
 that workflow into use. A trigger's jobs run as the person who set it up, with
 that person's permissions. If that person is no longer an active user, the
@@ -1268,7 +1322,7 @@ change, it makes a draft that is approved before it is used.
 - **A disabled approver:** if their account is disabled or has expired by
   the time the step runs, the step stops.
 - **What the approver is told:** the approval request, in Nodstep, by email
-  and in Slack, says "If you approve, the step "…" will act in erp as you,
+  and in chat, says "If you approve, the step "…" will act in erp as you,
   with your own key."
 - **What stays the requester's:** Nodstep's own checks (the groups that may
   use the action, rules and approvals) are made for the requester as before;
@@ -1358,7 +1412,7 @@ them only by naming the wait step that received the reply:
 
 The reply is found through the wait step, not through a message id, and only
 the requester's own reply is delivered to a wait step. Mail from anyone else
-in the job's thread cannot be reached this way. A reply in Slack carries no
+in the job's thread cannot be reached this way. A reply in chat carries no
 files. When a workflow is saved, `includeReplyFiles` is refused unless each
 id is a wait step for a reply that comes before the AI step.
 
@@ -1619,7 +1673,7 @@ separately, so a retried step skips items already done.
 | `remindAfter` | no | A [duration](#durations) after which a reminder is sent. |
 | `timeoutAfter` | no | A duration after which the `timeout` edge is followed, or the step is handed to `escalateTo`. |
 | `escalateTo` | no | Who is asked after a timeout when there is no `timeout` edge. |
-| `uiOnly` | no | Must be decided in the web UI, never by email or Slack. |
+| `uiOnly` | no | Must be decided in the web UI, never by email or in chat. |
 | `requesterMayDecide` | no | Lets the requester decide when they are among the people asked. Off by default. |
 
 The output is `{ "decision", "value", "comment", "decidedBy": { "name",
@@ -1649,7 +1703,7 @@ step.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `duration` | one of `duration`, `event` | Wait this long, then follow the default edges. |
-| `event` | one of `duration`, `event` | Wait for this event. The event delivered by Nodstep is `reply`: the requester's reply to the job by email or in its Slack thread. |
+| `event` | one of `duration`, `event` | Wait for this event. The event delivered by Nodstep is `reply`: the requester's reply to the job by email or in its chat thread. |
 | `timeoutAfter` | no | With `event`: give up after this long and follow the `timeout` edge. |
 
 The output of an event wait is `{ "event", "payload" }`; for `reply`, the
@@ -1749,7 +1803,7 @@ parameters and examples, is on the **Actions** page.
 | Action | Title | Class | Purpose |
 | --- | --- | --- | --- |
 | `notify_internal` | Email people inside the company | read | Emails users and company addresses from the AI mailbox. Refuses any outside address. Attachments: request files, job files, spreadsheets, Word documents, calendar invites, text files. |
-| `tell_people` | Tell people | read | Tells people inside the company something, named as actors (group, user, requester, manager). Nodstep chooses the channel: the requester hears back the way they asked; others in Slack if linked, otherwise email. Same attachments as email. |
+| `tell_people` | Tell people | read | Tells people inside the company something, named as actors (group, user, requester, manager). Nodstep chooses the channel: the requester hears back the way they asked; others in the chat app if linked, otherwise email. Same attachments as email. |
 | `send_email` | Email people outside the company | write | Emails anyone, including people outside the company. Needs an approval and `OUTSIDE_EMAIL=on`; connector files go outside only where that connector allows it. |
 | `download_file` | Download a file | read | Downloads a file from a link another system gave and keeps it with the job. Only from the named connector's allowed hosts; the connector must be named literally, not through a template. |
 | `make_file` | Make a file | read | Makes a spreadsheet, CSV, Word document, calendar invite or text file from the job's data and keeps it with the job, so a later step can give it to another system. |
@@ -2003,8 +2057,8 @@ where the connector allows it.
 
 ### Encryption of stored credentials
 
-The AI provider keys, mailbox passwords, SMTP password, Slack token and
-signing secret, connector credentials and OAuth tokens, and shared mailbox
+The AI provider keys, mailbox passwords, SMTP password, the secrets of chat
+channels (such as Slack's token and signing secret), connector credentials and OAuth tokens, and shared mailbox
 passwords are encrypted with AES-256-GCM. The key is derived from
 `CONNECTOR_SECRET_KEY` or from `secret.key` in the data folder (created with
 mode `0600` in a folder with mode `0700`), kept outside the database.
@@ -2029,7 +2083,9 @@ header must be the host the request came to or the host of `APP_URL`, or,
 without `Origin`, `Sec-Fetch-Site` must be `same-origin` or `none` or absent.
 Otherwise it is refused with `403`. Calls from other systems that prove
 themselves with a token or signature are exempt: `POST /api/events/:id`,
-`/api/slack/events` and `/api/slack/interactions`.
+`/api/channels/<id>/hooks/<name>`, where each chat channel checks the chat
+app's signature, and the older Slack addresses `/api/slack/events` and
+`/api/slack/interactions`.
 
 ### Security headers
 
@@ -2065,7 +2121,7 @@ themselves with a token or signature are exempt: `POST /api/events/:id`,
   old one; unused sign-in and password links stop working; the old address is
   told; and `user.email_changed` is recorded in the audit log. When an admin
   makes the change, the account may now belong to someone else, so whoever
-  held it keeps no way in: their sessions end, and the password, the Slack
+  held it keeps no way in: their sessions end, and the password, the chat
   link and their own connector sign-ins and keys are removed. The new address
   is told too, and chooses a password with **Forgot your password?**.
 
@@ -2193,7 +2249,7 @@ migrations with the schema change.
 | --- | --- | --- |
 | `pnpm workflow:load <file.json>` | Loads and activates workflow files. | `docker compose exec app node dist/scripts/load-workflow.js <file>` |
 | `pnpm reset-password <email>` | Prints a single-use password link for an active user, for when no email can arrive. Recorded in the audit log. | `docker compose exec app node dist/scripts/reset-password.js <email>` |
-| `pnpm settings:reset <section> [...]` | Forgets settings saved in the web UI so the environment applies again. Sections: `general`, `model`, `email`, `workflows`, `files`, `slack`. | `docker compose exec app node dist/scripts/reset-settings.js <section>` |
+| `pnpm settings:reset <section> [...]` | Forgets settings saved in the web UI so the environment applies again. Sections: `general`, `model`, `email`, `files`, `creator`, `updates`, `notifications`, and `channel.<id>` for a chat channel (`slack` for `channel.slack`). | `docker compose exec app node dist/scripts/reset-settings.js <section>` |
 | `pnpm test:model` | Sends one structured request to the configured provider and reports the result. | `docker compose exec app node dist/scripts/test-model.js` |
 | `pnpm db:migrate` | Applies migrations. | `docker compose exec app node dist/scripts/migrate.js` |
 

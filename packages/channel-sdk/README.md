@@ -25,3 +25,5 @@ needs into it):
 A channel runs inside the Nodstep server with the server's full rights. This
 interface is the contract it is written against, not a sandbox: install only
 channels whose authors you trust as much as Nodstep's own.
+
+How to write, build and install a channel: [Writing a chat channel](../../docs/writing-a-chat-channel.md).

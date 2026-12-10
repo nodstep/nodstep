@@ -1,6 +1,6 @@
 # Plan: chat channels
 
-Status: phases 1 to 4 are built (see "Progress" at the end); 5 (documentation) is not.
+Status: all five phases are built (see "Progress" at the end).
 
 ## Goal
 
@@ -254,21 +254,10 @@ Audit action names keep the channel's id as their prefix (`slack.linked`,
 
 ## Adding a channel package to one installation
 
-For the developer guide. A channel kept in its own repository is built into
-one self-contained file, then layered on top of the Nodstep image:
-
-```dockerfile
-ARG BASE=nodstep
-FROM ${BASE}
-USER root
-COPY channel.json dist/channel.js /app/channels/example-chat/
-RUN chown -R root:root /app/channels && chmod -R a-w /app/channels
-USER node
-```
-
-With `docker compose`, an override file points the `app` and `worker`
-services at this image. Taking the package out again means building without
-the layer.
+A channel kept in its own repository is built into one self-contained file,
+then layered on top of the Nodstep image. How, with the Compose override
+that runs it, is in
+[Writing a chat channel](writing-a-chat-channel.md#adding-it-to-an-installation).
 
 ## Settled
 
@@ -364,3 +353,25 @@ removal.
 
 Not checked: building the Docker image and layering a package onto it, as
 Docker was not available where this was built.
+
+**Phase 5 (documentation)** is written:
+
+- `docs/writing-a-chat-channel.md`, for developers: what a channel does and
+  does not, the trust model, what the chat app must offer, the SDK and the
+  bundle, `channel.json`, each part of the interface, the rules every
+  channel keeps (checking deliveries, the email address, everything or
+  nothing in `send`, escaping, keeping companies apart, secrets), a
+  skeleton, trying it locally, the image and Compose override, and versions.
+  The skeleton was built with the SDK tarball and esbuild outside the
+  repository, and loaded by the package loader.
+- The technical guide's Slack section is now "Chat channels": what it does
+  and account linking for any chat app, Slack as a subsection, and adding a
+  package for admins. The rest of the guide says "chat" where any chat app
+  is meant.
+- The README and the SDK's README point at the new guide.
+
+Writing the guide turned up a gap, closed in the same change: only the
+entry file and `channel.json` were checked for who could change them, but
+the entry may import other files of its package. Now every file and folder
+in a package is checked, a package holding a link anywhere is refused, and
+a package may hold at most 200 files and folders.

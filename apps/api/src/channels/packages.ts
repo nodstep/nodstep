@@ -88,10 +88,31 @@ function changeable(path: string, stat: Stats): string | null {
   }
 }
 
+/** A package's folder holds this much at most: it is meant to be one file and its manifest. */
+const MOST_ENTRIES = 200;
+
+/**
+ * Everything in a package's folder, the folder itself first, or why it is
+ * not right: only files and folders, no links, which could point at code
+ * anywhere. Its code may import other files of its own, so each of them is
+ * checked, not only the entry.
+ */
+function contents(folder: string): { paths: string[] } | { problem: string } {
+  const paths = [folder];
+  for (let i = 0; i < paths.length; i++) {
+    const stat = lstatSync(paths[i]!);
+    if (stat.isSymbolicLink()) return { problem: paths[i] + ' is a link. A package holds only files and folders.' };
+    if (!stat.isDirectory() && !stat.isFile()) return { problem: paths[i] + ' is neither a file nor a folder.' };
+    if (stat.isDirectory()) paths.push(...readdirSync(paths[i]!).map((name) => join(paths[i]!, name)));
+    if (paths.length > MOST_ENTRIES) return { problem: 'It holds more than ' + MOST_ENTRIES + ' files and folders. Bundle its code into one file.' };
+  }
+  return { paths };
+}
+
 /**
  * Load every package in `dir`. With `trustedFolderOnly` (always, outside
  * tests), nothing loads unless the user Nodstep runs as could not have
- * changed the directory, the package's folder or its files.
+ * changed the directory, the package's folder or anything in it.
  */
 export async function loadChannelPackages(dir: string, options: { trustedFolderOnly: boolean } = { trustedFolderOnly: true }): Promise<{ loaded: LoadedPackage[]; problems: PackageProblem[] }> {
   const found: LoadedPackage[] = [];
@@ -132,8 +153,8 @@ export async function loadChannelPackages(dir: string, options: { trustedFolderO
         skip('A package folder is named by the channel id: lower-case letters, digits and hyphens, starting with a letter.');
         continue;
       }
-      const files = [path, join(path, 'channel.json')];
-      const manifestStat = lstatSync(files[1]!, { throwIfNoEntry: false });
+      const manifestPath = join(path, 'channel.json');
+      const manifestStat = lstatSync(manifestPath, { throwIfNoEntry: false });
       if (!manifestStat?.isFile()) {
         skip('It has no channel.json.');
         continue;
@@ -142,7 +163,7 @@ export async function loadChannelPackages(dir: string, options: { trustedFolderO
         skip('Its channel.json is too large.');
         continue;
       }
-      const parsed = Manifest.safeParse(JSON.parse(readFileSync(files[1]!, 'utf8')));
+      const parsed = Manifest.safeParse(JSON.parse(readFileSync(manifestPath, 'utf8')));
       if (!parsed.success) {
         skip('Its channel.json is not right: ' + parsed.error.issues.map((i) => (i.path.join('.') || 'it') + ': ' + i.message).join('; ') + '.');
         continue;
@@ -171,9 +192,13 @@ export async function loadChannelPackages(dir: string, options: { trustedFolderO
         skip('Its entry ' + manifest.entry + ' is not a file in the folder.');
         continue;
       }
-      files.push(entry);
+      const all = contents(path);
+      if ('problem' in all) {
+        skip('Not loaded: ' + all.problem);
+        continue;
+      }
       if (options.trustedFolderOnly) {
-        const reason = files.map((f) => changeable(f, lstatSync(f))).find(Boolean);
+        const reason = all.paths.map((f) => changeable(f, lstatSync(f))).find(Boolean);
         if (reason) {
           skip('Not loaded: ' + reason + '. It must belong to root and be writable by nobody else.');
           continue;
