@@ -6,10 +6,11 @@
  * a time, and removing people's links when the settings point to another
  * workspace.
  */
-import { ChannelSettingsSchema, type ChannelSettingsDto, type ChannelSummaryDto, type ChannelTestResult } from '@nodstep/shared';
+import { ChannelSettingsSchema, type ChannelSettingsDto, type ChannelsDto, type ChannelSummaryDto, type ChannelTestResult } from '@nodstep/shared';
 import type { SetupField } from '@nodstep/channel-sdk';
 import { audit, type Actor } from '../audit';
-import { activeChannel, channelById, installedChannels, type InstalledChannel } from '../channels/registry';
+import { channelPackages } from '../channels/packages';
+import { activeChannel, channelById, installedChannels, missingChannels, type InstalledChannel } from '../channels/registry';
 import { config } from '../config';
 import { db } from '../db/client';
 import { HttpError } from '../errors';
@@ -42,9 +43,17 @@ function fieldsOf(chat: InstalledChannel): SetupField[] {
   return chat.channel.setup({ connected: chat.connected(), publicAddress: publicAddress() }).fields.filter((f) => KEY.test(f.key) && f.key !== 'secret');
 }
 
-const summary = (chat: InstalledChannel): ChannelSummaryDto => ({ id: chat.id, name: chat.name, version: chat.version, connected: chat.connected() });
+const summary = (chat: InstalledChannel): ChannelSummaryDto => ({ id: chat.id, name: chat.name, version: chat.version, connected: chat.connected(), package: chat.package });
 
-export const listChannels = (): ChannelSummaryDto[] => installedChannels().map(summary);
+export const listChannels = (): ChannelsDto => ({ channels: installedChannels().map(summary), problems: channelPackages().problems, notInstalled: missingChannels() });
+
+/** The other chat app the company uses: one connected, or one it saved settings for that is no longer installed. */
+function otherInUse(chat: InstalledChannel): { name: string; installed: boolean } | null {
+  const other = activeChannel();
+  if (other && other.id !== chat.id) return { name: other.name, installed: true };
+  const missing = missingChannels().find((id) => id !== chat.id);
+  return missing ? { name: missing, installed: false } : null;
+}
 
 /** A channel's settings in force, for its form. Secrets are never included. */
 export async function getChannelSettings(id: string): Promise<ChannelSettingsDto> {
@@ -52,13 +61,12 @@ export async function getChannelSettings(id: string): Promise<ChannelSettingsDto
   const setup = chat.channel.setup({ connected: chat.connected(), publicAddress: publicAddress() });
   const current = chat.channel.workspace();
   const settings = chat.settings();
-  const other = activeChannel();
   return {
     ...summary(chat),
     source: chat.source(),
     workspace: current?.name ?? null,
     linkedPeople: await linkedCount(chat.id),
-    otherConnected: other && other.id !== chat.id ? other.name : null,
+    otherConnected: otherInUse(chat),
     publicAddress: publicAddress(),
     canStoreSecrets: Boolean(config.CONNECTOR_SECRET_KEY),
     setup: {
@@ -94,8 +102,9 @@ function merged(chat: InstalledChannel, body: unknown): { values: Record<string,
  */
 export async function saveChannelSettings(actor: Actor, id: string, body: unknown): Promise<ChannelSettingsDto> {
   const chat = installed(id);
-  const other = activeChannel();
-  if (other && other.id !== chat.id) throw new HttpError(409, 'Nodstep is connected to ' + other.name + '. A company uses one chat app at a time: disconnect ' + other.name + ' first.');
+  const other = otherInUse(chat);
+  if (other?.installed) throw new HttpError(409, 'Nodstep is connected to ' + other.name + '. A company uses one chat app at a time: disconnect ' + other.name + ' first.');
+  if (other) throw new HttpError(409, 'Settings are saved for the chat channel "' + other.name + '", which is no longer installed. A company uses one chat app at a time: remove its settings first.');
   if (!config.CONNECTOR_SECRET_KEY) throw new HttpError(400, 'The server has no encryption key, so these settings cannot be saved here yet.');
 
   const { values, typed } = merged(chat, body);
@@ -131,15 +140,20 @@ export async function saveChannelSettings(actor: Actor, id: string, body: unknow
   return getChannelSettings(chat.id);
 }
 
-/** Disconnect a channel: forget its settings. People's links are kept for a reconnection to the same workspace. */
-export async function clearChannelSettings(actor: Actor, id: string): Promise<ChannelSettingsDto> {
-  const chat = installed(id);
+/**
+ * Disconnect a channel: forget its settings. People's links are kept for a
+ * reconnection to the same workspace. Also for a channel no longer installed,
+ * so its saved secrets can be removed. Returns its settings now, or null for one not installed.
+ */
+export async function clearChannelSettings(actor: Actor, id: string): Promise<ChannelSettingsDto | null> {
+  const chat = channelById(id);
+  if (!chat && !missingChannels().includes(id)) throw new HttpError(404, 'This installation has no chat channel "' + id + '".');
   await db.transaction(async (tx) => {
-    await deleteSection(tx, `channel.${chat.id}`);
-    await audit(tx, { actor, action: 'settings.' + chat.id + '_cleared' });
+    await deleteSection(tx, `channel.${id}`);
+    await audit(tx, { actor, action: 'settings.' + id + '_cleared' });
   });
   await refreshSettings();
-  return getChannelSettings(chat.id);
+  return chat ? getChannelSettings(id) : null;
 }
 
 /** Try settings as typed in the form with the chat app. Changes nothing. */

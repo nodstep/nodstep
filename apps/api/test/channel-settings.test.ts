@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ChannelModule } from '@nodstep/channel-sdk';
-import type { AuditEntryDto, ChannelSettingsDto, ChannelSummaryDto, MyChatDto, MyNotificationsDto } from '@nodstep/shared';
+import type { AuditEntryDto, ChannelSettingsDto, ChannelsDto, MyChatDto, MyNotificationsDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
 import { channelById, installChannel } from '../src/channels/registry';
 import { testSlack } from '../src/channels/slack/api';
@@ -83,9 +83,9 @@ describe('chat apps in Settings', () => {
     expect((await manager.get('/api/channels')).status).toBe(403);
     expect((await manager.get('/api/channel-settings/example-chat')).status).toBe(403);
     expect((await manager.call('PUT', '/api/channel-settings/example-chat', { appId: 'A1', appSecret: SECRET })).status).toBe(403);
-    expect((await admin.get('/api/channels')).body as ChannelSummaryDto[]).toEqual([
-      { id: 'slack', name: 'Slack', version: 'built-in', connected: false },
-      { id: 'example-chat', name: 'Example Chat', version: '1.0.0', connected: false },
+    expect(((await admin.get('/api/channels')).body as ChannelsDto).channels).toEqual([
+      { id: 'slack', name: 'Slack', version: 'built-in', connected: false, package: null },
+      { id: 'example-chat', name: 'Example Chat', version: '1.0.0', connected: false, package: null },
     ]);
     expect((await admin.get('/api/channel-settings/nothing')).status).toBe(404);
     expect((await admin.get('/api/channel-settings/Example')).status).toBe(400);
@@ -130,7 +130,7 @@ describe('chat apps in Settings', () => {
     const slack = await admin.call('PUT', '/api/channel-settings/slack', { botToken: 'xoxb-1111-2222-abcDEF', signingSecret: '0123456789abcdef0123456789abcdef' });
     expect(slack.status).toBe(409);
     expect(slack.body.error).toMatch(/disconnect Example Chat first/);
-    expect(((await admin.get('/api/channel-settings/slack')).body as ChannelSettingsDto).otherConnected).toBe('Example Chat');
+    expect(((await admin.get('/api/channel-settings/slack')).body as ChannelSettingsDto).otherConnected).toEqual({ name: 'Example Chat', installed: true });
     expect(((await mei.get('/api/me/chat')).body as MyChatDto).channel).toEqual({ id: 'example-chat', name: 'Example Chat' });
     expect(((await mei.get('/api/me/notifications')).body as MyNotificationsDto).chat).toEqual({ name: 'Example Chat', linked: false });
 

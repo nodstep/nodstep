@@ -214,6 +214,13 @@ const EnvSchema = z.object({
   /** Where the encryption key and the setup code are kept when not given here. Default: ./data. */
   DATA_DIR: optional(z.string()),
   /**
+   * Where chat channel packages are loaded from, once, at start-up: one
+   * folder each. Nodstep loads them only while it cannot change anything in
+   * this folder itself, so it must belong to root. Default: /app/channels,
+   * inside the Docker image.
+   */
+  CHANNELS_DIR: z.string().default('/app/channels'),
+  /**
    * The code the first-run setup page asks for. Unset: one is made at first
    * start and written to the server log. "off": no code is asked for; use
    * only where nobody else can reach the server before setup is done. A code
@@ -268,7 +275,7 @@ export const isTest = baseConfig.NODE_ENV === 'test';
 /* ---------- Several companies ---------- */
 
 /** Belong to the process. A company cannot set them. */
-const PROCESS_KEYS: Key[] = ['NODE_ENV', 'PORT', 'HOST', 'WEB_DIST', 'IMAP_POLL_SECONDS', 'TENANTS_FILE', 'DATA_DIR', 'MAIL_CATCHER_SMTP', 'MAIL_CATCHER_URL', 'UPDATE_CHECK'];
+const PROCESS_KEYS: Key[] = ['NODE_ENV', 'PORT', 'HOST', 'WEB_DIST', 'IMAP_POLL_SECONDS', 'TENANTS_FILE', 'DATA_DIR', 'CHANNELS_DIR', 'MAIL_CATCHER_SMTP', 'MAIL_CATCHER_URL', 'UPDATE_CHECK'];
 
 /**
  * Say who a company is: its data, its address, its mail and its sign-on.

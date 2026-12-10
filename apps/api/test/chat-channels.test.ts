@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChannelModule } from '@nodstep/channel-sdk';
 import { channelById, installChannel, installedChannels } from '../src/channels/registry';
 import { chatMessageId, chatPlace, startingWith } from '../src/gateway/chat/ids';
+import { CURRENT_VERSION } from '../src/version';
 
 const CHANNELS = join(import.meta.dirname, '..', 'src', 'channels');
 
@@ -37,6 +38,13 @@ describe('a built-in chat channel', () => {
         }
       }
     }
+  });
+});
+
+describe('the channel interface package', () => {
+  it('carries the version of Nodstep it belongs to, which channels name as the one they were built for', () => {
+    const sdk = JSON.parse(readFileSync(join(import.meta.dirname, '..', '..', '..', 'packages', 'channel-sdk', 'package.json'), 'utf8')) as { version: string };
+    expect(sdk.version).toBe(CURRENT_VERSION);
   });
 });
 

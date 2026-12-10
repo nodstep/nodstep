@@ -1,4 +1,5 @@
 import { buildApp } from './app';
+import { loadChannels } from './channels/packages';
 import { baseConfig } from './config';
 import { closeDatabases, db } from './db/client';
 import { checkModelKey } from './model';
@@ -9,6 +10,8 @@ import { startUpdateChecks } from './services/updates';
 import { ensureDefaultRoles } from './services/users';
 import { allTenants, eachTenant, isMultiTenant } from './tenancy';
 
+// Chat channel packages, from the image, before anything can need one.
+await loadChannels(baseConfig.CHANNELS_DIR);
 await migrateAll(() => ensureDefaultRoles(db));
 await eachTenant(refreshSettings);
 if (isMultiTenant()) {

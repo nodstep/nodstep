@@ -23,6 +23,11 @@ ENV WEB_DIST=/app/web
 # Mount a volume here, shared by the app and the worker, so they survive.
 ENV DATA_DIR=/app/data
 RUN mkdir -p /app/data && chown node:node /app/data
+# Chat channel packages, added by building an image on top of this one. They
+# load only while Nodstep cannot change them, so this stays root's: see
+# docs/chat-channels-plan.md.
+ENV CHANNELS_DIR=/app/channels
+RUN mkdir -p /app/channels && chmod 755 /app/channels
 USER node
 EXPOSE 3000
 CMD ["node", "dist/server.js"]

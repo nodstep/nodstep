@@ -15,6 +15,17 @@ export interface ChannelSummaryDto {
   name: string;
   version: string;
   connected: boolean;
+  /** Null for one built in. For a package added to the image: the Nodstep version it was built for, and the SHA-256 of its code. */
+  package: { nodstep: string; sha256: string } | null;
+}
+
+/** The chat channels this installation has, and what is not right with the rest. */
+export interface ChannelsDto {
+  channels: ChannelSummaryDto[];
+  /** Packages in the channels directory that were not loaded, and why. */
+  problems: { folder: string; reason: string }[];
+  /** Ids of chat channels the company has saved settings for that this installation no longer has. */
+  notInstalled: string[];
 }
 
 /** One chat channel's settings, for its form. Secrets are never included. */
@@ -25,8 +36,11 @@ export interface ChannelSettingsDto extends ChannelSummaryDto {
   workspace: string | null;
   /** How many people have linked their account in this chat app. */
   linkedPeople: number;
-  /** The other chat channel the company has connected, if any: only one at a time. */
-  otherConnected: string | null;
+  /**
+   * The other chat channel the company uses, if any: only one at a time. Not
+   * installed: its settings are saved, but its package was taken out.
+   */
+  otherConnected: { name: string; installed: boolean } | null;
   /** False: this address cannot be reached from the internet. */
   publicAddress: boolean;
   /** False: the server has no encryption key, so secrets cannot be saved here yet. */

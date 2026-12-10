@@ -1,6 +1,6 @@
 # Plan: chat channels
 
-Status: phases 1 to 3 are built (see "Progress" at the end); 4 and 5 are not.
+Status: phases 1 to 4 are built (see "Progress" at the end); 5 (documentation) is not.
 
 ## Goal
 
@@ -329,3 +329,38 @@ removes a person's links in every chat app. The bot's link stays
 `/api/channels/slack/hooks/...` addresses; the `/api/slack/...` aliases stay
 for apps set up before. `/settings/slack` in the web UI goes to
 `/settings/chat`.
+
+**Phase 4 (external packages)** is built, in `apps/api/src/channels/packages.ts`:
+
+- Packages load from `CHANNELS_DIR` (default `/app/channels`, empty in the
+  Docker image), once, at start-up of the web server and of the worker.
+- Nothing loads unless the user Nodstep runs as could not have changed the
+  directory, the package's folder, its `channel.json` or its entry file:
+  they must not belong to that user, and nobody else may write to them. So
+  nothing loads while Nodstep runs as root.
+- `channel.json` is `{ id, version, nodstep, entry }`. `nodstep` is the
+  version of `@nodstep/channel-sdk` the channel was built with, which is
+  always Nodstep's own version (a test checks it). It is checked before any
+  of the package's code runs: no newer than this Nodstep, and no older than
+  `OLDEST_CHANNEL_VERSION`, which a release that breaks channels raises.
+- The folder name, the manifest's id and the module's id must agree, and
+  the module's version must match the manifest's. The entry is a plain file
+  in the folder, not a link. A package without every part of the interface
+  is refused when it is installed.
+- A package that fails is skipped and said why, in the log and under
+  Settings, Chat; the rest of Nodstep starts as usual. Each loaded package is
+  logged and listed with the SHA-256 of its code.
+- Settings saved for a channel that is no longer installed are shown with
+  a button to remove them. Until then they count as the company's chat app,
+  so another cannot be connected, and links stay for if it comes back.
+- `pnpm --filter @nodstep/channel-sdk release-pack` builds
+  `release/nodstep-channel-sdk-<version>.tgz`, with the compiled code and its
+  types, for attaching to the GitHub release.
+
+The test fixture `apps/api/test/fixtures/channels/example-chat` is a channel
+package as another repository would build one. It is taken through linking,
+a request, an approval with buttons, a click, files, email fallback, and
+removal.
+
+Not checked: building the Docker image and layering a package onto it, as
+Docker was not available where this was built.
