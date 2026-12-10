@@ -8,7 +8,7 @@
  * who opened it without reading whose account it was.
  */
 import { and, eq, gt, isNull } from 'drizzle-orm';
-import type { MySlackDto, SlackLinkOwnerDto } from '@nodstep/shared';
+import type { ChatLinkOwnerDto, MyChatDto } from '@nodstep/shared';
 import { audit, type Actor } from '../audit';
 import type { AuthContext } from '../auth/session';
 import { hashToken, newToken } from '../auth/tokens';
@@ -78,15 +78,15 @@ async function assertYours(chat: InstalledChannel, auth: AuthContext, externalUs
 }
 
 /** Whose chat account a link would connect, without using it up. */
-export async function chatLinkOwner(chat: InstalledChannel, auth: AuthContext, token: string): Promise<SlackLinkOwnerDto> {
+export async function chatLinkOwner(chat: InstalledChannel, auth: AuthContext, token: string): Promise<ChatLinkOwnerDto> {
   const [row] = await db.select({ name: chatLinkTokens.displayName, externalUserId: chatLinkTokens.externalUserId }).from(chatLinkTokens).where(usable(chat, token));
   if (!row) throw new HttpError(400, gone(chat));
   await assertYours(chat, auth, row.externalUserId);
-  return { slackName: row.name, teamName: chat.channel.workspace() };
+  return { name: row.name, workspace: chat.channel.workspace()?.name ?? null };
 }
 
 /** Use the link: the chat account now speaks for the signed-in person. */
-export async function linkChat(chat: InstalledChannel, auth: AuthContext, token: string): Promise<MySlackDto> {
+export async function linkChat(chat: InstalledChannel, auth: AuthContext, token: string): Promise<MyChatDto> {
   const [pending] = await db.select({ externalUserId: chatLinkTokens.externalUserId }).from(chatLinkTokens).where(usable(chat, token));
   if (!pending) throw new HttpError(400, gone(chat));
   await assertYours(chat, auth, pending.externalUserId);
@@ -122,7 +122,18 @@ export async function unlinkChat(chat: InstalledChannel, actor: Actor, userId: s
   });
 }
 
-export async function myChat(chat: InstalledChannel, userId: string): Promise<MySlackDto> {
+/** Remove a person's links in every chat app, by an admin. */
+export async function unlinkAllChats(actor: Actor, userId: string): Promise<void> {
+  const [person] = await db.select({ id: users.id }).from(users).where(eq(users.id, userId));
+  if (!person) throw new HttpError(404, 'User not found.');
+  await db.transaction(async (tx) => {
+    for (const channel of await removeChatAccounts(tx, userId)) await audit(tx, { actor, action: channel + '.unlinked', object: 'user:' + userId });
+  });
+}
+
+/** A person's account in the chat app the company has connected, if any. */
+export async function myChat(chat: InstalledChannel | null, userId: string): Promise<MyChatDto> {
+  if (!chat) return { channel: null, workspace: null, linkedAs: null };
   const account = await chatAccountOf(userId, chat.id);
-  return { available: chat.connected(), teamName: chat.channel.workspace(), linkedAs: account ? (account.displayName ?? account.externalUserId) : null };
+  return { channel: { id: chat.id, name: chat.name }, workspace: chat.channel.workspace()?.name ?? null, linkedAs: account ? (account.displayName ?? account.externalUserId) : null };
 }

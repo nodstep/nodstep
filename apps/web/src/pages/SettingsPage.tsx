@@ -4,7 +4,7 @@ import { bestModel, DEFAULT_MODELS, MAX_DESCRIPTION_CHARS, MIN_DESCRIPTION_CHARS
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
 import { EmailSettingsPage } from './EmailSettingsPage';
-import { SlackSettingsSection } from './SlackSettingsSection';
+import { ChatSettingsSection } from './ChatSettingsSection';
 import { zoneLabel, zoneOptions } from '../timezones';
 import { goOnLabel, type InstallerStep } from '../installer';
 import { ModelPicker } from '../components';
@@ -34,7 +34,7 @@ const TODO_PAGE: Record<SettingsDto['todo'][number], PageKey> = { model: 'model'
 const PAGES = [
   { key: 'model', title: 'AI model' },
   { key: 'email', title: 'Email' },
-  { key: 'slack', title: 'Slack' },
+  { key: 'chat', title: 'Chat' },
   { key: 'files', title: 'Files' },
   { key: 'workflows', title: 'Workflows' },
   { key: 'notifications', title: 'Notifications' },
@@ -128,7 +128,7 @@ export function SettingsPage({ installing = false, onFinished }: { installing?: 
         }}
       />
     ),
-    slack: <SlackSettingsSection />,
+    chat: <ChatSettingsSection />,
     files: <FileSettingsSection settings={settings} save={save} />,
     workflows: <CreatorSettingsSection settings={settings} save={save} />,
     notifications: <NotificationSettingsSection settings={settings} save={save} />,
@@ -233,6 +233,8 @@ export function SettingsPage({ installing = false, onFinished }: { installing?: 
   }
 
   const shown = PAGES.find((p) => p.key === page);
+  // Slack had its own page before any chat app could be connected here.
+  if (page === 'slack') return <Navigate to="/settings/chat" replace />;
   if (!shown) return <Navigate to={'/settings/' + PAGES[0].key} replace />;
 
   return (
@@ -464,11 +466,13 @@ function CreatorSettingsSection({ settings, save }: SectionProps) {
 }
 
 /**
- * Which notifications everyone gets, by email and in Slack. Each person may
+ * Which notifications everyone gets, by email and in the company's chat app. Each person may
  * choose otherwise for themselves on their account page.
  */
 function NotificationSettingsSection({ settings, save }: SectionProps) {
   const [choices, setChoices] = useState<NotificationChoices>(settings.notifications.choices);
+  // The chat app the company has connected. Choices for chat are kept while none is, for when one is.
+  const chat = settings.notifications.chat;
   const { busy, error, note, run } = useAction();
   const set = (event: NotificationEvent, channel: NotificationChannel, on: boolean) => setChoices((c) => ({ ...c, [event]: { ...c[event], [channel]: on } }));
   return (
@@ -483,15 +487,17 @@ function NotificationSettingsSection({ settings, save }: SectionProps) {
       >
         <div className="stack">
           <p className="muted small">
-            What Nodstep tells people of on its own, for everyone. Each person can choose otherwise for themselves on their account page, and their choice wins.
-            Where both are ticked, people are told in Slack if they have linked it, otherwise by email. Where only one is ticked, only that one is used.
+            What Nodstep tells people of on its own, for everyone. Each person can choose otherwise for themselves on their account page, and their choice wins.{' '}
+            {chat
+              ? 'Where both are ticked, people are told in ' + chat + ' if they have linked it, otherwise by email. Where only one is ticked, only that one is used.'
+              : 'Once a chat app is connected, people can be told there instead.'}
           </p>
           <table>
             <thead>
               <tr>
                 <th>Notification</th>
                 <th>Email</th>
-                <th>Slack</th>
+                <th>{chat ?? 'Chat'}</th>
               </tr>
             </thead>
             <tbody>
@@ -505,7 +511,7 @@ function NotificationSettingsSection({ settings, save }: SectionProps) {
                     <td key={channel}>
                       <input
                         type="checkbox"
-                        aria-label={NOTIFICATION_TEXT[event].label + ', ' + (channel === 'email' ? 'email' : 'Slack')}
+                        aria-label={NOTIFICATION_TEXT[event].label + ', ' + (channel === 'email' ? 'email' : (chat ?? 'chat'))}
                         checked={choices[event][channel]}
                         onChange={(e) => set(event, channel, e.target.checked)}
                       />

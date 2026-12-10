@@ -323,7 +323,7 @@ describe('the reference workflows', () => {
     expect(reply).toMatchObject({ disposition: 'approval_decided', jobId });
     const state = await job(mei, jobId!);
     expect(state.currentStep).toBe('Wait for the receipt');
-    expect(state.steps.find((s) => s.nodeId === 'manager_approval')!.approval).toMatchObject({ decision: 'approved', decidedBy: 'Bo Boss', channel: 'email' });
+    expect(state.steps.find((s) => s.nodeId === 'manager_approval')!.approval).toMatchObject({ decision: 'approved', decidedBy: 'Bo Boss', via: 'email' });
     expect(lastTo('mei@acme.test', /Request approved/).text).toContain('approved by Bo Boss');
   });
 

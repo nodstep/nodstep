@@ -74,7 +74,7 @@ beforeEach(async () => {
   await saveWorkflow(PURCHASE, null);
 
   testSlack.respond = (call) => (call.method === 'auth.test' ? { team_id: 'T1', team: 'Acme', user: 'nodstep' } : undefined);
-  await admin.call('PUT', '/api/slack-settings', { botToken: 'xoxb-1111-2222-abcDEF', signingSecret: SECRET });
+  await admin.call('PUT', '/api/channel-settings/slack', { botToken: 'xoxb-1111-2222-abcDEF', signingSecret: SECRET });
   // Mei and Sam have linked their Slack accounts.
   await linkSlack('mei@acme.test', 'U-MEI', 'Mei');
   await linkSlack('sam@acme.test', 'U-SAM', 'Sam');

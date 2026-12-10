@@ -4,7 +4,8 @@
  * chat app only through here, and never names one.
  */
 import type { Channel, ChannelModule } from '@nodstep/channel-sdk';
-import { config } from '../config';
+import { config, environmentSetting } from '../config';
+import { channelSettings } from '../services/settings-store';
 import { tenantKey } from '../tenancy';
 import slack from './slack';
 
@@ -13,23 +14,39 @@ export interface InstalledChannel {
   name: string;
   version: string;
   channel: Channel;
+  /** The current company's settings for it, secrets decrypted: what the channel itself reads. Null while not connected. */
+  settings(): Record<string, string> | null;
   /** Whether the current company has connected it. */
   connected(): boolean;
+  /** Where the current company's settings for it come from: saved in the web UI, the server's environment, or nowhere yet. */
+  source(): 'saved' | 'environment' | null;
 }
 
 const CHANNEL_ID = /^[a-z][a-z0-9-]{0,39}$/;
 const installed = new Map<string, InstalledChannel>();
 
-/** Add a channel, with where its settings come from. */
-export function installChannel(module: ChannelModule, settings: () => Record<string, string> | null): InstalledChannel {
+/**
+ * Add a channel. Its settings are those saved in the web UI, or else those
+ * `environment` gives, from the server's environment: only Slack has any.
+ */
+export function installChannel(module: ChannelModule, environment: () => Record<string, string> | null = () => null): InstalledChannel {
   if (!CHANNEL_ID.test(module.id)) throw new Error('A chat channel id is lower-case letters, digits and hyphens, starting with a letter. Not: ' + JSON.stringify(module.id) + '.');
   if (installed.has(module.id)) throw new Error('The chat channel "' + module.id + '" is installed twice.');
+  const settings = () => channelSettings(module.id) ?? environment();
   const channel = module.create({
     settings,
     company: tenantKey,
     appUrl: (path) => config.APP_URL.replace(/\/$/, '') + path,
   });
-  const entry: InstalledChannel = { id: module.id, name: module.name, version: module.version, channel, connected: () => settings() !== null };
+  const entry: InstalledChannel = {
+    id: module.id,
+    name: module.name,
+    version: module.version,
+    channel,
+    settings,
+    connected: () => settings() !== null,
+    source: () => (channelSettings(module.id) ? 'saved' : environment() ? 'environment' : null),
+  };
   installed.set(module.id, entry);
   return entry;
 }
@@ -41,9 +58,11 @@ export const channelById = (id: string): InstalledChannel | null => installed.ge
 /** The current company's chat channel: the one it has connected, or null. */
 export const activeChannel = (): InstalledChannel | null => installedChannels().find((c) => c.connected()) ?? null;
 
+/** A chat channel's name, for showing where something happened: its id if it is no longer installed. */
+export const channelName = (id: string): string => channelById(id)?.name ?? id;
+
 // Built in. Its settings are saved in the web UI, or given in the server's environment as SLACK_*.
-installChannel(slack, () =>
-  config.SLACK_BOT_TOKEN && config.SLACK_SIGNING_SECRET && config.SLACK_TEAM_ID
-    ? { botToken: config.SLACK_BOT_TOKEN, signingSecret: config.SLACK_SIGNING_SECRET, teamId: config.SLACK_TEAM_ID, teamName: config.SLACK_TEAM_NAME ?? '' }
-    : null,
-);
+installChannel(slack, () => {
+  const [botToken, signingSecret, teamId] = [environmentSetting('SLACK_BOT_TOKEN'), environmentSetting('SLACK_SIGNING_SECRET'), environmentSetting('SLACK_TEAM_ID')];
+  return botToken && signingSecret && teamId ? { botToken, signingSecret, teamId, teamName: environmentSetting('SLACK_TEAM_NAME') ?? '' } : null;
+});

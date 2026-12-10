@@ -1,6 +1,6 @@
 # Plan: chat channels
 
-Status: phases 1 and 2 are built (see "Progress" at the end); 3 to 5 are not.
+Status: phases 1 to 3 are built (see "Progress" at the end); 4 and 5 are not.
 
 ## Goal
 
@@ -305,6 +305,27 @@ the sketch above in these ways:
 - The link a bot sends ends in `#<channel id>=<token>`, so Slack's links are
   unchanged.
 
-Still named for Slack until phase 3: `/api/slack-settings`, `/api/me/slack`,
-`/api/users/:id/slack`, their DTOs, `MyNotificationsDto.slack`, the users list's
-`slackName`, and the wording of the `tell_people` action.
+**Phase 3 (web UI)** is built. A channel now also has:
+
+- `setup(state)`: what the Chat settings page shows, all plain text: an
+  introduction, the fields (secret or not), numbered steps with a value to
+  copy, and, once connected, addresses and notes.
+- `test(input)`: checks typed settings with the chat app, and says which
+  workspace they connect to. It may return extra `values` to save, such as
+  the workspace's id, but never one named like a field or `secret`.
+- `workspace()` returns `{ id, name }`. The core removes every link when a
+  save changes the id.
+
+The core keeps a channel's settings in the `channel.<id>` settings row: the
+fields it does not keep secret as they are, and the secret ones encrypted
+together under `secret`. Slack's existing rows already have that shape, so no
+migration was needed. Slack's `SLACK_*` environment values are read by the
+registry, as Slack's fallback, and no longer go through `config` overrides.
+
+The endpoints are `/api/channels`, `/api/channel-settings/:id` (GET, PUT,
+DELETE, and `/test`), `/api/me/chat` and `/api/users/:id/chat`. The last one
+removes a person's links in every chat app. The bot's link stays
+`/account#<channel id>=<token>`. The Slack manifest now gives the
+`/api/channels/slack/hooks/...` addresses; the `/api/slack/...` aliases stay
+for apps set up before. `/settings/slack` in the web UI goes to
+`/settings/chat`.

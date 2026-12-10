@@ -65,7 +65,7 @@ export const tellPeopleAction: BuiltinAction = {
   definition: {
     name: 'tell_people',
     description:
-      'Tell people inside the company something, with files if any: the requester, a group, a named user or the requester\'s manager. Nodstep chooses how: the requester hears back the way they asked (by email, or in Slack); everyone else in Slack if they linked it, otherwise by email. Attaches files like notify_internal.',
+      'Tell people inside the company something, with files if any: the requester, a group, a named user or the requester\'s manager. Nodstep chooses how: the requester hears back the way they asked (by email, or in the company\'s chat app); everyone else in the chat app if they linked it there, otherwise by email. Attaches files like notify_internal.',
     paramSchema: {
       type: 'object',
       properties: {
@@ -83,30 +83,30 @@ export const tellPeopleAction: BuiltinAction = {
   guide: {
     title: 'Tell people',
     summary:
-      'Tells people inside the company something, with files if any, wherever each of them is told: the way the requester asked (by email, or in Slack), and for everyone else in Slack if they linked it, otherwise by email. The workflow says who and what, never how.',
+      'Tells people inside the company something, with files if any, wherever each of them is told: the way the requester asked (by email, or in the company\'s chat app), and for everyone else in the chat app if they linked it there, otherwise by email. The workflow says who and what, never how.',
     params: [
       {
         name: 'to',
         required: true,
         about: 'Who, as approvers are named: {"requester": true}, {"role": "warehouse"}, {"user": "sam@example.com"} or {"manager": true, "otherwise": "managers"}. Or a list of them.',
       },
-      { name: 'subject', required: true, about: 'A short heading: the email subject, or the first line in Slack. The job number is added in front.' },
+      { name: 'subject', required: true, about: 'A short heading: the email subject, or the first line in the chat app. The job number is added in front.' },
       { name: 'message', required: true, about: 'What to say.' },
       { name: 'attachments', required: false, about: 'Files, as for "Email people inside the company": the request\'s files, files from other systems such as a label PDF, spreadsheets, Word documents, calendar invites, text.' },
     ],
     returns: [
-      { name: 'told', about: 'Each person told, and how: "slack" or "email".' },
+      { name: 'told', about: 'Each person told, and how: "email", or the id of the chat app, such as "slack".' },
       { name: 'attached', about: 'The names of the files sent.' },
     ],
     notes: [
       'Reaches only people with an account here, inside the company, so it needs no approval.',
-      'The requester hears back the way they asked: a request by email gets a reply in its email thread even if they linked Slack, a request in Slack a reply in its thread.',
-      'If Slack cannot take it, for example because the Slack app was installed before it could upload files, that person is emailed instead.',
-      'Files sent in Slack or by email are copies there: removing old file contents under Settings does not remove them.',
+      'The requester hears back the way they asked: a request by email gets a reply in its email thread even if they linked a chat account, a request in the chat app a reply in its thread.',
+      'If the chat app cannot take it, for example because it was set up without permission to upload files, that person is emailed instead.',
+      'Files sent in the chat app or by email are copies there: removing old file contents under Settings does not remove them.',
       'Tells nobody twice when a job is retried. In a test run nobody is told.',
     ],
   },
   creatorHint:
-    'To tell people inside the company something (the requester, a group, a colleague, the manager), with or without files, prefer "tell_people" over an email: it names them as approvers are, { "requester": true } or { "role": "<group>" }, and Nodstep reaches each one where they are told, in Slack or by email. Its "attachments" are the same as an email\'s. Use the email actions when the people are named by address, or are outside the company.',
+    'To tell people inside the company something (the requester, a group, a colleague, the manager), with or without files, prefer "tell_people" over an email: it names them as approvers are, { "requester": true } or { "role": "<group>" }, and Nodstep reaches each one where they are told, in the company\'s chat app or by email. Its "attachments" are the same as an email\'s. Use the email actions when the people are named by address, or are outside the company.',
   run: tellPeople,
 };

@@ -18,7 +18,7 @@ export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 export const NOTIFICATION_TEXT: Record<NotificationEvent, { label: string; about: string }> = {
   job_started: {
     label: 'Your request was started',
-    about: 'The reply to a request sent by email or in Slack, saying which workflow it started and its job number.',
+    about: 'The reply to a request sent by email or in the company\'s chat app, saying which workflow it started and its job number.',
   },
   job_finished: {
     label: 'Your job ended',
@@ -77,6 +77,6 @@ export interface MyNotificationsDto {
   company: NotificationChoices;
   /** What they chose for themselves, where it differs. */
   mine: PersonalNotifications;
-  /** Whether Nodstep is connected to Slack, and whether they have linked their Slack account. */
-  slack: { connected: boolean; linked: boolean };
+  /** The chat app the company has connected, by name, and whether they have linked their account there. Null for none. */
+  chat: { name: string; linked: boolean } | null;
 }

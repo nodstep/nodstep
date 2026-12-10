@@ -2,8 +2,9 @@
 import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { AuditEntryDto, MySlackDto, SlackSettingsDto, UserDto } from '@nodstep/shared';
+import type { AuditEntryDto, ChannelSettingsDto, MyChatDto, UserDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
+import { channelById } from '../src/channels/registry';
 import { config } from '../src/config';
 import { db, pool } from '../src/db/client';
 import { chatEvents, chatLinkTokens, messages, settings, triggers, users } from '../src/db/schema';
@@ -43,7 +44,9 @@ beforeEach(async () => {
   ({ admin, manager, mei } = await company(app));
 });
 
-const connect = () => admin.call('PUT', '/api/slack-settings', { botToken: TOKEN, signingSecret: SECRET });
+/** Slack's settings in force, as the channel reads them. */
+const slackSettings = () => channelById('slack')!.settings();
+const connect = () => admin.call('PUT', '/api/channel-settings/slack', { botToken: TOKEN, signingSecret: SECRET });
 const said = () => testSlack.calls.filter((c) => c.method === 'chat.postMessage').map((c) => String(c.body.text));
 const actions = async () => ((await admin.get('/api/audit-log')).body as AuditEntryDto[]).map((e) => e.action);
 
@@ -74,25 +77,27 @@ const linkToken = () => said().join('\n').match(/#slack=([\w-]+)/)?.[1];
 
 describe('connecting Slack', () => {
   it('is for system admins only, and starts unconnected', async () => {
-    expect((await manager.get('/api/slack-settings')).status).toBe(403);
-    expect((await manager.call('PUT', '/api/slack-settings', { botToken: TOKEN, signingSecret: SECRET })).status).toBe(403);
-    const dto = (await admin.get('/api/slack-settings')).body as SlackSettingsDto;
-    expect(dto).toMatchObject({ source: 'environment', connected: false, hasBotToken: false, hasSigningSecret: false, teamName: null, linkedPeople: 0 });
-    expect(dto.eventsUrl).toBe(config.APP_URL.replace(/\/$/, '') + '/api/slack/events');
-    expect(JSON.parse(dto.manifest).oauth_config.scopes.bot).toEqual(['chat:write', 'files:write', 'im:history', 'users:read', 'users:read.email']);
+    expect((await manager.get('/api/channel-settings/slack')).status).toBe(403);
+    expect((await manager.call('PUT', '/api/channel-settings/slack', { botToken: TOKEN, signingSecret: SECRET })).status).toBe(403);
+    const dto = (await admin.get('/api/channel-settings/slack')).body as ChannelSettingsDto;
+    expect(dto).toMatchObject({ source: null, connected: false, workspace: null, linkedPeople: 0, otherConnected: null });
+    expect(dto.setup.fields.map((f) => [f.key, f.secret, f.hasValue])).toEqual([['botToken', true, false], ['signingSecret', true, false]]);
+    const manifest = JSON.parse(dto.setup.steps[0]!.copy!.value);
+    expect(manifest.settings.event_subscriptions.request_url).toBe(config.APP_URL.replace(/\/$/, '') + '/api/channels/slack/hooks/events');
+    expect(manifest.oauth_config.scopes.bot).toEqual(['chat:write', 'files:write', 'im:history', 'users:read', 'users:read.email']);
   });
 
   it('tries the token, learns the workspace, and keeps both secrets encrypted and out of every answer', async () => {
     const res = await connect();
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ source: 'saved', connected: true, hasBotToken: true, hasSigningSecret: true, teamName: 'Acme' });
+    expect(res.body).toMatchObject({ source: 'saved', connected: true, workspace: 'Acme' });
+    expect((res.body as ChannelSettingsDto).setup.fields.every((f) => f.hasValue)).toBe(true);
     expect(JSON.stringify(res.body)).not.toContain(TOKEN);
     expect(JSON.stringify(res.body)).not.toContain(SECRET);
     const [row] = await db.select().from(settings).where(eq(settings.key, 'channel.slack'));
     expect(JSON.stringify(row!.value)).not.toContain(TOKEN);
     expect(JSON.stringify(row!.value)).not.toContain(SECRET);
-    expect(config.SLACK_BOT_TOKEN).toBe(TOKEN);
-    expect(config.SLACK_TEAM_ID).toBe('T1');
+    expect(slackSettings()).toEqual({ botToken: TOKEN, signingSecret: SECRET, teamId: 'T1', teamName: 'Acme' });
     const log = (await admin.get('/api/audit-log')).body as AuditEntryDto[];
     expect(JSON.stringify(log)).not.toContain(TOKEN);
     expect(log.map((e) => e.action)).toContain('settings.slack_changed');
@@ -105,17 +110,17 @@ describe('connecting Slack', () => {
     const res = await connect();
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/does not know this token/);
-    expect(((await admin.get('/api/slack-settings')).body as SlackSettingsDto).connected).toBe(false);
-    expect((await admin.post('/api/slack-settings/test', { botToken: TOKEN })).body).toMatchObject({ ok: false });
+    expect(((await admin.get('/api/channel-settings/slack')).body as ChannelSettingsDto).connected).toBe(false);
+    expect((await admin.post('/api/channel-settings/slack/test', { botToken: TOKEN })).body).toMatchObject({ ok: false });
   });
 
   it('keeps the stored secrets when the form leaves them empty, and forgets them when cleared', async () => {
     await connect();
-    expect((await admin.call('PUT', '/api/slack-settings', {})).body).toMatchObject({ connected: true });
-    expect(config.SLACK_SIGNING_SECRET).toBe(SECRET);
-    expect((await admin.post('/api/slack-settings/test', {})).body).toEqual({ ok: true, team: 'Acme', bot: 'nodstep' });
-    expect((await admin.del('/api/slack-settings')).body).toMatchObject({ connected: false, hasBotToken: false });
-    expect(config.SLACK_BOT_TOKEN).toBeUndefined();
+    expect((await admin.call('PUT', '/api/channel-settings/slack', {})).body).toMatchObject({ connected: true });
+    expect(slackSettings()?.signingSecret).toBe(SECRET);
+    expect((await admin.post('/api/channel-settings/slack/test', {})).body).toEqual({ ok: true, detail: 'the bot "nodstep" in Acme' });
+    expect((await admin.del('/api/channel-settings/slack')).body).toMatchObject({ connected: false, source: null });
+    expect(slackSettings()).toBeNull();
   });
 });
 
@@ -188,7 +193,7 @@ describe('requests that claim to be from Slack', () => {
 
   it('leave the rest of the API reading JSON as before', async () => {
     await connect();
-    expect((await admin.post('/api/slack-settings/test', {})).status).toBe(200);
+    expect((await admin.post('/api/channel-settings/slack/test', {})).status).toBe(200);
   });
 });
 
@@ -223,12 +228,12 @@ describe('linking a Slack account', () => {
     await work();
     const token = linkToken()!;
     // Mei's link, opened by someone else who was talked into it.
-    const check = await manager.post('/api/me/slack/link/check', { token });
+    const check = await manager.post('/api/me/chat/link/check', { token });
     expect(check.status).toBe(403);
     expect(check.body.error).toMatch(/belongs to mei@acme\.test, not to you/);
-    expect((await manager.post('/api/me/slack/link', { token })).status).toBe(403);
+    expect((await manager.post('/api/me/chat/link', { token })).status).toBe(403);
     // Still Mei's to use.
-    expect((await mei.post('/api/me/slack/link', { token })).status).toBe(200);
+    expect((await mei.post('/api/me/chat/link', { token })).status).toBe(200);
   });
 
   it('links no Slack account whose email address Nodstep cannot read', async () => {
@@ -236,7 +241,7 @@ describe('linking a Slack account', () => {
     await connect();
     await dm('U-MEI', 'hello');
     await work();
-    const linked = await mei.post('/api/me/slack/link', { token: linkToken()! });
+    const linked = await mei.post('/api/me/chat/link', { token: linkToken()! });
     expect(linked.status).toBe(409);
     expect(linked.body.error).toMatch(/users:read\.email/);
   });
@@ -245,20 +250,20 @@ describe('linking a Slack account', () => {
     await dm('U-MEI', 'hello');
     await work();
     const token = linkToken()!;
-    expect((await new Client(app).post('/api/me/slack/link', { token })).status).toBe(401);
-    expect((await mei.post('/api/me/slack/link/check', { token })).body).toEqual({ slackName: 'Mei in Slack', teamName: 'Acme' });
-    expect(((await mei.get('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
+    expect((await new Client(app).post('/api/me/chat/link', { token })).status).toBe(401);
+    expect((await mei.post('/api/me/chat/link/check', { token })).body).toEqual({ name: 'Mei in Slack', workspace: 'Acme' });
+    expect(((await mei.get('/api/me/chat')).body as MyChatDto).linkedAs).toBeNull();
 
-    const linked = await mei.post('/api/me/slack/link', { token });
-    expect(linked.body).toEqual({ available: true, teamName: 'Acme', linkedAs: 'Mei in Slack' });
+    const linked = await mei.post('/api/me/chat/link', { token });
+    expect(linked.body).toEqual({ channel: { id: 'slack', name: 'Slack' }, workspace: 'Acme', linkedAs: 'Mei in Slack' });
     expect(said().at(-1)).toMatch(/now linked to Mei \(mei@acme.test\)/);
     expect(await actions()).toEqual(expect.arrayContaining(['slack.link_offered', 'slack.linked']));
 
     // Used up: nobody else can take the Slack account over with the same link.
-    expect((await manager.post('/api/me/slack/link', { token })).status).toBe(400);
-    expect((await mei.post('/api/me/slack/link/check', { token })).status).toBe(400);
-    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.email === 'mei@acme.test')!.slackName).toBe('Mei in Slack');
-    expect(((await admin.get('/api/slack-settings')).body as SlackSettingsDto).linkedPeople).toBe(1);
+    expect((await manager.post('/api/me/chat/link', { token })).status).toBe(400);
+    expect((await mei.post('/api/me/chat/link/check', { token })).status).toBe(400);
+    expect(((await admin.get('/api/users')).body as UserDto[]).find((u) => u.email === 'mei@acme.test')!.chatAccount).toEqual({ channel: 'Slack', name: 'Mei in Slack' });
+    expect(((await admin.get('/api/channel-settings/slack')).body as ChannelSettingsDto).linkedPeople).toBe(1);
 
     // From now on what this Slack account writes is read, as Mei's.
     await dm('U-MEI', 'hello again');
@@ -270,32 +275,32 @@ describe('linking a Slack account', () => {
     await dm('U-MEI', 'hello');
     await work();
     await db.update(chatLinkTokens).set({ expiresAt: new Date(Date.now() - 1000) });
-    expect((await mei.post('/api/me/slack/link', { token: linkToken()! })).status).toBe(400);
-    expect((await mei.post('/api/me/slack/link', { token: 'made-up' })).status).toBe(400);
-    expect(((await mei.get('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
+    expect((await mei.post('/api/me/chat/link', { token: linkToken()! })).status).toBe(400);
+    expect((await mei.post('/api/me/chat/link', { token: 'made-up' })).status).toBe(400);
+    expect(((await mei.get('/api/me/chat')).body as MyChatDto).linkedAs).toBeNull();
   });
 
   it('lets the person, or an admin, remove the link', async () => {
     await dm('U-MEI', 'hello');
     await work();
-    await mei.post('/api/me/slack/link', { token: linkToken()! });
-    expect((await manager.del('/api/users/' + (await meiId()) + '/slack')).status).toBe(403);
-    expect(((await mei.del('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
+    await mei.post('/api/me/chat/link', { token: linkToken()! });
+    expect((await manager.del('/api/users/' + (await meiId()) + '/chat')).status).toBe(403);
+    expect(((await mei.del('/api/me/chat')).body as MyChatDto).linkedAs).toBeNull();
 
     await db.update(chatLinkTokens).set({ createdAt: new Date(Date.now() - 60 * 60_000) });
     testSlack.calls.length = 0;
     await dm('U-MEI', 'hello');
     await work();
-    await mei.post('/api/me/slack/link', { token: linkToken()! });
-    expect((await admin.del('/api/users/' + (await meiId()) + '/slack')).status).toBe(200);
-    expect(((await mei.get('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
+    await mei.post('/api/me/chat/link', { token: linkToken()! });
+    expect((await admin.del('/api/users/' + (await meiId()) + '/chat')).status).toBe(200);
+    expect(((await mei.get('/api/me/chat')).body as MyChatDto).linkedAs).toBeNull();
     expect(await actions()).toContain('slack.unlinked');
   });
 
   it('acts on nothing from a linked account whose user is disabled', async () => {
     await dm('U-MEI', 'hello');
     await work();
-    await mei.post('/api/me/slack/link', { token: linkToken()! });
+    await mei.post('/api/me/chat/link', { token: linkToken()! });
     await admin.call('PATCH', '/api/users/' + (await meiId()), { status: 'disabled' });
     testSlack.calls.length = 0;
     await dm('U-MEI', 'start the payroll run');
@@ -307,10 +312,10 @@ describe('linking a Slack account', () => {
   it('forgets every link when the company connects a different workspace', async () => {
     await dm('U-MEI', 'hello');
     await work();
-    await mei.post('/api/me/slack/link', { token: linkToken()! });
+    await mei.post('/api/me/chat/link', { token: linkToken()! });
     testSlack.respond = (call) => (call.method === 'auth.test' ? { team_id: 'T9', team: 'Other', user: 'nodstep' } : undefined);
-    await admin.call('PUT', '/api/slack-settings', { botToken: 'xoxb-9999-other' });
-    expect(((await mei.get('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
+    await admin.call('PUT', '/api/channel-settings/slack', { botToken: 'xoxb-9999-other' });
+    expect(((await mei.get('/api/me/chat')).body as MyChatDto).linkedAs).toBeNull();
   });
 });
 

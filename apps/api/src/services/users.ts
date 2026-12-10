@@ -17,6 +17,7 @@ import { HttpError } from '../errors';
 import { audit } from '../audit';
 import { ownKind, userSecrets } from './connector-oauth';
 import { sendMail } from '../mailer';
+import { activeChannel } from '../channels/registry';
 
 export const normalizeEmail = (email: string): string => email.trim().toLowerCase();
 
@@ -80,12 +81,15 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
       ),
     )
     .orderBy(asc(roles.name));
-  // Only Slack's accounts are shown until the web UI is made general for any chat channel.
-  const slackRows = await dbOrTx
-    .select({ userId: chatAccounts.userId, externalUserId: chatAccounts.externalUserId, displayName: chatAccounts.displayName })
-    .from(chatAccounts)
-    .where(and(eq(chatAccounts.channel, 'slack'), inArray(chatAccounts.userId, userRows.map((u) => u.id))));
-  const slackOf = new Map(slackRows.map((r) => [r.userId, r.displayName ?? r.externalUserId]));
+  // Accounts in the chat app the company uses now. Links in one it no longer uses are kept, but do nothing.
+  const chat = activeChannel();
+  const chatRows = chat
+    ? await dbOrTx
+        .select({ userId: chatAccounts.userId, externalUserId: chatAccounts.externalUserId, displayName: chatAccounts.displayName })
+        .from(chatAccounts)
+        .where(and(eq(chatAccounts.channel, chat.id), inArray(chatAccounts.userId, userRows.map((u) => u.id))))
+    : [];
+  const chatOf = new Map(chatRows.map((r) => [r.userId, { channel: chat!.name, name: r.displayName ?? r.externalUserId }]));
   const keyRows = await dbOrTx
     .select({ userId: connectorUserCredentials.userId, connector: connectors.name, configEncrypted: connectorUserCredentials.configEncrypted })
     .from(connectorUserCredentials)
@@ -123,7 +127,7 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
     roles: roleRows.filter((r) => r.userId === u.id).map((r) => ({ id: r.id, name: r.name })),
     hasPassword: u.passwordHash !== null,
     invited: u.invitedAt !== null,
-    slackName: slackOf.get(u.id) ?? null,
+    chatAccount: chatOf.get(u.id) ?? null,
     connectors: connectorsOf(u.id),
   }));
 }
@@ -327,7 +331,7 @@ export async function sendEmailChangedNotice(change: { name: string; from: strin
       '',
       ...(change.byAdmin
         ? [
-            'The account\'s password, its link to Slack and its own sign-ins to other systems were removed with the old address. To sign in, choose "Forgot your password?" on the sign-in page and give the new address.',
+            'The account\'s password, its links to chat apps and its own sign-ins to other systems were removed with the old address. To sign in, choose "Forgot your password?" on the sign-in page and give the new address.',
             '',
           ]
         : []),

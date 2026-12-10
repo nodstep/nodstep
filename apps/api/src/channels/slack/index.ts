@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 import type { Channel, ChannelContext, ChannelModule, ChatClick, ChatContent, ChatLine, ChatTarget, HookResult } from '@nodstep/channel-sdk';
-import { plain, post, shareFiles, typedText, updateMessage, uploadFiles, usersInfo } from './api';
+import { authTest, plain, post, shareFiles, SlackError, typedText, updateMessage, uploadFiles, usersInfo } from './api';
 import { checkSlackSignature, directMessage } from './verify';
 
 /** The buttons under an approval. Their value is the approval's id. */
@@ -42,6 +42,36 @@ const Click = z.object({
   actions: z.array(z.object({ action_id: z.string(), value: z.string().optional() })).min(1),
 });
 
+/**
+ * What the Slack app must be: a bot people message directly, told about
+ * those messages and about button clicks, and nothing more. It cannot read
+ * channels.
+ */
+function manifest(ctx: ChannelContext): string {
+  return JSON.stringify(
+    {
+      display_information: { name: 'Nodstep', description: 'Start jobs and answer approvals in Nodstep.' },
+      features: {
+        app_home: { home_tab_enabled: false, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
+        bot_user: { display_name: 'Nodstep', always_online: true },
+      },
+      oauth_config: { scopes: { bot: ['chat:write', 'files:write', 'im:history', 'users:read', 'users:read.email'] } },
+      settings: {
+        event_subscriptions: { request_url: ctx.appUrl('/api/channels/slack/hooks/events'), bot_events: ['message.im'] },
+        interactivity: { is_enabled: true, request_url: ctx.appUrl('/api/channels/slack/hooks/interactions') },
+        org_deploy_enabled: false,
+        socket_mode_enabled: false,
+        token_rotation_enabled: false,
+      },
+    },
+    null,
+    2,
+  );
+}
+
+const TOKEN = /^xoxb-[A-Za-z0-9-]{1,300}$/;
+const SIGNING_SECRET = /^[a-f0-9]{16,64}$/i;
+
 function create(ctx: ChannelContext): Channel {
   const settings = () => ctx.settings();
   const token = () => settings()?.botToken;
@@ -55,7 +85,48 @@ function create(ctx: ChannelContext): Channel {
   }
 
   return {
-    workspace: () => settings()?.teamName || null,
+    workspace: () => {
+      const saved = settings();
+      return saved?.teamId ? { id: saved.teamId, name: saved.teamName || saved.teamId } : null;
+    },
+
+    setup: () => ({
+      about:
+        'People can send Nodstep a direct message in Slack to start a job, as they do by email, and answer approvals with buttons. Each person first links their own Slack account from a link the bot gives them, signed in here. Nodstep reads only direct messages sent to it, never channels.',
+      fields: [
+        { key: 'botToken', label: 'Bot User OAuth Token', secret: true, required: true, placeholder: 'xoxb-…' },
+        { key: 'signingSecret', label: 'Signing Secret', secret: true, required: true },
+      ],
+      steps: [
+        {
+          text: 'At api.slack.com/apps, choose Create New App, then "Paste a manifest". Pick your workspace and paste this description. It asks for the least Slack allows: direct messages with the bot, and sharing a job\'s files in them.',
+          copy: { label: 'Copy the app description', value: manifest(ctx) },
+        },
+        { text: 'In the new app, open Install App and install it to your workspace. Copy the Bot User OAuth Token it shows into the first box below.' },
+        { text: 'Open Basic Information, show the Signing Secret and copy it into the second box. Save.' },
+        { text: 'Back in Slack, open Event Subscriptions and press Retry next to the address, so Slack checks it can reach Nodstep. It can only do that after you have saved here.' },
+      ],
+      details: [
+        { label: 'Where Slack sends messages', value: ctx.appUrl('/api/channels/slack/hooks/events') },
+        { label: 'Where Slack sends button clicks', value: ctx.appUrl('/api/channels/slack/hooks/interactions') },
+      ],
+      notes: [
+        'Connected before Nodstep could send files in Slack? In the Slack app, open OAuth & Permissions, add the bot permission files:write, and reinstall the app. Until then, people get files by email instead.',
+      ],
+      needsPublicAddress: true,
+    }),
+
+    async test(input) {
+      const botToken = input.botToken?.trim() ?? '';
+      if (!TOKEN.test(botToken)) return { ok: false, error: 'Give the Bot User OAuth Token from Slack. It starts with xoxb-.' };
+      if (input.signingSecret && !SIGNING_SECRET.test(input.signingSecret.trim())) return { ok: false, error: 'Give the Signing Secret from Slack: a row of letters a-f and digits.' };
+      try {
+        const who = await authTest(botToken);
+        return { ok: true, workspace: { id: who.teamId, name: who.teamName }, detail: 'the bot "' + who.botName + '" in ' + who.teamName, values: { teamId: who.teamId, teamName: who.teamName } };
+      } catch (err) {
+        return { ok: false, error: err instanceof SlackError ? err.message : 'Slack could not be reached.' };
+      }
+    },
 
     hooks: {
       /** Messages people send the bot. Slack waits three seconds, so they are kept for the worker. */
@@ -143,7 +214,7 @@ function create(ctx: ChannelContext): Channel {
 
     person: (externalUserId) => usersInfo(token(), externalUserId),
 
-    noEmailHelp: 'A system admin can fix this by adding the users:read.email permission to the Slack app (Settings, Slack) and reinstalling it.',
+    noEmailHelp: 'A system admin can fix this by adding the users:read.email permission to the Slack app (Settings, Chat) and reinstalling it.',
   };
 }
 

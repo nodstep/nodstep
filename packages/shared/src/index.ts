@@ -166,8 +166,8 @@ export interface UserDto {
   hasPassword: boolean;
   /** False while an admin has added them but not yet sent an invitation or made a link for them. */
   invited: boolean;
-  /** Their name in Slack, once they have linked their Slack account. */
-  slackName: string | null;
+  /** Their account in the chat app the company has connected, once they have linked it: the chat app's name, and theirs there. */
+  chatAccount: { channel: string; name: string } | null;
   /**
    * Where they act as themselves, by connector name: a key a system admin
    * gave, their own sign-in (renewed by Nodstep or not), a sign-in that has
@@ -283,7 +283,7 @@ export * from './triggers';
 export * from './mailboxes';
 export * from './email-settings';
 export * from './settings';
-export * from './slack';
+export * from './chat';
 export * from './files';
 export * from './updates';
 export * from './notifications';
@@ -425,7 +425,8 @@ export interface StepDto {
     decision: string | null;
     decidedBy: string | null;
     decidedAt: string | null;
-    channel: string | null;
+    /** Where it was decided, in words: "web UI", "email", or the chat app's name. */
+    via: string | null;
     comment: string | null;
   } | null;
   escalation: {

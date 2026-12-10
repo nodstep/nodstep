@@ -205,7 +205,7 @@ describe('running a workflow', () => {
       ['Wait a day', 'waiting', null],
     ]);
     expect(state.steps[0]).toMatchObject({ input: { email: 'Please confirm the HKD 3,480 order.' }, evidence: [{ field: 'amount', quote: 'HKD 3,480' }] });
-    expect(state.steps[2]!.approval).toMatchObject({ approver: 'Business manager', decision: 'edited', decidedBy: 'Bo Boss', channel: 'ui' });
+    expect(state.steps[2]!.approval).toMatchObject({ approver: 'Business manager', decision: 'edited', decidedBy: 'Bo Boss', via: 'web UI' });
     expect(state.steps[3]!.output).toEqual({ sent: true });
 
     // The wait elapses and the job completes.

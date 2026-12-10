@@ -84,7 +84,7 @@ async function setUp(workflow: object = purchase()) {
   gateway = new SlackGateway({ model });
   await saveWorkflow(workflow as Parameters<typeof saveWorkflow>[0], null);
   testSlack.respond = (call) => (call.method === 'auth.test' ? { team_id: 'T1', team: 'Acme', user: 'nodstep' } : call.method === 'chat.postMessage' && /^U/.test(String(call.body.channel)) ? { channel: 'D' + call.body.channel } : undefined);
-  await admin.call('PUT', '/api/slack-settings', { botToken: 'xoxb-1111-2222-abcDEF', signingSecret: SECRET });
+  await admin.call('PUT', '/api/channel-settings/slack', { botToken: 'xoxb-1111-2222-abcDEF', signingSecret: SECRET });
   await link('boss@acme.test', 'U-BOSS');
   await link('mei@acme.test', 'U-MEI');
   testSlack.calls.length = 0;
@@ -367,7 +367,7 @@ describe('notification settings', () => {
   const mine = (email: string, choices: object) => db.update(users).set({ notifications: choices }).where(eq(users.email, email));
 
   it('are set by a system admin for everyone, and by each person for themselves', async () => {
-    expect(((await admin.get('/api/settings')).body as SettingsDto).notifications).toEqual({ source: 'environment', choices: DEFAULT_NOTIFICATIONS });
+    expect(((await admin.get('/api/settings')).body as SettingsDto).notifications).toEqual({ source: 'environment', choices: DEFAULT_NOTIFICATIONS, chat: 'Slack' });
     expect((await mei.call('PUT', '/api/settings/notifications', DEFAULT_NOTIFICATIONS)).status).toBe(403);
     const saved = await company({ job_started: { email: false, chat: true } });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
@@ -376,7 +376,7 @@ describe('notification settings', () => {
     // Only system admins hear of proposed rules, so only they are offered the choice.
     const meis = (await mei.get('/api/me/notifications')).body as MyNotificationsDto;
     expect(meis.events).toEqual(['job_started', 'job_finished', 'waiting', 'reminder']);
-    expect(meis).toMatchObject({ mine: {}, slack: { connected: true, linked: true }, company: { job_started: { email: false, chat: true } } });
+    expect(meis).toMatchObject({ mine: {}, chat: { name: 'Slack', linked: true }, company: { job_started: { email: false, chat: true } } });
     expect(((await admin.get('/api/me/notifications')).body as MyNotificationsDto).events).toContain('rule_proposal');
 
     const chose = await mei.call('PUT', '/api/me/notifications', { job_started: { email: true }, job_finished: {} });
@@ -385,7 +385,7 @@ describe('notification settings', () => {
     expect((await mei.call('PUT', '/api/me/notifications', { job_started: { fax: true } })).status).toBe(400);
 
     // Cleared, everyone is told of everything again.
-    expect(((await admin.del('/api/settings/notifications')).body as SettingsDto).notifications).toEqual({ source: 'environment', choices: DEFAULT_NOTIFICATIONS });
+    expect(((await admin.del('/api/settings/notifications')).body as SettingsDto).notifications).toEqual({ source: 'environment', choices: DEFAULT_NOTIFICATIONS, chat: 'Slack' });
   });
 
   it('turned off in Slack for a started request, tell the requester by email instead', async () => {

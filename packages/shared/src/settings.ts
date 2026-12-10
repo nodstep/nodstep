@@ -199,7 +199,8 @@ export interface SettingsDto {
   /** Whether the server asks GitHub once a day for a newer version. `fixed`: several companies are hosted, so whoever runs the server decides. */
   updates: { source: SettingsSource; check: boolean; fixed: boolean };
   /** Where everyone is told of each notification, unless they choose otherwise for themselves. */
-  notifications: { source: SettingsSource; choices: NotificationChoices };
+  /** `chat`: the name of the chat app the company has connected, or null for none. */
+  notifications: { source: SettingsSource; choices: NotificationChoices; chat: string | null };
   /** What still has to be set up before the product is of use. */
   todo: ('model' | 'sending' | 'reading')[];
   /** False: the server could not create or find its encryption key, so secrets cannot be saved. */

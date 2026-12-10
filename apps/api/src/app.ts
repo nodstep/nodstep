@@ -18,8 +18,8 @@ import { ruleRoutes } from './routes/rules';
 import { emailSettingsRoutes } from './routes/email-settings';
 import { settingsRoutes } from './routes/settings';
 import { channelRoutes } from './routes/channels';
-import { slackRoutes } from './routes/slack';
-import { slackSettingsRoutes } from './routes/slack-settings';
+import { channelSettingsRoutes } from './routes/channel-settings';
+import { chatRoutes } from './routes/chat';
 import { mailboxRoutes } from './routes/mailboxes';
 import { triggerRoutes } from './routes/triggers';
 import { workRoutes } from './routes/work';
@@ -193,9 +193,9 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(mailboxRoutes);
   await app.register(emailSettingsRoutes);
   await app.register(settingsRoutes);
-  await app.register(slackSettingsRoutes);
+  await app.register(channelSettingsRoutes);
   await app.register(channelRoutes);
-  await app.register(slackRoutes);
+  await app.register(chatRoutes);
 
   // In production the API also serves the built web UI.
   const webDist = baseConfig.WEB_DIST ? resolve(baseConfig.WEB_DIST) : null;

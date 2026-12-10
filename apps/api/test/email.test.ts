@@ -242,7 +242,7 @@ describe('requests by email', () => {
 
     const state = await job(mei, id);
     expect(state.currentStep).toBe('Wait for the receipt');
-    expect(state.steps.find((s) => s.nodeId === 'approve')!.approval).toMatchObject({ decision: 'approved', decidedBy: 'Bo Boss', channel: 'email' });
+    expect(state.steps.find((s) => s.nodeId === 'approve')!.approval).toMatchObject({ decision: 'approved', decidedBy: 'Bo Boss', via: 'email' });
     expect(lastTo('mei@acme.test', /Approved/).text).toContain('Approved: Two label printers.');
   });
 
@@ -451,7 +451,7 @@ describe('approval by reply', () => {
     expect(model.calls.at(-1)!.messages[0]!.content).toMatch(/<data name="reply">\nOK, but make the summary "Two printers, black".\n<\/data>/);
     await engine.runUntilIdle();
     const step = (await job(mei, id)).steps.find((s) => s.nodeId === 'approve')!;
-    expect(step.approval).toMatchObject({ decision: 'edited', comment: 'Black ones please.', channel: 'email' });
+    expect(step.approval).toMatchObject({ decision: 'edited', comment: 'Black ones please.', via: 'email' });
     expect(step.output).toMatchObject({ value: { amount: 3480, summary: 'Two printers, black' } });
   });
 
