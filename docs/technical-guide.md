@@ -722,6 +722,7 @@ overrides a variable; a dash means environment only.
 | `TRUST_PROXY` | unset | — | Which proxies to trust. See [Trusting the proxy](#trusting-the-proxy-trust_proxy). |
 | `WEB_DIST` | unset | — | Folder of the built web UI to serve. The Docker image sets `/app/web`. |
 | `DATA_DIR` | `./data` | — | Folder for the encryption key and setup code. In development, `data` at the repository root; in Docker, `/app/data`. |
+| `CHANNELS_DIR` | `/app/channels` | — | Where chat channel packages are loaded from, once, at start-up. Loaded only while Nodstep's own user cannot change the folder or anything in it: it must belong to root. The Docker image has it, empty. |
 | `TENANTS_FILE` | unset | — | Path of a JSON file listing hosted companies. See [Hosting several companies](#hosting-several-companies). |
 | `INSIDE_HOSTS` | unset | — | With several companies hosted: hosts inside the server's network that a company's connectors and AI server address may reach. See [Address restrictions](#address-restrictions). Not used with one company. |
 | `IMAP_POLL_SECONDS` | `30` | — | How often the AI mailbox and shared mailboxes are read. |

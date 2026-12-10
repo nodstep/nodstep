@@ -34,6 +34,9 @@ const channelSaved = new Map<string, Map<string, Record<string, string>>>();
 /** The current company's saved settings for a chat channel, secrets decrypted, or null. */
 export const channelSettings = (id: string): Record<string, string> | null => channelSaved.get(tenantKey())?.get(id) ?? null;
 
+/** The chat channels the current company has saved settings for, installed or not. */
+export const savedChannelIds = (): string[] => [...(channelSaved.get(tenantKey())?.keys() ?? [])];
+
 /** How each section's stored value becomes settings. Registered by the module that owns the section. */
 const builders = new Map<Section, (value: unknown) => Partial<Settings>>();
 export function registerSection<T>(section: Section, toOverrides: (value: T) => Partial<Settings>): void {

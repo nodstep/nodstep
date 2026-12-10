@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ChannelSettingsDto, ChannelSummaryDto, ChannelTestResult } from '@nodstep/shared';
+import type { ChannelSettingsDto, ChannelsDto, ChannelTestResult } from '@nodstep/shared';
 import { api, errorMessage } from '../api';
 import { askConfirm } from '../confirm';
 
@@ -9,23 +9,55 @@ import { askConfirm } from '../confirm';
  * asks for comes from its channel, as plain text.
  */
 export function ChatSettingsSection() {
-  const [channels, setChannels] = useState<ChannelSummaryDto[] | null>(null);
+  const [data, setData] = useState<ChannelsDto | null>(null);
   const [id, setId] = useState('');
   const [error, setError] = useState('');
+  // Counted up on each load, so the form below reads its settings again too.
+  const [loads, setLoads] = useState(0);
 
-  useEffect(() => {
-    api<ChannelSummaryDto[]>('GET', '/api/channels')
-      .then((list) => {
-        setChannels(list);
-        setId((list.find((c) => c.connected) ?? list[0])?.id ?? '');
+  const load = () =>
+    api<ChannelsDto>('GET', '/api/channels')
+      .then((got) => {
+        setData(got);
+        setLoads((n) => n + 1);
+        setId((current) => current || ((got.channels.find((c) => c.connected) ?? got.channels[0])?.id ?? ''));
       })
       .catch((err) => setError(errorMessage(err)));
-  }, []);
+  useEffect(() => void load(), []);
 
-  if (!channels) return error ? <p className="error">{error}</p> : null;
+  if (!data) return error ? <p className="error">{error}</p> : null;
+  const { channels } = data;
+  const chosen = channels.find((c) => c.id === id);
   return (
     <>
       <h2 className="section-title">Chat</h2>
+      {data.problems.map((p) => (
+        <p key={p.folder} className="error">
+          {p.folder ? 'Chat channel package "' + p.folder + '" not loaded. ' : 'Chat channel packages: '}
+          {p.reason}
+        </p>
+      ))}
+      {data.notInstalled.map((missing) => (
+        <div key={missing} className="callout note">
+          <p>
+            Settings are saved for the chat channel "{missing}", which this installation no longer has: its package was taken out of the server, so
+            it is not used. Put the package back to use it again, or remove its settings to connect another chat app.
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              onClick={async () => {
+                if (!(await askConfirm('Remove the saved settings of "' + missing + '"? Its secrets are deleted. This cannot be undone.', { confirmLabel: 'Remove' }))) return;
+                await api('DELETE', '/api/channel-settings/' + missing).catch((err) => setError(errorMessage(err)));
+                void load();
+              }}
+            >
+              Remove its settings
+            </button>
+          </div>
+        </div>
+      ))}
+      {error && <p className="error">{error}</p>}
       {channels.length === 0 && <p className="muted">This installation has no chat apps to connect.</p>}
       {channels.length > 1 && (
         <label className="stack">
@@ -40,12 +72,18 @@ export function ChatSettingsSection() {
           </select>
         </label>
       )}
-      {id && <ChannelForm key={id} id={id} onChange={(saved) => setChannels((list) => list?.map((c) => (c.id === saved.id ? { ...c, connected: saved.connected } : c)) ?? null)} />}
+      {chosen?.package && (
+        <p className="muted small">
+          {chosen.name} {chosen.version} is a package added to this server, built for Nodstep {chosen.package.nodstep}. It runs with the server's own
+          rights. SHA-256 of its code: <code>{chosen.package.sha256}</code>
+        </p>
+      )}
+      {id && <ChannelForm key={id} id={id} loads={loads} onChange={() => void load()} />}
     </>
   );
 }
 
-function ChannelForm({ id, onChange }: { id: string; onChange: (saved: ChannelSettingsDto) => void }) {
+function ChannelForm({ id, loads, onChange }: { id: string; loads: number; onChange: () => void }) {
   const [saved, setSavedState] = useState<ChannelSettingsDto | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -54,16 +92,16 @@ function ChannelForm({ id, onChange }: { id: string; onChange: (saved: ChannelSe
   const [tested, setTested] = useState<ChannelTestResult | null>(null);
   const [copied, setCopied] = useState('');
 
-  const setSaved = (dto: ChannelSettingsDto) => {
-    setSavedState(dto);
-    onChange(dto);
+  const setSaved = (dto: ChannelSettingsDto | null) => {
+    if (dto) setSavedState(dto);
+    onChange();
   };
 
   useEffect(() => {
     api<ChannelSettingsDto>('GET', '/api/channel-settings/' + id)
       .then(setSavedState)
       .catch((err) => setError(errorMessage(err)));
-  }, [id]);
+  }, [id, loads]);
 
   if (!saved) return error ? <p className="error">{error}</p> : null;
 
@@ -107,7 +145,9 @@ function ChannelForm({ id, onChange }: { id: string; onChange: (saved: ChannelSe
           </p>
           {saved.otherConnected && (
             <p className="callout note">
-              Nodstep is connected to {saved.otherConnected}. A company uses one chat app at a time: disconnect {saved.otherConnected} first.
+              {saved.otherConnected.installed
+                ? 'Nodstep is connected to ' + saved.otherConnected.name + '. A company uses one chat app at a time: disconnect ' + saved.otherConnected.name + ' first.'
+                : 'A company uses one chat app at a time: remove the saved settings of "' + saved.otherConnected.name + '" above first.'}
             </p>
           )}
           {setup.notes.map((text) => (
@@ -192,7 +232,7 @@ function ChannelForm({ id, onChange }: { id: string; onChange: (saved: ChannelSe
                 disabled={busy}
                 onClick={async () => {
                   if (!(await askConfirm('Disconnect ' + name + '? Nodstep stops reading and sending ' + name + ' messages, and its saved settings are deleted. This cannot be undone.', { confirmLabel: 'Disconnect' }))) return;
-                  void run(async () => setSaved(await api<ChannelSettingsDto>('DELETE', '/api/channel-settings/' + id)), 'Disconnected.');
+                  void run(async () => setSaved(await api<ChannelSettingsDto | null>('DELETE', '/api/channel-settings/' + id)), 'Disconnected.');
                 }}
               >
                 Disconnect {name}

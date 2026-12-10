@@ -1,0 +1,1 @@
+{ "id": "example-chat", "version": "1.0.0", "nodstep": "0.7.1", "entry": "channel.js" }

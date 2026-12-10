@@ -10,3 +10,6 @@ tenants.json
 *.log
 .DS_Store
 coverage/
+
+# Release assets, such as the channel SDK tarball
+release/

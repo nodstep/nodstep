@@ -2,6 +2,7 @@
  * The worker process: runs workflow jobs and does housekeeping. All state is
  * in the database, so the worker can be stopped and started at any time.
  */
+import { loadChannels } from './channels/packages';
 import { closeDatabases } from './db/client';
 import { baseConfig } from './config';
 import { Engine } from './engine/engine';
@@ -18,6 +19,9 @@ import { runMaintenance } from './services/maintenance';
 import { refreshModelListIfDue } from './services/model-list';
 import { runDueSchedules } from './services/triggers';
 import { allTenants, eachTenant, isMultiTenant, logPrefix, tenantKey } from './tenancy';
+
+// Chat channel packages, from the image, before any work starts.
+await loadChannels(baseConfig.CHANNELS_DIR);
 
 const MAINTENANCE_MS = 60_000;
 const POLL_MS = 1_000;
