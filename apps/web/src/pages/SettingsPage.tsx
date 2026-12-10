@@ -501,7 +501,7 @@ function NotificationSettingsSection({ settings, save }: SectionProps) {
                     {NOTIFICATION_TEXT[event].label}
                     <div className="muted small">{NOTIFICATION_TEXT[event].about}</div>
                   </td>
-                  {(['email', 'slack'] as const).map((channel) => (
+                  {(['email', 'chat'] as const).map((channel) => (
                     <td key={channel}>
                       <input
                         type="checkbox"

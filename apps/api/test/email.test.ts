@@ -211,7 +211,7 @@ describe('requests by email', () => {
   });
 
   it('does not acknowledge a request to someone who turned that email off', async () => {
-    const off = { ...DEFAULT_NOTIFICATIONS, job_started: { email: false, slack: true } };
+    const off = { ...DEFAULT_NOTIFICATIONS, job_started: { email: false, chat: true } };
     expect((await admin.call('PUT', '/api/settings/notifications', off)).status).toBe(200);
     await startByEmail({ id: '<request-quiet@mail.acme.test>' });
     expect(sentTo('mei@acme.test', /Started/)).toHaveLength(0);

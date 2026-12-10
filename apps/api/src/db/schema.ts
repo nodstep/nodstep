@@ -45,7 +45,7 @@ export const users = pgTable('users', {
   isAdmin: boolean('is_admin').notNull().default(false),
   /** Asked by approval steps that ask "the requester's manager". */
   managerId: uuid('manager_id').references((): AnyPgColumn => users.id, { onDelete: 'set null' }),
-  /** Their account in the company's Slack workspace, once they have linked it. The identity used by the Slack gateway. */
+  /** No longer read: chat accounts are in chat_accounts. Kept one release, so that release can be rolled back to; then dropped. */
   slackUserId: text('slack_user_id').unique(),
   slackName: text('slack_name'),
   slackLinkedAt: ts('slack_linked_at'),
@@ -479,7 +479,76 @@ export const jobFiles = pgTable(
   (t) => [index('job_files_job_idx').on(t.jobId), index('job_files_created_idx').on(t.createdAt)],
 );
 
-/* ---------- Slack ---------- */
+/* ---------- Chat ---------- */
+
+/**
+ * A person's account in the company's chat app, once they have linked it: the
+ * identity a chat channel's messages and clicks are matched to. `channel` is
+ * the chat channel's id, such as "slack". One account per person per channel,
+ * and one person per account.
+ */
+export const chatAccounts = pgTable(
+  'chat_accounts',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    channel: text('channel').notNull(),
+    /** The account's id in the chat app. */
+    externalUserId: text('external_user_id').notNull(),
+    /** Its name in the chat app, as shown to people here. */
+    displayName: text('display_name'),
+    linkedAt: ts('linked_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('chat_accounts_external_idx').on(t.channel, t.externalUserId), uniqueIndex('chat_accounts_user_idx').on(t.userId, t.channel)],
+);
+
+/**
+ * A single-use link the bot gives a chat account it does not know. Opening
+ * it while signed in ties that account to the signed-in user.
+ */
+export const chatLinkTokens = pgTable(
+  'chat_link_tokens',
+  {
+    id: id(),
+    channel: text('channel').notNull(),
+    /** SHA-256 of the token. The token itself is only ever in the chat message. */
+    tokenHash: text('token_hash').notNull().unique(),
+    externalUserId: text('external_user_id').notNull(),
+    displayName: text('display_name').notNull(),
+    /** The direct conversation the link was sent in, to confirm there afterwards. */
+    conversation: text('conversation').notNull(),
+    expiresAt: ts('expires_at').notNull(),
+    usedAt: ts('used_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('chat_link_tokens_user_idx').on(t.channel, t.externalUserId)],
+);
+
+/**
+ * Messages a chat app has delivered, waiting for the worker. Chat apps want an
+ * answer within seconds and repeat a delivery they think was lost: the unique
+ * event id makes a repeat harmless.
+ */
+export const chatEvents = pgTable(
+  'chat_events',
+  {
+    id: id(),
+    channel: text('channel').notNull(),
+    eventId: text('event_id').notNull(),
+    payload: jsonb('payload').notNull(),
+    status: text('status').$type<'pending' | 'working' | 'done' | 'failed'>().notNull().default('pending'),
+    /** When a worker took it. One taken long ago and never finished is taken again. */
+    claimedAt: ts('claimed_at'),
+    outcome: text('outcome'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('chat_events_event_idx').on(t.channel, t.eventId), index('chat_events_status_idx').on(t.status, t.createdAt)],
+);
+
+/* ---------- Slack, no longer read ---------- */
+// Moved to the chat tables above. Kept one release, so that release can be rolled back to; then dropped.
 
 /**
  * A single-use link the bot gives a Slack account it does not know. Opening

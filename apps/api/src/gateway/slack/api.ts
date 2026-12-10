@@ -38,6 +38,9 @@ const REASONS: Record<string, string> = {
   ratelimited: 'Slack is asking Nodstep to slow down. Try again in a minute.',
 };
 
+/** Slack's id as a chat channel: in the chat tables, message ids and audit actions. */
+export const SLACK = 'slack';
+
 export const slackConfigured = (): boolean => Boolean(config.SLACK_BOT_TOKEN && config.SLACK_SIGNING_SECRET && config.SLACK_TEAM_ID);
 
 export async function slackCall<T = Record<string, unknown>>(

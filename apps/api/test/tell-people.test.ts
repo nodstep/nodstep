@@ -16,7 +16,7 @@ import { SlackError, testSlack } from '../src/gateway/slack/api';
 import { testOutbox } from '../src/mailer';
 import { MockAdapter } from '../src/model';
 import { refreshSettings } from '../src/services/settings';
-import { Client, company, resetDb } from './helpers';
+import { Client, company, linkSlack, resetDb } from './helpers';
 
 const SECRET = '0123456789abcdef0123456789abcdef';
 
@@ -49,8 +49,8 @@ beforeEach(async () => {
           : undefined;
   await admin.call('PUT', '/api/slack-settings', { botToken: 'xoxb-1111-2222-abcDEF', signingSecret: SECRET });
   // Mei (the requester) and Sam have linked Slack; Bo, the manager, has not.
-  await db.update(users).set({ slackUserId: 'U-MEI', slackName: 'Mei' }).where(eq(users.email, 'mei@acme.test'));
-  await db.update(users).set({ slackUserId: 'U-SAM', slackName: 'Sam' }).where(eq(users.email, 'sam@acme.test'));
+  await linkSlack('mei@acme.test', 'U-MEI', 'Mei');
+  await linkSlack('sam@acme.test', 'U-SAM', 'Sam');
   testSlack.calls.length = 0;
   testOutbox.length = 0;
 });

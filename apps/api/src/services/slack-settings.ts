@@ -3,14 +3,13 @@
  * the bot's token and the app's signing secret. Stored like the other
  * settings, with both secrets encrypted, and read through `config`.
  */
-import { count, isNotNull } from 'drizzle-orm';
 import { SlackSettingsSchema, type SlackSettingsDto, type SlackTestResult } from '@nodstep/shared';
 import { audit, type Actor } from '../audit';
 import { config, type Settings } from '../config';
 import { db } from '../db/client';
-import { users } from '../db/schema';
 import { HttpError } from '../errors';
-import { authTest, SlackError } from '../gateway/slack/api';
+import { authTest, SLACK, SlackError } from '../gateway/slack/api';
+import { linkedCount, removeAllChatAccounts } from './chat-accounts';
 import { decryptSecrets, encryptSecrets } from './secrets';
 import { deleteSection, readSection, refreshSettings, registerSection, writeSection } from './settings-store';
 
@@ -25,7 +24,7 @@ interface Secrets {
   signingSecret: string;
 }
 
-registerSection<Stored>('slack', (saved) => {
+registerSection<Stored>('channel.slack', (saved) => {
   const secrets = decryptSecrets<Secrets>(saved.secret);
   return {
     SLACK_BOT_TOKEN: secrets?.botToken ?? '',
@@ -77,8 +76,7 @@ function manifest(): string {
 
 /** The Slack settings in force, for the form. The secrets are never included. */
 export async function getSlackSettings(): Promise<SlackSettingsDto> {
-  const saved = await readSection<Stored>('slack');
-  const [linked] = await db.select({ n: count() }).from(users).where(isNotNull(users.slackUserId));
+  const saved = await readSection<Stored>('channel.slack');
   return {
     source: saved ? 'saved' : 'environment',
     connected: Boolean(config.SLACK_BOT_TOKEN && config.SLACK_SIGNING_SECRET && config.SLACK_TEAM_ID),
@@ -89,7 +87,7 @@ export async function getSlackSettings(): Promise<SlackSettingsDto> {
     interactionsUrl: appUrl('/api/slack/interactions'),
     publicAddress: publicAddress(),
     manifest: manifest(),
-    linkedPeople: Number(linked?.n ?? 0),
+    linkedPeople: await linkedCount(SLACK),
     canStoreSecrets: Boolean(config.CONNECTOR_SECRET_KEY),
   };
 }
@@ -121,9 +119,9 @@ export async function saveSlackSettings(actor: Actor, body: unknown): Promise<Sl
 
   const value: Stored = { secret: encryptSecrets({ botToken: token, signingSecret } satisfies Secrets), teamId: who.teamId, teamName: who.teamName };
   await db.transaction(async (tx) => {
-    await writeSection(tx, 'slack', value);
+    await writeSection(tx, 'channel.slack', value);
     // Another workspace has other people in it: a link made in the old one says nothing about the new one.
-    if (movedFrom) await tx.update(users).set({ slackUserId: null, slackName: null, slackLinkedAt: null }).where(isNotNull(users.slackUserId));
+    if (movedFrom) await removeAllChatAccounts(tx, SLACK);
     await audit(tx, {
       actor,
       action: 'settings.slack_changed',
@@ -138,7 +136,7 @@ export async function saveSlackSettings(actor: Actor, body: unknown): Promise<Sl
 /** Disconnect Slack: forget the token and the signing secret. People's links are kept for a reconnection to the same workspace. */
 export async function clearSlackSettings(actor: Actor): Promise<SlackSettingsDto> {
   await db.transaction(async (tx) => {
-    await deleteSection(tx, 'slack');
+    await deleteSection(tx, 'channel.slack');
     await audit(tx, { actor, action: 'settings.slack_cleared' });
   });
   await refreshSettings();

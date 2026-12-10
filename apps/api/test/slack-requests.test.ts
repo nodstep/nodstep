@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AuditEntryDto, JobDto, ReceivedEmailDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
 import { db, pool } from '../src/db/client';
-import { jobs, messages, slackEvents, triggers, users } from '../src/db/schema';
+import { chatEvents, jobs, messages, triggers } from '../src/db/schema';
 import { Engine } from '../src/engine/engine';
 import { testSlack, typedText } from '../src/gateway/slack/api';
 import { processSlackEvents, SLACK_MESSAGES_PER_HOUR, SlackGateway } from '../src/gateway/slack/inbound';
@@ -14,7 +14,7 @@ import { testOutbox } from '../src/mailer';
 import { MockAdapter, useModel, type CompleteRequest } from '../src/model';
 import { refreshSettings } from '../src/services/settings';
 import { saveWorkflow } from '../src/services/workflows';
-import { Client, company, resetDb } from './helpers';
+import { Client, company, linkSlack, resetDb } from './helpers';
 
 let app: FastifyInstance;
 let model: MockAdapter;
@@ -76,8 +76,8 @@ beforeEach(async () => {
   testSlack.respond = (call) => (call.method === 'auth.test' ? { team_id: 'T1', team: 'Acme', user: 'nodstep' } : undefined);
   await admin.call('PUT', '/api/slack-settings', { botToken: 'xoxb-1111-2222-abcDEF', signingSecret: SECRET });
   // Mei and Sam have linked their Slack accounts.
-  await db.update(users).set({ slackUserId: 'U-MEI', slackName: 'Mei' }).where(eq(users.email, 'mei@acme.test'));
-  await db.update(users).set({ slackUserId: 'U-SAM', slackName: 'Sam' }).where(eq(users.email, 'sam@acme.test'));
+  await linkSlack('mei@acme.test', 'U-MEI', 'Mei');
+  await linkSlack('sam@acme.test', 'U-SAM', 'Sam');
   testSlack.calls.length = 0;
   testOutbox.length = 0;
   sent = 0;
@@ -110,7 +110,7 @@ async function dm(text: string, opts: { user?: string; thread?: string; ts?: str
   return ts;
 }
 /** What happened to the most recent delivery from Slack. */
-const outcome = async () => (await db.select().from(slackEvents)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).at(-1)!.outcome;
+const outcome = async () => (await db.select().from(chatEvents)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).at(-1)!.outcome;
 
 interface Post {
   channel: string;
