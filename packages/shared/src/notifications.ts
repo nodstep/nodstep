@@ -10,7 +10,8 @@ import { z } from 'zod';
 export const NOTIFICATION_EVENTS = ['job_started', 'job_finished', 'waiting', 'reminder', 'rule_proposal'] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 
-export const NOTIFICATION_CHANNELS = ['email', 'slack'] as const;
+/** "chat" is the company's chat app, such as Slack, for those who have linked their account there. */
+export const NOTIFICATION_CHANNELS = ['email', 'chat'] as const;
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 
 /** What each notification is, in words for the settings pages. */
@@ -40,7 +41,7 @@ export const NOTIFICATION_TEXT: Record<NotificationEvent, { label: string; about
 /** The notifications only system admins receive. */
 export const ADMIN_ONLY_NOTIFICATIONS: readonly NotificationEvent[] = ['rule_proposal'];
 
-const Channels = z.object({ email: z.boolean(), slack: z.boolean() }).strict();
+const Channels = z.object({ email: z.boolean(), chat: z.boolean() }).strict();
 
 /** Where everyone is told of each notification, as a system admin sets it. */
 export const NotificationSettingsSchema = z.object(Object.fromEntries(NOTIFICATION_EVENTS.map((e) => [e, Channels])) as Record<NotificationEvent, typeof Channels>).strict();
@@ -48,7 +49,7 @@ export type NotificationChoices = z.infer<typeof NotificationSettingsSchema>;
 
 /** Until a system admin decides otherwise, everyone is told of everything, as before these settings. */
 export const DEFAULT_NOTIFICATIONS: NotificationChoices = Object.fromEntries(
-  NOTIFICATION_EVENTS.map((e) => [e, { email: true, slack: true }]),
+  NOTIFICATION_EVENTS.map((e) => [e, { email: true, chat: true }]),
 ) as NotificationChoices;
 
 /**
@@ -56,7 +57,7 @@ export const DEFAULT_NOTIFICATIONS: NotificationChoices = Object.fromEntries(
  * choice. A channel left out follows the company's choice, now and after a
  * system admin changes it.
  */
-const PersonalChannels = z.object({ email: z.boolean().optional(), slack: z.boolean().optional() }).strict();
+const PersonalChannels = z.object({ email: z.boolean().optional(), chat: z.boolean().optional() }).strict();
 export const PersonalNotificationsSchema = z
   .object(Object.fromEntries(NOTIFICATION_EVENTS.map((e) => [e, PersonalChannels.optional()])) as Record<NotificationEvent, z.ZodOptional<typeof PersonalChannels>>)
   .strict();
@@ -65,7 +66,7 @@ export type PersonalNotifications = z.infer<typeof PersonalNotificationsSchema>;
 /** Where one person is told of a notification: their own choice where they made one, otherwise the company's. */
 export function notificationChannels(company: NotificationChoices, mine: PersonalNotifications | null | undefined, event: NotificationEvent): Record<NotificationChannel, boolean> {
   const own = mine?.[event];
-  return { email: own?.email ?? company[event].email, slack: own?.slack ?? company[event].slack };
+  return { email: own?.email ?? company[event].email, chat: own?.chat ?? company[event].chat };
 }
 
 /** A person's notification settings, for their account page. */

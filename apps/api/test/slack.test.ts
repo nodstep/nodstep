@@ -6,7 +6,7 @@ import type { AuditEntryDto, MySlackDto, SlackSettingsDto, UserDto } from '@nods
 import { buildApp } from '../src/app';
 import { config } from '../src/config';
 import { db, pool } from '../src/db/client';
-import { messages, settings, slackEvents, slackLinkTokens, triggers, users } from '../src/db/schema';
+import { chatEvents, chatLinkTokens, messages, settings, triggers, users } from '../src/db/schema';
 import { SlackError, testSlack } from '../src/gateway/slack/api';
 import { processSlackEvents, SlackGateway } from '../src/gateway/slack/inbound';
 import { slackSignature } from '../src/gateway/slack/verify';
@@ -68,7 +68,7 @@ let sent = 0;
 const dm = (user: string, text: string, over: Record<string, unknown> = {}, id = 'Ev' + ++sent) =>
   fromSlack('/api/slack/events', { type: 'event_callback', team_id: 'T1', event_id: id, event: { type: 'message', channel_type: 'im', user, channel: 'D' + user, text, ts: '1700000001.' + String(sent).padStart(6, '0'), ...over } });
 
-const queued = async () => (await db.select().from(slackEvents)).length;
+const queued = async () => (await db.select().from(chatEvents)).length;
 const work = () => processSlackEvents(gateway);
 const linkToken = () => said().join('\n').match(/#slack=([\w-]+)/)?.[1];
 
@@ -88,7 +88,7 @@ describe('connecting Slack', () => {
     expect(res.body).toMatchObject({ source: 'saved', connected: true, hasBotToken: true, hasSigningSecret: true, teamName: 'Acme' });
     expect(JSON.stringify(res.body)).not.toContain(TOKEN);
     expect(JSON.stringify(res.body)).not.toContain(SECRET);
-    const [row] = await db.select().from(settings).where(eq(settings.key, 'slack'));
+    const [row] = await db.select().from(settings).where(eq(settings.key, 'channel.slack'));
     expect(JSON.stringify(row!.value)).not.toContain(TOKEN);
     expect(JSON.stringify(row!.value)).not.toContain(SECRET);
     expect(config.SLACK_BOT_TOKEN).toBe(TOKEN);
@@ -192,7 +192,7 @@ describe('linking a Slack account', () => {
     expect(said()[0]).toContain(config.APP_URL.replace(/\/$/, '') + '/account#slack=');
     expect(await db.select().from(triggers)).toHaveLength(0);
     // Their words are kept nowhere but the delivery itself.
-    expect(JSON.stringify(await db.select().from(slackLinkTokens))).not.toContain('pay the supplier');
+    expect(JSON.stringify(await db.select().from(chatLinkTokens))).not.toContain('pay the supplier');
   });
 
   it('offers a link once, however much is written', async () => {
@@ -255,7 +255,7 @@ describe('linking a Slack account', () => {
   it('refuses a link that has expired or was never issued', async () => {
     await dm('U-MEI', 'hello');
     await work();
-    await db.update(slackLinkTokens).set({ expiresAt: new Date(Date.now() - 1000) });
+    await db.update(chatLinkTokens).set({ expiresAt: new Date(Date.now() - 1000) });
     expect((await mei.post('/api/me/slack/link', { token: linkToken()! })).status).toBe(400);
     expect((await mei.post('/api/me/slack/link', { token: 'made-up' })).status).toBe(400);
     expect(((await mei.get('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
@@ -268,7 +268,7 @@ describe('linking a Slack account', () => {
     expect((await manager.del('/api/users/' + (await meiId()) + '/slack')).status).toBe(403);
     expect(((await mei.del('/api/me/slack')).body as MySlackDto).linkedAs).toBeNull();
 
-    await db.update(slackLinkTokens).set({ createdAt: new Date(Date.now() - 60 * 60_000) });
+    await db.update(chatLinkTokens).set({ createdAt: new Date(Date.now() - 60 * 60_000) });
     testSlack.calls.length = 0;
     await dm('U-MEI', 'hello');
     await work();

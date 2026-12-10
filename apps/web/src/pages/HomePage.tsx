@@ -177,7 +177,7 @@ function NotificationsSection() {
   if (!data) return error ? <p className="error">{error}</p> : null;
 
   // Slack is offered only once Nodstep is connected to it.
-  const channels: NotificationChannel[] = data.slack.connected ? ['email', 'slack'] : ['email'];
+  const channels: NotificationChannel[] = data.slack.connected ? ['email', 'chat'] : ['email'];
   const choose = (event: NotificationEvent, channel: NotificationChannel, value: string) => {
     setNote('');
     setMine((m) => {
@@ -205,7 +205,7 @@ function NotificationsSection() {
   const own = data.events.some((e) => Object.keys(mine[e] ?? {}).length > 0);
   const nowhere = data.events.filter((e) => {
     const where = notificationChannels(data.company, mine, e);
-    return !where.email && !(where.slack && data.slack.connected && data.slack.linked);
+    return !where.email && !(where.chat && data.slack.connected && data.slack.linked);
   });
 
   return (

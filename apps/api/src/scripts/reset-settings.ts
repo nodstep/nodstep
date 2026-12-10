@@ -5,7 +5,7 @@
  *
  * Run with `pnpm settings:reset <group> [...]`, or in Docker with
  * `docker compose exec app node dist/scripts/reset-settings.js <group>`.
- * Groups: general, model, email, workflows, files, slack, updates. With several companies hosted, say
+ * Groups: general, model, email, files, creator, channel.slack (or slack), updates, notifications. With several companies hosted, say
  * which one with TENANT=<id>.
  */
 import { audit } from '../audit';
@@ -13,7 +13,9 @@ import { closeDatabases, db } from '../db/client';
 import { deleteSection, SECTIONS, type Section } from '../services/settings-store';
 import { enterTenantFromEnv } from '../tenancy';
 
-const groups = process.argv.slice(2);
+/** Older names of groups, still accepted. */
+const ALIASES: Record<string, Section> = { slack: 'channel.slack' };
+const groups = process.argv.slice(2).map((g) => ALIASES[g] ?? g);
 if (groups.length === 0 || groups.some((g) => !SECTIONS.includes(g as Section))) {
   console.error('Usage: settings:reset <group> [...]. Groups: ' + SECTIONS.join(', ') + '.');
   process.exit(1);
@@ -22,7 +24,7 @@ enterTenantFromEnv();
 for (const group of groups as Section[]) {
   await db.transaction(async (tx) => {
     await deleteSection(tx, group);
-    await audit(tx, { actor: null, action: 'settings.' + group + '_cleared', detail: { by: 'reset script' } });
+    await audit(tx, { actor: null, action: 'settings.' + group.replace(/^channel\./, '') + '_cleared', detail: { by: 'reset script' } });
   });
   console.log('The saved ' + group + ' settings are forgotten. The server\'s own values apply again within a minute.');
 }

@@ -14,9 +14,10 @@ import type { AuthContext } from '../auth/session';
 import { hashToken, newToken } from '../auth/tokens';
 import { config } from '../config';
 import { db } from '../db/client';
-import { slackLinkTokens, users } from '../db/schema';
+import { chatLinkTokens, users } from '../db/schema';
 import { HttpError } from '../errors';
-import { postMessage, slackConfigured, slackEmailOf } from '../gateway/slack/api';
+import { postMessage, SLACK, slackConfigured, slackEmailOf } from '../gateway/slack/api';
+import { chatAccountOf, removeChatAccounts, setChatAccount, userOfChatAccount } from './chat-accounts';
 
 /** How long a link from the bot can be used. */
 const LINK_MINUTES = 15;
@@ -31,17 +32,24 @@ const GONE = 'This link has expired or was already used. Send the Nodstep bot a 
  */
 export async function offerSlackLink(slack: { userId: string; name: string; channel: string }): Promise<string | null> {
   const [recent] = await db
-    .select({ id: slackLinkTokens.id })
-    .from(slackLinkTokens)
-    .where(and(eq(slackLinkTokens.slackUserId, slack.userId), gt(slackLinkTokens.createdAt, new Date(Date.now() - OFFER_EVERY_MINUTES * 60_000))))
+    .select({ id: chatLinkTokens.id })
+    .from(chatLinkTokens)
+    .where(
+      and(
+        eq(chatLinkTokens.channel, SLACK),
+        eq(chatLinkTokens.externalUserId, slack.userId),
+        gt(chatLinkTokens.createdAt, new Date(Date.now() - OFFER_EVERY_MINUTES * 60_000)),
+      ),
+    )
     .limit(1);
   if (recent) return null;
   const token = newToken();
-  await db.insert(slackLinkTokens).values({
+  await db.insert(chatLinkTokens).values({
+    channel: SLACK,
     tokenHash: hashToken(token),
-    slackUserId: slack.userId,
-    slackName: slack.name,
-    slackChannel: slack.channel,
+    externalUserId: slack.userId,
+    displayName: slack.name,
+    conversation: slack.channel,
     expiresAt: new Date(Date.now() + LINK_MINUTES * 60_000),
   });
   await audit(db, { actor: null, action: 'slack.link_offered', detail: { slackUserId: slack.userId, slackName: slack.name } });
@@ -49,7 +57,8 @@ export async function offerSlackLink(slack: { userId: string; name: string; chan
   return config.APP_URL.replace(/\/$/, '') + '/account#slack=' + token;
 }
 
-const usable = (token: string) => and(eq(slackLinkTokens.tokenHash, hashToken(token)), isNull(slackLinkTokens.usedAt), gt(slackLinkTokens.expiresAt, new Date()));
+const usable = (token: string) =>
+  and(eq(chatLinkTokens.channel, SLACK), eq(chatLinkTokens.tokenHash, hashToken(token)), isNull(chatLinkTokens.usedAt), gt(chatLinkTokens.expiresAt, new Date()));
 
 /** Refuse a Slack account whose email address is not the signed-in person's own. */
 async function assertYours(auth: AuthContext, slackUserId: string): Promise<void> {
@@ -70,27 +79,27 @@ async function assertYours(auth: AuthContext, slackUserId: string): Promise<void
 
 /** Whose Slack account a link would connect, without using it up. */
 export async function slackLinkOwner(auth: AuthContext, token: string): Promise<SlackLinkOwnerDto> {
-  const [row] = await db.select({ slackName: slackLinkTokens.slackName, slackUserId: slackLinkTokens.slackUserId }).from(slackLinkTokens).where(usable(token));
+  const [row] = await db.select({ name: chatLinkTokens.displayName, externalUserId: chatLinkTokens.externalUserId }).from(chatLinkTokens).where(usable(token));
   if (!row) throw new HttpError(400, GONE);
-  await assertYours(auth, row.slackUserId);
-  return { slackName: row.slackName, teamName: config.SLACK_TEAM_NAME ?? null };
+  await assertYours(auth, row.externalUserId);
+  return { slackName: row.name, teamName: config.SLACK_TEAM_NAME ?? null };
 }
 
 /** Use the link: the Slack account now speaks for the signed-in person. */
 export async function linkSlack(auth: AuthContext, token: string): Promise<MySlackDto> {
-  const [pending] = await db.select({ slackUserId: slackLinkTokens.slackUserId }).from(slackLinkTokens).where(usable(token));
+  const [pending] = await db.select({ externalUserId: chatLinkTokens.externalUserId }).from(chatLinkTokens).where(usable(token));
   if (!pending) throw new HttpError(400, GONE);
-  await assertYours(auth, pending.slackUserId);
+  await assertYours(auth, pending.externalUserId);
   const link = await db.transaction(async (tx) => {
-    const [used] = await tx.update(slackLinkTokens).set({ usedAt: new Date() }).where(usable(token)).returning();
+    const [used] = await tx.update(chatLinkTokens).set({ usedAt: new Date() }).where(usable(token)).returning();
     if (!used) throw new HttpError(400, GONE);
-    const [taken] = await tx.select({ id: users.id }).from(users).where(eq(users.slackUserId, used.slackUserId));
-    if (taken && taken.id !== auth.user.id) throw new HttpError(409, 'That Slack account is already linked to another Nodstep account.');
-    await tx.update(users).set({ slackUserId: used.slackUserId, slackName: used.slackName, slackLinkedAt: new Date() }).where(eq(users.id, auth.user.id));
-    await audit(tx, { actor: auth.user, action: 'slack.linked', object: 'user:' + auth.user.id, detail: { slackUserId: used.slackUserId, slackName: used.slackName } });
+    const taken = await userOfChatAccount(SLACK, used.externalUserId, tx);
+    if (taken && taken !== auth.user.id) throw new HttpError(409, 'That Slack account is already linked to another Nodstep account.');
+    await setChatAccount(tx, auth.user.id, SLACK, { externalUserId: used.externalUserId, displayName: used.displayName });
+    await audit(tx, { actor: auth.user, action: 'slack.linked', object: 'user:' + auth.user.id, detail: { slackUserId: used.externalUserId, slackName: used.displayName } });
     return used;
   });
-  await postMessage(link.slackChannel, 'This Slack account is now linked to ' + auth.user.name + ' (' + auth.user.email + ') in Nodstep. If that was not you, unlink it on your account page in Nodstep and tell your admin.').catch((err) =>
+  await postMessage(link.conversation, 'This Slack account is now linked to ' + auth.user.name + ' (' + auth.user.email + ') in Nodstep. If that was not you, unlink it on your account page in Nodstep and tell your admin.').catch((err) =>
     console.error('Could not confirm a Slack link in Slack', err),
   );
   return mySlack(auth.user.id);
@@ -98,12 +107,15 @@ export async function linkSlack(auth: AuthContext, token: string): Promise<MySla
 
 /** Remove a person's Slack link: their own, or by an admin. */
 export async function unlinkSlack(actor: Actor, userId: string): Promise<void> {
-  const [was] = await db.update(users).set({ slackUserId: null, slackName: null, slackLinkedAt: null }).where(eq(users.id, userId)).returning({ id: users.id });
-  if (!was) throw new HttpError(404, 'User not found.');
-  await audit(db, { actor, action: 'slack.unlinked', object: 'user:' + userId });
+  const [person] = await db.select({ id: users.id }).from(users).where(eq(users.id, userId));
+  if (!person) throw new HttpError(404, 'User not found.');
+  await db.transaction(async (tx) => {
+    await removeChatAccounts(tx, userId, SLACK);
+    await audit(tx, { actor, action: 'slack.unlinked', object: 'user:' + userId });
+  });
 }
 
 export async function mySlack(userId: string): Promise<MySlackDto> {
-  const [row] = await db.select({ slackUserId: users.slackUserId, slackName: users.slackName }).from(users).where(eq(users.id, userId));
-  return { available: slackConfigured(), teamName: config.SLACK_TEAM_NAME ?? null, linkedAs: row?.slackUserId ? (row.slackName ?? row.slackUserId) : null };
+  const account = await chatAccountOf(userId, SLACK);
+  return { available: slackConfigured(), teamName: config.SLACK_TEAM_NAME ?? null, linkedAs: account ? (account.displayName ?? account.externalUserId) : null };
 }

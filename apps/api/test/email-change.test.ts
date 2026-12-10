@@ -9,9 +9,9 @@ import type { AuditEntryDto, EmailChangeDto, MeDto, UserDto } from '@nodstep/sha
 import { buildApp } from '../src/app';
 import { eq } from 'drizzle-orm';
 import { db, pool } from '../src/db/client';
-import { users } from '../src/db/schema';
+import { chatAccounts, users } from '../src/db/schema';
 import { testOutbox } from '../src/mailer';
-import { Client, company, lastLinkToken, resetDb } from './helpers';
+import { Client, company, lastLinkToken, linkSlack, resetDb } from './helpers';
 
 let app: FastifyInstance;
 let admin: Client;
@@ -129,13 +129,14 @@ describe('a system admin changing an address', () => {
     const oldLink = lastLinkToken('mei@acme.test');
     expect((await mei.get('/api/me')).status).toBe(200);
 
-    await db.update(users).set({ slackUserId: 'U-MEI', slackName: 'Mei', slackLinkedAt: new Date() }).where(eq(users.id, id));
+    await linkSlack('mei@acme.test', 'U-MEI', 'Mei');
 
     const res = await admin.patch('/api/users/' + id, { email: 'Mei.Chan@acme.test' });
     expect((res.body as UserDto).email).toBe('mei.chan@acme.test');
     // The account may now be someone else's: the password and the Slack account of whoever held it are gone with the old address.
     const [moved] = await db.select().from(users).where(eq(users.id, id));
-    expect(moved).toMatchObject({ passwordHash: null, slackUserId: null, slackName: null, slackLinkedAt: null });
+    expect(moved).toMatchObject({ passwordHash: null });
+    expect(await db.select().from(chatAccounts).where(eq(chatAccounts.userId, id))).toEqual([]);
     // Whoever held the account at the old address is signed out, and the old link no longer works.
     expect((await mei.get('/api/me')).status).toBe(401);
     expect((await new Client(app).post('/api/auth/verify', { token: oldLink, password: 'another-password-456' })).status).toBe(400);

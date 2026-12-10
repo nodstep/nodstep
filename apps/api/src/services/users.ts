@@ -12,8 +12,9 @@ import {
 import { hashToken, newToken } from '../auth/tokens';
 import { config } from '../config';
 import type { DbOrTx, Tx } from '../db/client';
-import { connectorUserCredentials, connectors, emailChanges, loginTokens, roles, sessions, userRoles, users, workflows, workflowVersions } from '../db/schema';
+import { chatAccounts, connectorUserCredentials, connectors, emailChanges, loginTokens, roles, sessions, userRoles, users, workflows, workflowVersions } from '../db/schema';
 import { HttpError } from '../errors';
+import { SLACK } from '../gateway/slack/api';
 import { audit } from '../audit';
 import { ownKind, userSecrets } from './connector-oauth';
 import { sendMail } from '../mailer';
@@ -80,6 +81,12 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
       ),
     )
     .orderBy(asc(roles.name));
+  // Only Slack's accounts are shown for now; other chat channels come with the chat channel interface.
+  const slackRows = await dbOrTx
+    .select({ userId: chatAccounts.userId, externalUserId: chatAccounts.externalUserId, displayName: chatAccounts.displayName })
+    .from(chatAccounts)
+    .where(and(eq(chatAccounts.channel, SLACK), inArray(chatAccounts.userId, userRows.map((u) => u.id))));
+  const slackOf = new Map(slackRows.map((r) => [r.userId, r.displayName ?? r.externalUserId]));
   const keyRows = await dbOrTx
     .select({ userId: connectorUserCredentials.userId, connector: connectors.name, configEncrypted: connectorUserCredentials.configEncrypted })
     .from(connectorUserCredentials)
@@ -117,7 +124,7 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
     roles: roleRows.filter((r) => r.userId === u.id).map((r) => ({ id: r.id, name: r.name })),
     hasPassword: u.passwordHash !== null,
     invited: u.invitedAt !== null,
-    slackName: u.slackUserId ? (u.slackName ?? u.slackUserId) : null,
+    slackName: slackOf.get(u.id) ?? null,
     connectors: connectorsOf(u.id),
   }));
 }
@@ -289,12 +296,13 @@ export async function changeEmail(
   // Sign-in and password links already sent to the old address stop working.
   await tx.delete(loginTokens).where(and(eq(loginTokens.userId, change.userId), isNull(loginTokens.usedAt)));
   // An admin may be moving the account to someone who took over the role, so whoever held it
-  // keeps no way in: they are signed out, and the password, the Slack account and the person's
+  // keeps no way in: they are signed out, and the password, the chat accounts and the person's
   // own sign-ins to other systems, which were all theirs, go. Whoever reads the new address
   // chooses a password from there. A person who moved their own account keeps everything.
   if (change.byAdmin) {
     await tx.delete(sessions).where(eq(sessions.userId, change.userId));
-    await tx.update(users).set({ passwordHash: null, slackUserId: null, slackName: null, slackLinkedAt: null }).where(eq(users.id, change.userId));
+    await tx.update(users).set({ passwordHash: null }).where(eq(users.id, change.userId));
+    await tx.delete(chatAccounts).where(eq(chatAccounts.userId, change.userId));
     await tx.delete(connectorUserCredentials).where(eq(connectorUserCredentials.userId, change.userId));
   }
   await audit(tx, {

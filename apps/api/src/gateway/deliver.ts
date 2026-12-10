@@ -16,29 +16,29 @@
  * used; where both are, they are not told. What a workflow step says to
  * people is not a notification, and always goes.
  */
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { NotificationChannel, NotificationEvent } from '@nodstep/shared';
 import { db } from '../db/client';
-import { messages, triggers, users } from '../db/schema';
+import { messages, triggers } from '../db/schema';
 import type { Notice, Person } from '../engine/actors';
 import type { JobSummary } from '../engine/summary';
 import type { JobRow } from '../engine/types';
+import { chatAccountsOf } from '../services/chat-accounts';
 import { channelsFor } from '../services/notifications';
 import { emailNotice } from './notice-mail';
 import { emailRuleProposal, type RuleProposal } from './proposal-mail';
-import { slackConfigured } from './slack/api';
+import { SLACK, slackConfigured } from './slack/api';
 import { slackMessage, slackNotice, slackPlace, slackRuleProposal, slackSummary, type SlackWhere } from './slack/notice-slack';
 import { sendPlatformMail } from './outbound';
 import { emailSummary } from './summary';
 
 /** The Slack accounts of these people, for those who have linked one. Nobody, while Slack is not connected. */
 async function slackAccounts(people: Person[]): Promise<Map<string, string>> {
-  if (!slackConfigured() || people.length === 0) return new Map();
-  const rows = await db
-    .select({ id: users.id, slackUserId: users.slackUserId })
-    .from(users)
-    .where(and(inArray(users.id, people.map((p) => p.id)), isNotNull(users.slackUserId)));
-  return new Map(rows.map((r) => [r.id, r.slackUserId!]));
+  if (!slackConfigured()) return new Map();
+  return chatAccountsOf(
+    SLACK,
+    people.map((p) => p.id),
+  );
 }
 
 /** How one person can be reached: where in Slack, if anywhere, and whether email is the usual way even so. */
@@ -68,9 +68,9 @@ async function reach(
   const told: Told[] = [];
   const emailed: Person[] = [];
   for (const person of people) {
-    const may = allowed?.get(person.id) ?? { email: true, slack: true };
+    const may = allowed?.get(person.id) ?? { email: true, chat: true };
     const way = route(person);
-    const order: NotificationChannel[] = way.emailFirst ? ['email', 'slack'] : ['slack', 'email'];
+    const order: NotificationChannel[] = way.emailFirst ? ['email', 'chat'] : ['chat', 'email'];
     for (const channel of order.filter((c) => may[c])) {
       if (channel === 'email') {
         emailed.push(person);

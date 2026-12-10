@@ -4,16 +4,15 @@
  * web UI, by the same services. A button's value is only an id: pressing a
  * button one was never shown, or one that is out of date, decides nothing.
  */
-import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { audit } from '../../audit';
 import { authForUser } from '../../auth/session';
 import { config } from '../../config';
 import { db } from '../../db/client';
-import { users } from '../../db/schema';
 import { HttpError } from '../../errors';
+import { userOfChatAccount } from '../../services/chat-accounts';
 import { decideApproval } from '../../services/jobs';
-import { plain, postMessage, updateMessage } from './api';
+import { plain, postMessage, SLACK, updateMessage } from './api';
 import { APPROVE, REJECT } from './notice-slack';
 import { section } from './request-slack';
 
@@ -33,8 +32,8 @@ export async function handleSlackClick(payload: unknown): Promise<string> {
   const click = parsed.data;
   if (click.team.id !== config.SLACK_TEAM_ID) return 'ignored';
 
-  const [linked] = await db.select({ id: users.id }).from(users).where(eq(users.slackUserId, click.user.id));
-  const auth = linked ? await authForUser(linked.id) : null;
+  const linked = await userOfChatAccount(SLACK, click.user.id);
+  const auth = linked ? await authForUser(linked) : null;
   if (!auth) {
     await audit(db, { actor: null, action: 'slack.refused', detail: { reason: 'click from an account that is not linked to an active user', slackUserId: click.user.id } });
     return 'refused';

@@ -22,7 +22,8 @@ import { audit, type Actor } from '../audit';
 import type { AuthContext } from '../auth/session';
 import { db } from '../db/client';
 import { users } from '../db/schema';
-import { slackConfigured } from '../gateway/slack/api';
+import { SLACK, slackConfigured } from '../gateway/slack/api';
+import { chatAccountOf } from './chat-accounts';
 import { readSection, writeSection } from './settings-store';
 
 /** What a system admin chose for everyone. Anything not saved, such as a notification added since, is on. */
@@ -50,13 +51,13 @@ export async function channelsFor(userIds: string[], event: NotificationEvent): 
 
 /** A person's notifications, for their account page. */
 export async function myNotifications(auth: AuthContext): Promise<MyNotificationsDto> {
-  const [row] = await db.select({ notifications: users.notifications, slackUserId: users.slackUserId }).from(users).where(eq(users.id, auth.user.id));
+  const [row] = await db.select({ notifications: users.notifications }).from(users).where(eq(users.id, auth.user.id));
   const admin = auth.permissions.system.admin;
   return {
     events: NOTIFICATION_EVENTS.filter((e) => admin || !ADMIN_ONLY_NOTIFICATIONS.includes(e)),
     company: await companyNotifications(),
     mine: row?.notifications ?? {},
-    slack: { connected: slackConfigured(), linked: Boolean(row?.slackUserId) },
+    slack: { connected: slackConfigured(), linked: Boolean(await chatAccountOf(auth.user.id, SLACK)) },
   };
 }
 

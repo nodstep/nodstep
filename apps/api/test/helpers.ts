@@ -3,12 +3,20 @@ import type { FastifyInstance, InjectOptions } from 'fastify';
 import { and, eq, sql } from 'drizzle-orm';
 import type { HardConstraint } from '@nodstep/shared';
 import { db } from '../src/db/client';
-import { workflows } from '../src/db/schema';
+import { chatAccounts, users, workflows } from '../src/db/schema';
 import { runMigrations } from '../src/db/migrate';
 import { testOutbox } from '../src/mailer';
 import { createHardRule } from '../src/services/rules';
 import { ensureDefaultRoles } from '../src/services/users';
 import { saveWorkflow } from '../src/services/workflows';
+
+/** Link (or, with null, unlink) a person's Slack account, as if they had done it through the bot's link. */
+export async function linkSlack(email: string, slackUserId: string | null, name: string | null = slackUserId): Promise<void> {
+  const [user] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
+  if (!user) throw new Error('No user ' + email);
+  await db.delete(chatAccounts).where(and(eq(chatAccounts.userId, user.id), eq(chatAccounts.channel, 'slack')));
+  if (slackUserId) await db.insert(chatAccounts).values({ userId: user.id, channel: 'slack', externalUserId: slackUserId, displayName: name });
+}
 
 /** Drop everything and rebuild the schema from the migrations. */
 export async function resetDb(): Promise<void> {

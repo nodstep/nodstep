@@ -12,16 +12,17 @@ import { and, count, desc, eq, gt, inArray, isNull, like, lt, or, sql } from 'dr
 import { audit } from '../../audit';
 import { authForUser, type AuthContext } from '../../auth/session';
 import { db } from '../../db/client';
-import { auditLog, escalations, jobs, messages, slackEvents, triggers, users } from '../../db/schema';
+import { auditLog, chatEvents, escalations, jobs, messages, triggers } from '../../db/schema';
 import type { ModelAdapter } from '../../model';
 import { HttpError } from '../../errors';
 import { answerEscalation, deliverEvent } from '../../services/jobs';
 import { handleRequest } from '../../services/requests';
+import { userOfChatAccount } from '../../services/chat-accounts';
 import { offerSlackLink } from '../../services/slack-links';
 import { deliverStarted } from '../deliver';
 import { startedEmail } from '../notice-mail';
 import { appUrl, itemLink, sendPlatformMail } from '../outbound';
-import { postMessage, slackConfigured, slackNameOf, typedText } from './api';
+import { postMessage, SLACK, slackConfigured, slackNameOf, typedText } from './api';
 import { slackMessageId, slackPlace } from './notice-slack';
 import { outcomeText } from './request-slack';
 import { directMessage, type DirectMessage } from './verify';
@@ -52,7 +53,7 @@ const ANSWER_WINDOW_MS = 24 * 60 * 60_000;
 
 /** Keep a delivery from Slack for the worker. A repeat of one already kept changes nothing. */
 export async function queueSlackEvent(eventId: string, event: unknown): Promise<void> {
-  await db.insert(slackEvents).values({ eventId, payload: event }).onConflictDoNothing();
+  await db.insert(chatEvents).values({ channel: SLACK, eventId, payload: event }).onConflictDoNothing();
 }
 
 export class SlackGateway {
@@ -62,13 +63,13 @@ export class SlackGateway {
     const dm = directMessage(event);
     if (!dm) return 'ignored';
 
-    const [linked] = await db.select({ id: users.id }).from(users).where(eq(users.slackUserId, dm.user));
+    const linked = await userOfChatAccount(SLACK, dm.user);
     if (!linked) return this.offerLink(dm);
 
-    const auth = await authForUser(linked.id);
+    const auth = await authForUser(linked);
     if (!auth) {
       // Disabled or expired. Said plainly, and nothing they wrote is acted on.
-      await audit(db, { actor: null, action: 'slack.refused', object: 'user:' + linked.id, detail: { reason: 'account not active', slackUserId: dm.user } });
+      await audit(db, { actor: null, action: 'slack.refused', object: 'user:' + linked, detail: { reason: 'account not active', slackUserId: dm.user } });
       await postMessage(dm.channel, 'Your Nodstep account is not active, so I cannot act on this. Ask your admin.');
       return 'refused';
     }
@@ -273,13 +274,14 @@ export async function processSlackEvents(gateway: SlackGateway, onHandled?: (out
   let handled = 0;
   for (;;) {
     // Taken one at a time, in order, so a person's messages are read in the order they wrote them.
+    const waiting = or(eq(chatEvents.status, 'pending'), and(eq(chatEvents.status, 'working'), lt(chatEvents.claimedAt, new Date(Date.now() - STALE_MS))));
     const [event] = await db
-      .update(slackEvents)
+      .update(chatEvents)
       .set({ status: 'working', claimedAt: new Date() })
       .where(
         eq(
-          slackEvents.id,
-          sql`(select ${slackEvents.id} from ${slackEvents} where ${or(eq(slackEvents.status, 'pending'), and(eq(slackEvents.status, 'working'), lt(slackEvents.claimedAt, new Date(Date.now() - STALE_MS))))} order by ${slackEvents.createdAt} limit 1 for update skip locked)`,
+          chatEvents.id,
+          sql`(select ${chatEvents.id} from ${chatEvents} where ${and(eq(chatEvents.channel, SLACK), waiting)} order by ${chatEvents.createdAt} limit 1 for update skip locked)`,
         ),
       )
       .returning();
@@ -293,7 +295,7 @@ export async function processSlackEvents(gateway: SlackGateway, onHandled?: (out
       outcome = err instanceof Error ? err.message : String(err);
       console.error('Could not handle a Slack message', err);
     }
-    await db.update(slackEvents).set({ status, outcome }).where(eq(slackEvents.id, event.id));
+    await db.update(chatEvents).set({ status, outcome }).where(eq(chatEvents.id, event.id));
     onHandled?.(status === 'done' ? outcome : 'failed (' + outcome + ')');
     handled += 1;
   }
