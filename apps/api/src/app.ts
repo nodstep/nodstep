@@ -17,6 +17,7 @@ import { creatorRoutes } from './routes/creator';
 import { ruleRoutes } from './routes/rules';
 import { emailSettingsRoutes } from './routes/email-settings';
 import { settingsRoutes } from './routes/settings';
+import { channelRoutes } from './routes/channels';
 import { slackRoutes } from './routes/slack';
 import { slackSettingsRoutes } from './routes/slack-settings';
 import { mailboxRoutes } from './routes/mailboxes';
@@ -49,7 +50,7 @@ export function proxyTrust(value: string | undefined): boolean | string[] | ((ad
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 /** Calls from other systems: they prove who they are with a signature or a token, never the session cookie. */
-const FROM_OTHER_SYSTEMS = [/^\/api\/events\/[^/]+$/, /^\/api\/slack\/(events|interactions)$/];
+const FROM_OTHER_SYSTEMS = [/^\/api\/events\/[^/]+$/, /^\/api\/channels\/[^/]+\/hooks\/[^/]+$/, /^\/api\/slack\/(events|interactions)$/];
 
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -193,6 +194,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(emailSettingsRoutes);
   await app.register(settingsRoutes);
   await app.register(slackSettingsRoutes);
+  await app.register(channelRoutes);
   await app.register(slackRoutes);
 
   // In production the API also serves the built web UI.

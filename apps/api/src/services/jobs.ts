@@ -35,7 +35,8 @@ async function workflowIdOf(tx: Tx, job: JobRow): Promise<string> {
 
 export interface TriggerInput {
   /** How the request arrived. */
-  source?: 'api' | 'email' | 'slack' | 'schedule' | 'event' | 'mailbox';
+  /** Or the id of the chat channel it was asked in, such as "slack". */
+  source?: 'api' | 'email' | 'schedule' | 'event' | 'mailbox' | (string & {});
   subject?: string;
   /** The requester's own words. */
   text: string;
@@ -199,7 +200,8 @@ export async function decideApproval(
   auth: AuthContext,
   approvalId: string,
   body: Decision,
-  channel: 'ui' | 'email' | 'slack' = 'ui',
+  /** Or the id of the chat channel it was decided in. */
+  channel: 'ui' | 'email' | (string & {}) = 'ui',
 ): Promise<void> {
   // Raised after the transaction, so the answers kept from an incomplete reply are saved.
   const incomplete = await db.transaction(async (tx): Promise<IncompleteAnswers | null> => {

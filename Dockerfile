@@ -6,6 +6,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY packages/shared/package.json packages/shared/
+COPY packages/channel-sdk/package.json packages/channel-sdk/
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build

@@ -7,9 +7,9 @@ import { buildApp } from '../src/app';
 import { config } from '../src/config';
 import { db, pool } from '../src/db/client';
 import { chatEvents, chatLinkTokens, messages, settings, triggers, users } from '../src/db/schema';
-import { SlackError, testSlack } from '../src/gateway/slack/api';
-import { processSlackEvents, SlackGateway } from '../src/gateway/slack/inbound';
-import { slackSignature } from '../src/gateway/slack/verify';
+import { SlackError, testSlack } from '../src/channels/slack/api';
+import { ChatGateway as SlackGateway, processChatEvents as processSlackEvents } from '../src/gateway/chat/inbound';
+import { slackSignature } from '../src/channels/slack/verify';
 import { MockAdapter } from '../src/model';
 import { refreshSettings } from '../src/services/settings';
 import { Client, company, resetDb } from './helpers';
@@ -122,6 +122,20 @@ describe('connecting Slack', () => {
 describe('requests that claim to be from Slack', () => {
   it('are not found while Slack is not connected', async () => {
     expect((await dm('U1', 'hello')).statusCode).toBe(404);
+  });
+
+  it('are taken at the chat channel address as at the address Slack apps were set up with', async () => {
+    await connect();
+    const event = { type: 'event_callback', team_id: 'T1', event_id: 'Ev-new', event: { type: 'message', channel_type: 'im', user: 'U1', channel: 'DU1', text: 'hello', ts: '1700000009.000001' } };
+    expect((await fromSlack('/api/channels/slack/hooks/events', event)).statusCode).toBe(200);
+    expect(await queued()).toBe(1);
+    expect((await fromSlack('/api/channels/slack/hooks/events', { ...event, team_id: 'T2' })).statusCode).toBe(401);
+    // Only the hooks a channel has: not another channel, not some other name, not a property every object has.
+    for (const url of ['/api/channels/teams/hooks/events', '/api/channels/slack/hooks/files', '/api/channels/slack/hooks/constructor', '/api/channels/Slack/hooks/events']) {
+      expect((await fromSlack(url, event)).statusCode, url).toBeGreaterThanOrEqual(400);
+      expect((await fromSlack(url, event)).statusCode, url).not.toBe(200);
+    }
+    expect(await queued()).toBe(1);
   });
 
   it('are refused unless signed with the signing secret, recently', async () => {

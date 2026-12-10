@@ -7,7 +7,7 @@ import { baseConfig } from './config';
 import { Engine } from './engine/engine';
 import { imapConfigured } from './gateway/imap';
 import { Gateway } from './gateway/inbound';
-import { processSlackEvents, SlackGateway } from './gateway/slack/inbound';
+import { ChatGateway, processChatEvents } from './gateway/chat/inbound';
 import { createModelAdapter, modelSettingsKey } from './model';
 import { keepSignInsAlive } from './services/connector-oauth';
 import { ensureSettings } from './services/settings';
@@ -27,14 +27,14 @@ const SCHEDULE_POLL_MS = 20_000;
 const CONCURRENCY = 4;
 
 /** Each company has its own engine, gateway and model adapter: nothing in memory is shared. */
-const perCompany = new Map<string, { key: string; engine: Engine; gateway: Gateway; slack: SlackGateway }>();
+const perCompany = new Map<string, { key: string; engine: Engine; gateway: Gateway; chat: ChatGateway }>();
 function services() {
   // Rebuilt when the AI model settings change, for example after a save in the web UI.
   const key = modelSettingsKey();
   let entry = perCompany.get(tenantKey());
   if (!entry || entry.key !== key) {
     const model = createModelAdapter();
-    entry = { key, engine: new Engine({ model }), gateway: new Gateway({ model }), slack: new SlackGateway({ model }) };
+    entry = { key, engine: new Engine({ model }), gateway: new Gateway({ model }), chat: new ChatGateway({ model }) };
     perCompany.set(tenantKey(), entry);
   }
   return entry;
@@ -136,15 +136,15 @@ async function sharedMailLoop(): Promise<void> {
   }
 }
 
-/** Handle what people have sent the bot in Slack. Slack delivers to the web server, which keeps it for here. */
-async function slackLoop(): Promise<void> {
+/** Handle what people have sent the bot in the company's chat app. The chat app delivers to the web server, which keeps it for here. */
+async function chatLoop(): Promise<void> {
   while (!stopping) {
     await eachTenant(
       async () => {
         await ensureSettings();
-        await processSlackEvents(services().slack, (outcome) => log('Slack message: ' + outcome));
+        await processChatEvents(services().chat, (outcome) => log('Chat message: ' + outcome));
       },
-      { parallel: true, onError: report('Could not handle Slack messages') },
+      { parallel: true, onError: report('Could not handle chat messages') },
     );
     await sleep(POLL_MS);
   }
@@ -172,7 +172,7 @@ loops.push(scheduleLoop());
 loops.push(sharedMailLoop());
 loops.push(mailLoop());
 loops.push(confirmedMailLoop());
-loops.push(slackLoop());
+loops.push(chatLoop());
 await eachTenant(async () => {
   await ensureSettings();
   if (!imapConfigured()) log('Inbound email is off: no incoming mail server is set, here or in the environment.');

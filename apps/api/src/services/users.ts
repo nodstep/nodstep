@@ -14,7 +14,6 @@ import { config } from '../config';
 import type { DbOrTx, Tx } from '../db/client';
 import { chatAccounts, connectorUserCredentials, connectors, emailChanges, loginTokens, roles, sessions, userRoles, users, workflows, workflowVersions } from '../db/schema';
 import { HttpError } from '../errors';
-import { SLACK } from '../gateway/slack/api';
 import { audit } from '../audit';
 import { ownKind, userSecrets } from './connector-oauth';
 import { sendMail } from '../mailer';
@@ -81,11 +80,11 @@ export async function listUsers(dbOrTx: DbOrTx, ids?: string[]): Promise<UserDto
       ),
     )
     .orderBy(asc(roles.name));
-  // Only Slack's accounts are shown for now; other chat channels come with the chat channel interface.
+  // Only Slack's accounts are shown until the web UI is made general for any chat channel.
   const slackRows = await dbOrTx
     .select({ userId: chatAccounts.userId, externalUserId: chatAccounts.externalUserId, displayName: chatAccounts.displayName })
     .from(chatAccounts)
-    .where(and(eq(chatAccounts.channel, SLACK), inArray(chatAccounts.userId, userRows.map((u) => u.id))));
+    .where(and(eq(chatAccounts.channel, 'slack'), inArray(chatAccounts.userId, userRows.map((u) => u.id))));
   const slackOf = new Map(slackRows.map((r) => [r.userId, r.displayName ?? r.externalUserId]));
   const keyRows = await dbOrTx
     .select({ userId: connectorUserCredentials.userId, connector: connectors.name, configEncrypted: connectorUserCredentials.configEncrypted })

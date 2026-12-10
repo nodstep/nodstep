@@ -1,6 +1,6 @@
 # Plan: chat channels
 
-Status: proposal. Nothing here is built yet.
+Status: phases 1 and 2 are built (see "Progress" at the end); 3 to 5 are not.
 
 ## Goal
 
@@ -58,7 +58,9 @@ A new package, `packages/channel-sdk` (`@nodstep/channel-sdk`): TypeScript
 types, plus small pure helpers such as a timing-safe compare and a
 request-age check. A channel package needs it at build time only.
 
-Sketch (names to be settled in review):
+Sketch as first proposed. The interface as built is in
+`packages/channel-sdk/src/index.ts`, and differs in the details listed under
+"Progress":
 
 ```ts
 export const CHANNEL_API_VERSION = 1;
@@ -279,3 +281,30 @@ the layer.
 3. The old `users.slack_*` columns and `slack_*` tables are dropped in the
    release after the one that moves the data, so that one release can still
    be rolled back to.
+
+## Progress
+
+**Phase 1 (data model)** is built. The migration empties the old Slack
+columns and tables instead of keeping copies: the previous release still
+starts, but a link removed after the upgrade cannot come back by rolling back.
+
+**Phase 2 (interface, Slack behind it)** is built. The interface differs from
+the sketch above in these ways:
+
+- `ChatLine` also has a link kind, `{ text, link }`: text followed by an
+  address in Nodstep that is shown as written. Links carry `&`, which must
+  not be escaped like other text.
+- `ChatContent.asks` replaces `buttons`: it names the approval or question a
+  notice is about, and whether it offers Approve and Reject.
+- A hook asks for deliveries to be kept as raw payloads (`queue`), and the
+  worker reads them through `channel.message(payload)`, so deliveries kept
+  before an upgrade can still be read after it.
+- No `describe()` or `test()` yet: they come with the settings page, in
+  phase 3. `ctx.fetch` is left out until a channel needs an address an
+  admin typed.
+- The link a bot sends ends in `#<channel id>=<token>`, so Slack's links are
+  unchanged.
+
+Still named for Slack until phase 3: `/api/slack-settings`, `/api/me/slack`,
+`/api/users/:id/slack`, their DTOs, `MyNotificationsDto.slack`, the users list's
+`slackName`, and the wording of the `tell_people` action.
