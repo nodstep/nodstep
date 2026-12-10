@@ -2,7 +2,8 @@
  * Calls to Slack's Web API. Everything Nodstep says in Slack goes through
  * here, with the bot's token. Plain HTTPS: there is nothing else to it.
  */
-import { config, isTest } from '../../config';
+
+const isTest = process.env.NODE_ENV === 'test';
 
 /** Slack refused a call, or could not be reached. `code` is Slack's own short reason. */
 export class SlackError extends Error {
@@ -38,15 +39,10 @@ const REASONS: Record<string, string> = {
   ratelimited: 'Slack is asking Nodstep to slow down. Try again in a minute.',
 };
 
-/** Slack's id as a chat channel: in the chat tables, message ids and audit actions. */
-export const SLACK = 'slack';
-
-export const slackConfigured = (): boolean => Boolean(config.SLACK_BOT_TOKEN && config.SLACK_SIGNING_SECRET && config.SLACK_TEAM_ID);
-
 export async function slackCall<T = Record<string, unknown>>(
+  token: string | undefined,
   method: string,
   body: Record<string, unknown>,
-  token: string | undefined = config.SLACK_BOT_TOKEN,
   /** Sent as a form, for the methods that do not take JSON, such as the file uploads. */
   asForm = false,
 ): Promise<T> {
@@ -77,13 +73,8 @@ export async function slackCall<T = Record<string, unknown>>(
 
 /** Whose token this is: the workspace and the bot. */
 export async function authTest(token: string): Promise<{ teamId: string; teamName: string; botName: string }> {
-  const who = await slackCall<{ team_id: string; team: string; user: string }>('auth.test', {}, token);
+  const who = await slackCall<{ team_id: string; team: string; user: string }>(token, 'auth.test', {});
   return { teamId: who.team_id, teamName: who.team, botName: who.user };
-}
-
-/** Say something in a conversation. Returns the message's timestamp, which is its id in Slack. */
-export async function postMessage(channel: string, text: string, extra: { threadTs?: string; blocks?: unknown[] } = {}): Promise<string> {
-  return (await post(channel, text, extra)).ts;
 }
 
 /**
@@ -91,8 +82,8 @@ export async function postMessage(channel: string, text: string, extra: { thread
  * id, which Slack takes as their direct conversation with the bot: the
  * answer then names that conversation.
  */
-export async function post(channel: string, text: string, extra: { threadTs?: string; blocks?: unknown[] } = {}): Promise<{ channel: string; ts: string }> {
-  const sent = await slackCall<{ ts: string; channel?: string }>('chat.postMessage', {
+export async function post(token: string | undefined, channel: string, text: string, extra: { threadTs?: string; blocks?: unknown[] } = {}): Promise<{ channel: string; ts: string }> {
+  const sent = await slackCall<{ ts: string; channel?: string }>(token, 'chat.postMessage', {
     channel,
     text,
     // Links are shown as written, without a preview of the page behind them.
@@ -107,7 +98,7 @@ export async function post(channel: string, text: string, extra: { threadTs?: st
 /** A file to share in Slack. */
 export interface SlackFile {
   filename: string;
-  content: Buffer;
+  content: Uint8Array;
 }
 
 /** Files Slack holds but has not shown anywhere yet: what `shareFiles` shares. */
@@ -119,13 +110,13 @@ export type UploadedFiles = { id: string; title: string }[];
  * refuses here, and the person can be told by email instead with nothing
  * half-sent in Slack.
  */
-export async function uploadFiles(files: SlackFile[]): Promise<UploadedFiles> {
+export async function uploadFiles(token: string | undefined, files: SlackFile[]): Promise<UploadedFiles> {
   const uploaded: UploadedFiles = [];
   for (const file of files) {
     const { upload_url: url, file_id: id } = await slackCall<{ upload_url: string; file_id: string }>(
+      token,
       'files.getUploadURLExternal',
       { filename: file.filename, length: String(file.content.length) },
-      undefined,
       true,
     );
     if (isTest) testSlack.calls.push({ method: 'upload', token: '', body: { url, filename: file.filename, size: file.content.length } });
@@ -144,14 +135,14 @@ export async function uploadFiles(files: SlackFile[]): Promise<UploadedFiles> {
 }
 
 /** Show uploaded files in a conversation (a channel id, not a person), under a thread when given. */
-export async function shareFiles(channel: string, files: UploadedFiles, threadTs?: string): Promise<void> {
+export async function shareFiles(token: string | undefined, channel: string, files: UploadedFiles, threadTs?: string): Promise<void> {
   if (!files.length) return;
-  await slackCall('files.completeUploadExternal', { files, channel_id: channel, ...(threadTs ? { thread_ts: threadTs } : {}) }, undefined, true);
+  await slackCall(token, 'files.completeUploadExternal', { files, channel_id: channel, ...(threadTs ? { thread_ts: threadTs } : {}) }, true);
 }
 
 /** Replace a message the bot sent earlier, for example to take its buttons away once one was pressed. */
-export async function updateMessage(channel: string, ts: string, text: string, blocks: unknown[] = []): Promise<void> {
-  await slackCall('chat.update', { channel, ts, text, blocks });
+export async function updateMessage(token: string | undefined, channel: string, ts: string, text: string, blocks: unknown[] = []): Promise<void> {
+  await slackCall(token, 'chat.update', { channel, ts, text, blocks });
 }
 
 /**
@@ -172,26 +163,16 @@ export function typedText(text: string): string {
     .trim();
 }
 
-/**
- * The email address on a person's Slack profile, lower-cased, or null when
- * Slack will not say (the app lacks the users:read.email permission, or the
- * account has none, as for a bot).
- */
-export async function slackEmailOf(userId: string): Promise<string | null> {
+/** A person's name as Slack shows it, and the email address on their profile, lower-cased. */
+export async function usersInfo(token: string | undefined, userId: string): Promise<{ name: string; email: string | null }> {
   try {
-    const { user } = await slackCall<{ user: { profile?: { email?: string } } }>('users.info', { user: userId });
-    return user?.profile?.email?.trim().toLowerCase() || null;
+    const { user } = await slackCall<{ user: { real_name?: string; name?: string; profile?: { display_name?: string; email?: string } } }>(token, 'users.info', { user: userId });
+    return {
+      name: user?.profile?.display_name || user?.real_name || user?.name || userId,
+      // None when Slack will not say: the app lacks the users:read.email permission, or the account has none, as for a bot.
+      email: user?.profile?.email?.trim().toLowerCase() || null,
+    };
   } catch {
-    return null;
-  }
-}
-
-/** A person's name as Slack shows it. Falls back to their id if Slack will not say. */
-export async function slackNameOf(userId: string): Promise<string> {
-  try {
-    const { user } = await slackCall<{ user: { real_name?: string; name?: string; profile?: { display_name?: string } } }>('users.info', { user: userId });
-    return user?.profile?.display_name || user?.real_name || user?.name || userId;
-  } catch {
-    return userId;
+    return { name: userId, email: null };
   }
 }

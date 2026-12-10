@@ -22,7 +22,7 @@ import { audit, type Actor } from '../audit';
 import type { AuthContext } from '../auth/session';
 import { db } from '../db/client';
 import { users } from '../db/schema';
-import { SLACK, slackConfigured } from '../gateway/slack/api';
+import { activeChannel } from '../channels/registry';
 import { chatAccountOf } from './chat-accounts';
 import { readSection, writeSection } from './settings-store';
 
@@ -49,6 +49,12 @@ export async function channelsFor(userIds: string[], event: NotificationEvent): 
   return new Map(userIds.map((id) => [id, notificationChannels(company, mine.get(id), event)]));
 }
 
+/** Whether the company has connected a chat app, and whether this person has linked their account there. */
+async function chatStatus(userId: string): Promise<{ connected: boolean; linked: boolean }> {
+  const chat = activeChannel();
+  return { connected: Boolean(chat), linked: chat ? Boolean(await chatAccountOf(userId, chat.id)) : false };
+}
+
 /** A person's notifications, for their account page. */
 export async function myNotifications(auth: AuthContext): Promise<MyNotificationsDto> {
   const [row] = await db.select({ notifications: users.notifications }).from(users).where(eq(users.id, auth.user.id));
@@ -57,7 +63,8 @@ export async function myNotifications(auth: AuthContext): Promise<MyNotification
     events: NOTIFICATION_EVENTS.filter((e) => admin || !ADMIN_ONLY_NOTIFICATIONS.includes(e)),
     company: await companyNotifications(),
     mine: row?.notifications ?? {},
-    slack: { connected: slackConfigured(), linked: Boolean(await chatAccountOf(auth.user.id, SLACK)) },
+    // Named for Slack until the web UI is made general; it is whichever chat app the company connected.
+    slack: await chatStatus(auth.user.id),
   };
 }
 

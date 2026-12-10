@@ -24,8 +24,7 @@ import { parseEmail, type InboundEmail } from './parse';
 import { deliverStarted } from './deliver';
 import { startedEmail } from './notice-mail';
 import { parseApprovalReply } from './replies';
-import { plain, postMessage } from './slack/api';
-import { outcomeText } from './slack/request-slack';
+import { outcomeLines } from './chat/words';
 import { senderCheck, verifySender } from './verify';
 
 export type Disposition =
@@ -64,7 +63,7 @@ export const CONFIRM_HOURS = 72;
  */
 const CONFIRM_PER_HOUR = 10;
 /**
- * One person's emails that are acted on in an hour, as for Slack. Each can cost a call to the
+ * One person's emails that are acted on in an hour, as for chat. Each can cost a call to the
  * AI and start a job, and more than this in an hour is not a person writing.
  */
 export const EMAILS_PER_HOUR = 60;
@@ -499,14 +498,14 @@ export class Gateway {
       case 'job_started': {
         const { job, workflow, allocation } = result;
         await db.update(messages).set({ jobId: job.id }).where(inArray(messages.id, [message.id, source.id]));
-        // A notification each person may turn off, or have in Slack instead.
+        // A notification each person may turn off, or have in the chat app instead.
         await deliverStarted(auth.user, { via: 'email' }, {
           byEmail: async () => {
             const started = startedEmail(job, workflow.name, allocation.interpretation);
             await reply(started.subject, started.lines, job);
           },
-          inSlack: async (where) => {
-            await postMessage(where.channel, 'About your email "' + plain(subject || '(no subject)') + '":\n' + outcomeText(result, auth.permissions.workflows.start === '*'));
+          inChat: async (chat, where) => {
+            await chat.channel.send(where, { lines: ['About your email "' + (subject || '(no subject)') + '":', ...outcomeLines(result, auth.permissions.workflows.start === '*')] });
           },
         });
         return { disposition: 'job_started', jobId: job.id };

@@ -8,10 +8,13 @@ import { audit, type Actor } from '../audit';
 import { config, type Settings } from '../config';
 import { db } from '../db/client';
 import { HttpError } from '../errors';
-import { authTest, SLACK, SlackError } from '../gateway/slack/api';
+import { authTest, SlackError } from '../channels/slack/api';
 import { linkedCount, removeAllChatAccounts } from './chat-accounts';
 import { decryptSecrets, encryptSecrets } from './secrets';
 import { deleteSection, readSection, refreshSettings, registerSection, writeSection } from './settings-store';
+
+/** Slack's id as a chat channel. */
+const SLACK = 'slack';
 
 interface Stored {
   /** The bot token and the signing secret, encrypted together. */

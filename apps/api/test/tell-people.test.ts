@@ -12,7 +12,7 @@ import { buildApp } from '../src/app';
 import { db, pool } from '../src/db/client';
 import { messages, triggers, users } from '../src/db/schema';
 import { Engine } from '../src/engine/engine';
-import { SlackError, testSlack } from '../src/gateway/slack/api';
+import { SlackError, testSlack } from '../src/channels/slack/api';
 import { testOutbox } from '../src/mailer';
 import { MockAdapter } from '../src/model';
 import { refreshSettings } from '../src/services/settings';

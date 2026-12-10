@@ -263,7 +263,8 @@ export const approvals = pgTable(
     comment: text('comment'),
     decidedBy: uuid('decided_by').references(() => users.id),
     decidedAt: ts('decided_at'),
-    channel: text('channel').$type<'email' | 'ui' | 'slack'>(),
+    /** How it was decided: in the web UI, by email, or the id of a chat channel such as "slack". */
+    channel: text('channel').$type<'email' | 'ui' | (string & {})>(),
     createdAt: createdAt(),
   },
   (t) => [index('approvals_job_idx').on(t.jobId)],
@@ -328,8 +329,8 @@ export const messages = pgTable(
   {
     id: id(),
     direction: text('direction').$type<'inbound' | 'outbound'>().notNull(),
-    /** How it arrived. A Slack message's id is "slack.<conversation>.<timestamp>", and it has no subject. */
-    channel: text('channel').$type<'email' | 'slack'>().notNull().default('email'),
+    /** How it arrived: "email", or the id of a chat channel such as "slack". A chat message's id is "<channel>.<conversation>.<message>", and it has no subject. */
+    channel: text('channel').$type<'email' | (string & {})>().notNull().default('email'),
     messageId: text('message_id').notNull().unique(),
     inReplyTo: text('in_reply_to'),
     from: text('from').notNull(),
@@ -344,7 +345,7 @@ export const messages = pgTable(
     /** Set for mail read from a shared mailbox: it came from outside and is data only. */
     mailboxId: uuid('mailbox_id'),
     jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'set null' }),
-    /** For a notice sent in Slack: the approval or question it asks about, so an answer in its thread is matched to it. An email carries this in its Message-ID. */
+    /** For a notice sent in a chat app: the approval or question it asks about, so an answer in its thread is matched to it. An email carries this in its Message-ID. */
     itemId: uuid('item_id'),
     /** What handling an inbound message led to (a gateway disposition), and why, shown to system admins. */
     outcome: text('outcome'),
