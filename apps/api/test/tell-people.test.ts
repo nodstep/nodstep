@@ -47,7 +47,7 @@ beforeEach(async () => {
         : call.method === 'chat.postMessage'
           ? { channel: String(call.body.channel).startsWith('U-') ? 'D' + String(call.body.channel) : String(call.body.channel) }
           : undefined;
-  await admin.call('PUT', '/api/slack-settings', { botToken: 'xoxb-1111-2222-abcDEF', signingSecret: SECRET });
+  await admin.call('PUT', '/api/channel-settings/slack', { botToken: 'xoxb-1111-2222-abcDEF', signingSecret: SECRET });
   // Mei (the requester) and Sam have linked Slack; Bo, the manager, has not.
   await linkSlack('mei@acme.test', 'U-MEI', 'Mei');
   await linkSlack('sam@acme.test', 'U-SAM', 'Sam');
@@ -183,7 +183,7 @@ describe('Tell people', () => {
   });
 
   it('tells everyone by email when Slack is not connected, in one email', async () => {
-    await admin.call('DELETE', '/api/slack-settings');
+    await admin.call('DELETE', '/api/channel-settings/slack');
     await refreshSettings();
     const id = await start([{ requester: true }, { user: 'sam@acme.test' }]);
     await goOn();

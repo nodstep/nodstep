@@ -61,7 +61,7 @@ function approvalLine(approval: NonNullable<StepDto['approval']>, dryRun: boolea
     if (dryRun) return 'Passed automatically (test run)';
     if (approval.decision === 'timed_out') return 'Nobody answered in time';
   }
-  const channel = approval.channel ? ' (' + (approval.channel === 'ui' ? 'web UI' : approval.channel === 'slack' ? 'Slack' : 'email') + ')' : '';
+  const channel = approval.via ? ' (' + approval.via + ')' : '';
   const comment = approval.comment ? ' — “' + approval.comment + '”' : '';
   const DECISIONS: Record<string, string> = {
     approved: 'Approved',

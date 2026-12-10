@@ -53,12 +53,12 @@ export async function setChatAccount(tx: DbOrTx, userId: string, channel: string
 }
 
 /** Remove a person's chat accounts: in one channel, or in all of them. Says whether there was any. */
-export async function removeChatAccounts(tx: DbOrTx, userId: string, channel?: string): Promise<boolean> {
+export async function removeChatAccounts(tx: DbOrTx, userId: string, channel?: string): Promise<string[]> {
   const removed = await tx
     .delete(chatAccounts)
     .where(and(eq(chatAccounts.userId, userId), channel ? eq(chatAccounts.channel, channel) : undefined))
-    .returning({ id: chatAccounts.id });
-  return removed.length > 0;
+    .returning({ channel: chatAccounts.channel });
+  return removed.map((r) => r.channel);
 }
 
 /** Remove every link in a chat channel, as when it is connected to another workspace. */

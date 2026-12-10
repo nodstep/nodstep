@@ -5,18 +5,34 @@
  * into memory as overrides of `config`, so the rest of the program reads a
  * setting the same way wherever it came from.
  */
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, like, or } from 'drizzle-orm';
 import { setSettingOverrides, type Settings } from '../config';
 import { db, type DbOrTx } from '../db/client';
 import { settings } from '../db/schema';
+import { decryptSecrets } from './secrets';
 import { tenantKey } from '../tenancy';
 
 // An older version also stored 'workflows' (whether a second admin approves each version). That row is no longer read.
 // So the limits of writing workflows are stored as 'creator'.
 // Which notifications people get is read where it is used, not through `config` (see notifications.ts).
-// A chat channel's settings are kept as "channel.<id>" (Slack's were "slack" until the chat channels came).
-export type Section = 'general' | 'model' | 'email' | 'files' | 'creator' | 'channel.slack' | 'updates' | 'notifications';
-export const SECTIONS: Section[] = ['general', 'model', 'email', 'files', 'creator', 'channel.slack', 'updates', 'notifications'];
+// A chat channel's settings are kept as "channel.<id>" (Slack's were "slack" until the chat channels came), and read through channelSettings().
+export type Section = 'general' | 'model' | 'email' | 'files' | 'creator' | 'updates' | 'notifications' | `channel.${string}`;
+export const SECTIONS: Section[] = ['general', 'model', 'email', 'files', 'creator', 'updates', 'notifications'];
+
+/**
+ * A chat channel's saved settings: the fields it does not keep secret, and
+ * those it does, encrypted together under "secret".
+ */
+export interface StoredChannelSettings {
+  secret: string;
+  [key: string]: string;
+}
+
+/** Each company's saved chat channel settings, secrets decrypted, by channel id. */
+const channelSaved = new Map<string, Map<string, Record<string, string>>>();
+
+/** The current company's saved settings for a chat channel, secrets decrypted, or null. */
+export const channelSettings = (id: string): Record<string, string> | null => channelSaved.get(tenantKey())?.get(id) ?? null;
 
 /** How each section's stored value becomes settings. Registered by the module that owns the section. */
 const builders = new Map<Section, (value: unknown) => Partial<Settings>>();
@@ -41,10 +57,19 @@ const loadedAt = new Map<string, number>();
 const loading = new Map<string, Promise<void>>();
 
 async function load(): Promise<void> {
-  const rows = await db.select().from(settings).where(inArray(settings.key, SECTIONS));
+  const rows = await db
+    .select()
+    .from(settings)
+    .where(or(inArray(settings.key, SECTIONS), like(settings.key, 'channel.%')));
   const overrides: Partial<Settings> = {};
+  const channels = new Map<string, Record<string, string>>();
   for (const row of rows) {
     try {
+      if (row.key.startsWith('channel.')) {
+        const { secret, ...plain } = row.value as StoredChannelSettings;
+        channels.set(row.key.slice('channel.'.length), { ...plain, ...decryptSecrets<Record<string, string>>(secret) });
+        continue;
+      }
       Object.assign(overrides, builders.get(row.key as Section)?.(row.value));
     } catch (err) {
       // For example the encryption key was changed. That section falls back to the environment.
@@ -52,6 +77,7 @@ async function load(): Promise<void> {
     }
   }
   setSettingOverrides(overrides);
+  channelSaved.set(tenantKey(), channels);
 }
 
 /**

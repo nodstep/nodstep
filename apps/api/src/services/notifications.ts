@@ -49,10 +49,10 @@ export async function channelsFor(userIds: string[], event: NotificationEvent): 
   return new Map(userIds.map((id) => [id, notificationChannels(company, mine.get(id), event)]));
 }
 
-/** Whether the company has connected a chat app, and whether this person has linked their account there. */
-async function chatStatus(userId: string): Promise<{ connected: boolean; linked: boolean }> {
+/** The chat app the company has connected, and whether this person has linked their account there. */
+async function chatStatus(userId: string): Promise<{ name: string; linked: boolean } | null> {
   const chat = activeChannel();
-  return { connected: Boolean(chat), linked: chat ? Boolean(await chatAccountOf(userId, chat.id)) : false };
+  return chat ? { name: chat.name, linked: Boolean(await chatAccountOf(userId, chat.id)) } : null;
 }
 
 /** A person's notifications, for their account page. */
@@ -63,8 +63,7 @@ export async function myNotifications(auth: AuthContext): Promise<MyNotification
     events: NOTIFICATION_EVENTS.filter((e) => admin || !ADMIN_ONLY_NOTIFICATIONS.includes(e)),
     company: await companyNotifications(),
     mine: row?.notifications ?? {},
-    // Named for Slack until the web UI is made general; it is whichever chat app the company connected.
-    slack: await chatStatus(auth.user.id),
+    chat: await chatStatus(auth.user.id),
   };
 }
 

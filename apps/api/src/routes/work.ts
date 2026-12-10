@@ -45,6 +45,10 @@ import {
 } from '../services/jobs';
 import { saveWorkflow, workflowAccess, realJobCount } from '../services/workflows';
 import { BUILTIN_ACTION_GUIDE } from '../actions/builtin';
+import { channelName } from '../channels/registry';
+
+/** Where an approval was decided, in words. */
+const decidedVia = (channel: string): string => (channel === 'ui' ? 'web UI' : channel === 'email' ? 'email' : channelName(channel));
 
 const IdParam = z.object({ id: z.string().uuid() });
 /** GET /api/jobs: test runs only when asked for, and optionally only the jobs in one status. */
@@ -430,7 +434,7 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
               decision: approval.decision,
               decidedBy: nameOf(approval.decidedBy),
               decidedAt: iso(approval.decidedAt),
-              channel: approval.channel,
+              via: approval.channel ? decidedVia(approval.channel) : null,
               comment: approval.comment,
             }
           : null,

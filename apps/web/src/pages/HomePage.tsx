@@ -11,8 +11,8 @@ import {
   type NotificationEvent,
   type PersonalNotifications,
   type MyConnectorDto,
-  type MySlackDto,
-  type SlackLinkOwnerDto,
+  type ChatLinkOwnerDto,
+  type MyChatDto,
   type WorkflowSummaryDto,
 } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
@@ -34,7 +34,7 @@ export function HomePage({ me }: { me: MeDto }) {
         {' '}Manager: {me.managerName ?? 'none'}.
       </p>
       <EmailSection me={me} />
-      <SlackLinkSection />
+      <ChatLinkSection />
       <NotificationsSection />
       <SystemSignInsSection />
       <PasswordSection hasPassword={me.hasPassword} />
@@ -152,11 +152,11 @@ function SystemSignInsSection() {
   );
 }
 
-/** The single-use token in a link from the Slack bot: /account#slack=<token>. */
-const slackTokenInAddress = (): string => new URLSearchParams(window.location.hash.slice(1)).get('slack') ?? '';
+/** The single-use token in a link from the bot in a chat app: /account#<channel id>=<token>, such as #slack=… */
+const chatTokenInAddress = (channel: string): string => new URLSearchParams(window.location.hash.slice(1)).get(channel) ?? '';
 
 /**
- * Which notifications you get, by email and in Slack. Each starts as a system
+ * Which notifications you get, by email and in the company's chat app. Each starts as a system
  * admin set it for everyone; what you choose here wins, and "Default" follows
  * the company's choice, also when it changes later.
  */
@@ -176,8 +176,10 @@ function NotificationsSection() {
   }, []);
   if (!data) return error ? <p className="error">{error}</p> : null;
 
-  // Slack is offered only once Nodstep is connected to it.
-  const channels: NotificationChannel[] = data.slack.connected ? ['email', 'chat'] : ['email'];
+  // The chat app is offered only once Nodstep is connected to one.
+  const chat = data.chat;
+  const channels: NotificationChannel[] = chat ? ['email', 'chat'] : ['email'];
+  const label = (channel: NotificationChannel): string => (channel === 'email' ? 'Email' : (chat?.name ?? 'Chat'));
   const choose = (event: NotificationEvent, channel: NotificationChannel, value: string) => {
     setNote('');
     setMine((m) => {
@@ -205,7 +207,7 @@ function NotificationsSection() {
   const own = data.events.some((e) => Object.keys(mine[e] ?? {}).length > 0);
   const nowhere = data.events.filter((e) => {
     const where = notificationChannels(data.company, mine, e);
-    return !where.email && !(where.chat && data.slack.connected && data.slack.linked);
+    return !where.email && !(where.chat && chat?.linked);
   });
 
   return (
@@ -213,10 +215,10 @@ function NotificationsSection() {
       <h2>Notifications</h2>
       <p className="muted small">
         What Nodstep tells you of on its own. "Default" is what a system admin set for everyone, and follows it if they change it.{' '}
-        {data.slack.connected
-          ? data.slack.linked
-            ? 'Where both are on, you are told in Slack; where only one is, only that one is used.'
-            : 'You have not linked Slack, so you are told by email only.'
+        {chat
+          ? chat.linked
+            ? 'Where both are on, you are told in ' + chat.name + '; where only one is, only that one is used.'
+            : 'You have not linked ' + chat.name + ', so you are told by email only.'
           : ''}
       </p>
       <table>
@@ -224,7 +226,7 @@ function NotificationsSection() {
           <tr>
             <th>Notification</th>
             {channels.map((c) => (
-              <th key={c}>{c === 'email' ? 'Email' : 'Slack'}</th>
+              <th key={c}>{label(c)}</th>
             ))}
           </tr>
         </thead>
@@ -240,7 +242,7 @@ function NotificationsSection() {
                 return (
                   <td key={channel}>
                     <select
-                      aria-label={NOTIFICATION_TEXT[event].label + ', ' + (channel === 'email' ? 'email' : 'Slack')}
+                      aria-label={NOTIFICATION_TEXT[event].label + ', ' + label(channel)}
                       value={chosen === undefined ? '' : chosen ? 'on' : 'off'}
                       onChange={(e) => choose(event, channel, e.target.value)}
                     >
@@ -278,28 +280,33 @@ function NotificationsSection() {
 }
 
 /**
- * Your Slack account, as Nodstep knows it. Arriving from the bot's link
- * shows whose Slack account it is and asks before linking it: the link alone
- * links nothing.
+ * Your account in the company's chat app, as Nodstep knows it. Arriving from
+ * the bot's link shows whose account it is and asks before linking it: the
+ * link alone links nothing.
  */
-function SlackLinkSection() {
-  const [mine, setMine] = useState<MySlackDto | null>(null);
-  const [token, setToken] = useState(slackTokenInAddress);
-  const [owner, setOwner] = useState<SlackLinkOwnerDto | null>(null);
+function ChatLinkSection() {
+  const [mine, setMine] = useState<MyChatDto | null>(null);
+  const [token, setToken] = useState('');
+  const [owner, setOwner] = useState<ChatLinkOwnerDto | null>(null);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<MySlackDto>('GET', '/api/me/slack')
-      .then(setMine)
+    api<MyChatDto>('GET', '/api/me/chat')
+      .then((got) => {
+        setMine(got);
+        const given = got.channel ? chatTokenInAddress(got.channel.id) : '';
+        if (!given) return;
+        // Out of the address bar, so it is not left in the browser's history or copied along with the address.
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        setToken(given);
+      })
       .catch(() => undefined);
   }, []);
   useEffect(() => {
     if (!token) return;
-    // Out of the address bar, so it is not left in the browser's history or copied along with the address.
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    api<SlackLinkOwnerDto>('POST', '/api/me/slack/link/check', { token })
+    api<ChatLinkOwnerDto>('POST', '/api/me/chat/link/check', { token })
       .then(setOwner)
       .catch((err) => {
         setError(errorMessage(err));
@@ -307,30 +314,34 @@ function SlackLinkSection() {
       });
   }, [token]);
 
-  if (!mine || (!mine.available && !mine.linkedAs && !token && !error)) return null;
-  const workspace = mine.teamName ? ' (' + mine.teamName + ')' : '';
+  if (!mine?.channel) return null;
+  const name = mine.channel.name;
+  const workspace = mine.workspace ? ' (' + mine.workspace + ')' : '';
 
   return (
     <section className={'panel' + (owner ? ' highlight' : '')}>
-      <h2>Slack</h2>
+      <h2>{name}</h2>
       {owner ? (
         <>
           <p>
-            Link the Slack account <strong>{owner.slackName}</strong>
-            {owner.teamName ? ' in ' + owner.teamName : ''} to your Nodstep account?
+            Link the {name} account <strong>{owner.name}</strong>
+            {owner.workspace ? ' in ' + owner.workspace : ''} to your Nodstep account?
           </p>
           <p className="muted small">
-            Messages from that Slack account will then count as yours: it can start jobs and answer approvals as you. Go on only if you asked
-            the Nodstep bot for this link yourself, just now.{mine.linkedAs ? ' It replaces the Slack account linked now, ' + mine.linkedAs + '.' : ''}
+            Messages from that {name} account will then count as yours: it can start jobs and answer approvals as you. Go on only if you asked
+            the Nodstep bot for this link yourself, just now.{mine.linkedAs ? ' It replaces the ' + name + ' account linked now, ' + mine.linkedAs + '.' : ''}
           </p>
         </>
       ) : mine.linkedAs ? (
         <p>
-          Linked to the Slack account <strong>{mine.linkedAs}</strong>
+          Linked to the {name} account <strong>{mine.linkedAs}</strong>
           {workspace}. Send the Nodstep bot a direct message there.
         </p>
       ) : (
-        <p>Not linked. To link your Slack account, send the Nodstep bot a direct message in Slack{workspace}. It answers with a link to open here.</p>
+        <p>
+          Not linked. To link your {name} account, send the Nodstep bot a direct message in {name}
+          {workspace}. It answers with a link to open here.
+        </p>
       )}
       {error && <p className="error">{error}</p>}
       {note && <p className="callout note">{note}</p>}
@@ -344,8 +355,8 @@ function SlackLinkSection() {
                 setBusy(true);
                 setError('');
                 try {
-                  setMine(await api<MySlackDto>('POST', '/api/me/slack/link', { token }));
-                  setNote('Linked. The bot says so in Slack too.');
+                  setMine(await api<MyChatDto>('POST', '/api/me/chat/link', { token }));
+                  setNote('Linked. The bot says so in ' + name + ' too.');
                 } catch (err) {
                   setError(errorMessage(err));
                 } finally {
@@ -355,7 +366,7 @@ function SlackLinkSection() {
                 }
               }}
             >
-              {busy ? 'Linking…' : 'Link this Slack account'}
+              {busy ? 'Linking…' : 'Link this ' + name + ' account'}
             </button>
             <button
               disabled={busy}
@@ -372,18 +383,18 @@ function SlackLinkSection() {
           <button
             disabled={busy}
             onClick={async () => {
-              if (!(await askConfirm('Unlink your Slack account? Nodstep stops acting on messages from it until you link it again.', { confirmLabel: 'Unlink' }))) return;
+              if (!(await askConfirm('Unlink your ' + name + ' account? Nodstep stops acting on messages from it until you link it again.', { confirmLabel: 'Unlink' }))) return;
               setError('');
               setNote('');
               try {
-                setMine(await api<MySlackDto>('DELETE', '/api/me/slack'));
+                setMine(await api<MyChatDto>('DELETE', '/api/me/chat'));
                 setNote('Unlinked.');
               } catch (err) {
                 setError(errorMessage(err));
               }
             }}
           >
-            Unlink Slack
+            Unlink {name}
           </button>
         )}
       </div>

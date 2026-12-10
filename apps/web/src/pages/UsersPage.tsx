@@ -134,11 +134,13 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
   };
 
   // For when email does not reach the person: a fresh link the admin passes on themselves.
-  const unlinkSlack = async (u: UserDto) => {
-    if (!(await askConfirm('Unlink the Slack account ' + u.slackName + ' from ' + u.name + '? Nodstep stops acting on messages from it until they link it again.', { confirmLabel: 'Unlink' }))) return;
+  const unlinkChat = async (u: UserDto) => {
+    if (!u.chatAccount) return;
+    const { channel, name } = u.chatAccount;
+    if (!(await askConfirm('Unlink the ' + channel + ' account ' + name + ' from ' + u.name + '? Nodstep stops acting on messages from it until they link it again.', { confirmLabel: 'Unlink' }))) return;
     setError('');
     try {
-      await api('DELETE', '/api/users/' + u.id + '/slack');
+      await api('DELETE', '/api/users/' + u.id + '/chat');
       await load();
     } catch (err) {
       setError(errorMessage(err));
@@ -389,7 +391,11 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
               <td>
                 <span className={`badge ${u.status}`}>{u.status === 'active' ? 'Active' : 'Disabled'}</span>
                 {!u.hasPassword && <div className="muted small">{u.invited ? 'Has not chosen a password yet' : 'Not invited yet'}</div>}
-                {u.slackName && <div className="muted small">Slack: {u.slackName}</div>}
+                {u.chatAccount && (
+                  <div className="muted small">
+                    {u.chatAccount.channel}: {u.chatAccount.name}
+                  </div>
+                )}
               </td>
               <td>
                 {u.connectors.length === 0 ? (
@@ -419,11 +425,11 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
                     </button>
                   </>
                 )}
-                {u.slackName && (
+                {u.chatAccount && (
                   <>
                     <br />
-                    <button className="link" onClick={() => void unlinkSlack(u)}>
-                      Unlink Slack
+                    <button className="link" onClick={() => void unlinkChat(u)}>
+                      Unlink {u.chatAccount.channel}
                     </button>
                   </>
                 )}

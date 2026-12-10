@@ -40,8 +40,23 @@ export interface ChannelContext {
 }
 
 export interface Channel {
-  /** The name of the connected workspace, for people to recognise it, or null. */
-  workspace(): string | null;
+  /**
+   * The connected workspace, or null: an id that changes when the settings
+   * point to another workspace (Nodstep then removes every person's link, as
+   * the people there are others), and a name for people to recognise it.
+   */
+  workspace(): { id: string; name: string } | null;
+
+  /** What a system admin sees and fills in on the settings page to connect it. */
+  setup(state: SetupState): ChannelSetup;
+
+  /**
+   * Check settings an admin typed, with the chat app, without saving them.
+   * Nodstep saves them only once this says they work, together with any
+   * `values` it returns (such as the workspace's id), and gives them all back
+   * through `ctx.settings()`. Fields left empty are passed as "". Never throws.
+   */
+  test(input: Record<string, string>): Promise<SetupTest>;
 
   /**
    * Inbound HTTP from the chat app, at /api/channels/<id>/hooks/<name>. Each
@@ -79,6 +94,48 @@ export interface Channel {
   /** Said to someone linking their account when `person` gives no address: how an admin can let Nodstep read it. */
   noEmailHelp?: string;
 }
+
+/** What the settings page knows when it asks a channel how it is set up. */
+export interface SetupState {
+  connected: boolean;
+  /** Whether services on the internet can reach this installation at its address. */
+  publicAddress: boolean;
+}
+
+/**
+ * How a channel is set up, all of it plain text: the page shows it as
+ * written, never as markup.
+ */
+export interface ChannelSetup {
+  /** What connecting it gives people, in a sentence or two. */
+  about: string;
+  /** What the admin fills in. A field's key may not be "secret". */
+  fields: SetupField[];
+  /** What to do in the chat app, in order. */
+  steps: { text: string; copy?: { label: string; value: string } }[];
+  /** Shown once connected, for instance the addresses the chat app delivers to. */
+  details?: { label: string; value: string }[];
+  /** Shown once connected, for instance a permission added since. */
+  notes?: string[];
+  /** The chat app delivers over the internet, so this installation needs a public https address. */
+  needsPublicAddress: boolean;
+}
+
+export interface SetupField {
+  /** Letters and digits, starting with a letter. */
+  key: string;
+  label: string;
+  /** Kept encrypted, never shown again, and left as it is when the admin leaves it empty. */
+  secret: boolean;
+  /** Needed to connect. */
+  required: boolean;
+  placeholder?: string;
+}
+
+export type SetupTest =
+  /** `detail` says what the settings connect to, such as 'the bot "Nodstep" in Example Co'. */
+  | { ok: true; workspace: { id: string; name: string }; detail: string; values?: Record<string, string> }
+  | { ok: false; error: string };
 
 /** An HTTP request from the chat app, with its body exactly as sent, for checking its signature. */
 export interface HookRequest {
