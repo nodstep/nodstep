@@ -87,7 +87,8 @@ export interface Channel {
    * A person's name and email address in the chat app. The address only if
    * the chat app guarantees that it belongs to the account: Nodstep links an
    * account only to the Nodstep user with that address. Never throws: falls
-   * back to the account's id as its name, and to no address.
+   * back to the account's id as its name, and to no address with the chat
+   * app's reason as `emailProblem`.
    */
   person(externalUserId: string): Promise<ChatPerson>;
 
@@ -217,6 +218,12 @@ export interface ChatPerson {
   name: string;
   /** Lower-case, or null when the chat app does not vouch for one. */
   email: string | null;
+  /**
+   * Why there is no address, when the chat app refused to describe the
+   * account: its reason, in words an admin can act on. Said to the person
+   * linking their account in place of `noEmailHelp`, and logged.
+   */
+  emailProblem?: string;
 }
 
 /** The text of a line, without formatting. */

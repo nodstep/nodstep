@@ -246,6 +246,20 @@ describe('linking a Slack account', () => {
     expect(linked.body.error).toMatch(/users:read\.email/);
   });
 
+  it('says why when Slack refuses to describe the account, instead of guessing', async () => {
+    await connect();
+    await dm('U-MEI', 'hello');
+    await work();
+    testSlack.respond = (call) => {
+      if (call.method === 'users.info') throw new SlackError('invalid_auth', 'Slack does not know this token. Copy the Bot User OAuth Token again.');
+      return undefined;
+    };
+    const check = await mei.post('/api/me/chat/link/check', { token: linkToken()! });
+    expect(check.status).toBe(409);
+    expect(check.body.error).toMatch(/Slack did not describe this account: Slack does not know this token.*\(invalid_auth\)/);
+    expect(check.body.error).not.toMatch(/users:read\.email/);
+  });
+
   it('links the Slack account to whoever opens the link signed in, once', async () => {
     await dm('U-MEI', 'hello');
     await work();

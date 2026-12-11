@@ -62,12 +62,13 @@ const usable = (chat: InstalledChannel, token: string) =>
 
 /** Refuse a chat account whose email address is not the signed-in person's own. */
 async function assertYours(chat: InstalledChannel, auth: AuthContext, externalUserId: string): Promise<void> {
-  const email = (await chat.channel.person(externalUserId)).email?.trim().toLowerCase();
+  const person = await chat.channel.person(externalUserId);
+  const email = person.email?.trim().toLowerCase();
   if (!email) {
-    throw new HttpError(
-      409,
-      'Nodstep cannot read the email address of this ' + chat.name + ' account, so it cannot check that the account is yours.' + (chat.channel.noEmailHelp ? ' ' + chat.channel.noEmailHelp : ''),
-    );
+    // In the server's log too, as a person linking may not pass on what they were told.
+    console.warn(chat.name + ' gave no email address for account ' + externalUserId + (person.emailProblem ? ': ' + person.emailProblem : '.'));
+    const help = person.emailProblem ?? chat.channel.noEmailHelp;
+    throw new HttpError(409, 'Nodstep cannot read the email address of this ' + chat.name + ' account, so it cannot check that the account is yours.' + (help ? ' ' + help : ''));
   }
   if (email !== auth.user.email.toLowerCase()) {
     throw new HttpError(
