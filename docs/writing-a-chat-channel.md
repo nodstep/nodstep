@@ -292,9 +292,15 @@ The name and email address of a chat account. It never throws: when the
 chat app cannot say, it answers the account's id as its name, and no
 address. See [The email address](#the-email-address).
 
+When the chat app refused to describe the account at all (a withdrawn
+token, a missing permission, the app unreachable), `person` also answers
+`emailProblem`: the chat app's own reason, in words an admin can act on.
+Nodstep says it to the person linking their account and writes it in the
+server's log.
+
 `noEmailHelp`, if given, is said to someone linking their account when
-`person` gives no address: for example, which permission the admin must
-give the app.
+`person` gives no address and no `emailProblem`: for example, which
+permission the admin must give the app.
 
 ## Rules every channel must keep
 

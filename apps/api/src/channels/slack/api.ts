@@ -164,7 +164,7 @@ export function typedText(text: string): string {
 }
 
 /** A person's name as Slack shows it, and the email address on their profile, lower-cased. */
-export async function usersInfo(token: string | undefined, userId: string): Promise<{ name: string; email: string | null }> {
+export async function usersInfo(token: string | undefined, userId: string): Promise<{ name: string; email: string | null; emailProblem?: string }> {
   try {
     const { user } = await slackCall<{ user: { real_name?: string; name?: string; profile?: { display_name?: string; email?: string } } }>(token, 'users.info', { user: userId });
     return {
@@ -172,7 +172,9 @@ export async function usersInfo(token: string | undefined, userId: string): Prom
       // None when Slack will not say: the app lacks the users:read.email permission, or the account has none, as for a bot.
       email: user?.profile?.email?.trim().toLowerCase() || null,
     };
-  } catch {
-    return { name: userId, email: null };
+  } catch (err) {
+    // Slack refused to describe the account at all: its reason, so an admin can fix it, not a guess.
+    const reason = err instanceof SlackError ? err.message + (REASONS[err.code] ? ' (' + err.code + ')' : '') : 'Slack could not be asked.';
+    return { name: userId, email: null, emailProblem: 'Slack did not describe this account: ' + reason };
   }
 }
