@@ -246,6 +246,14 @@ describe('linking a Slack account', () => {
     expect(linked.body.error).toMatch(/users:read\.email/);
   });
 
+  it('asks Slack about the account as a form, the only way users.info reads its arguments', async () => {
+    await dm('U-MEI', 'hello');
+    await work();
+    const asked = testSlack.calls.filter((c) => c.method === 'users.info');
+    expect(asked.length).toBeGreaterThan(0);
+    for (const call of asked) expect(call).toMatchObject({ form: true, body: { user: 'U-MEI' } });
+  });
+
   it('says why when Slack refuses to describe the account, instead of guessing', async () => {
     await connect();
     await dm('U-MEI', 'hello');

@@ -20,6 +20,8 @@ export interface SlackCall {
   method: string;
   token: string;
   body: Record<string, unknown>;
+  /** Sent as a form rather than JSON: Slack's methods that read take only forms. */
+  form?: boolean;
 }
 
 /**
@@ -43,12 +45,15 @@ export async function slackCall<T = Record<string, unknown>>(
   token: string | undefined,
   method: string,
   body: Record<string, unknown>,
-  /** Sent as a form, for the methods that do not take JSON, such as the file uploads. */
+  /**
+   * Sent as a form, for the methods that do not take JSON, such as the file
+   * uploads and users.info: given JSON, Slack ignores their arguments.
+   */
   asForm = false,
 ): Promise<T> {
   if (!token) throw new SlackError('not_set_up', 'Slack is not connected.');
   if (isTest) {
-    const call = { method, token, body };
+    const call: SlackCall = { method, token, body, ...(asForm ? { form: true } : {}) };
     testSlack.calls.push(call);
     return { ok: true, ts: '1700000000.' + String(testSlack.calls.length).padStart(6, '0'), ...testSlack.respond?.(call) } as T;
   }
@@ -166,7 +171,7 @@ export function typedText(text: string): string {
 /** A person's name as Slack shows it, and the email address on their profile, lower-cased. */
 export async function usersInfo(token: string | undefined, userId: string): Promise<{ name: string; email: string | null; emailProblem?: string }> {
   try {
-    const { user } = await slackCall<{ user: { real_name?: string; name?: string; profile?: { display_name?: string; email?: string } } }>(token, 'users.info', { user: userId });
+    const { user } = await slackCall<{ user: { real_name?: string; name?: string; profile?: { display_name?: string; email?: string } } }>(token, 'users.info', { user: userId }, true);
     return {
       name: user?.profile?.display_name || user?.real_name || user?.name || userId,
       // None when Slack will not say: the app lacks the users:read.email permission, or the account has none, as for a bot.
