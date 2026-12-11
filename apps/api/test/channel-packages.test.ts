@@ -57,6 +57,10 @@ variant('escapes', { entry: '../example-chat/channel.js' });
 variant('linked');
 symlinkSync(join(root, 'example-chat', 'channel.js'), join(root, 'linked', 'linked.js'));
 writeFileSync(join(root, 'linked', 'channel.json'), JSON.stringify({ id: 'linked', version: '1.0.0', nodstep: CURRENT_VERSION, entry: 'linked.js' }));
+// Its code may import a file of its own, so a link anywhere in it is refused, not only as its entry.
+variant('link-inside');
+mkdirSync(join(root, 'link-inside', 'lib'));
+symlinkSync(join(root, 'example-chat', 'channel.js'), join(root, 'link-inside', 'lib', 'helper.js'));
 mkdirSync(join(root, 'Upper'));
 writeFileSync(join(root, 'stray.js'), 'export default {}');
 
@@ -85,6 +89,7 @@ describe('loading chat channel packages', () => {
     expect(why('slack')).toMatch(/already installed/);
     expect(why('escapes')).toMatch(/entry must be a file name in the same folder/);
     expect(why('linked')).toMatch(/is not a file in the folder/);
+    expect(why('link-inside')).toMatch(/lib\/helper\.js is a link/);
     expect(why('Upper')).toMatch(/named by the channel id/);
     expect(why('stray.js')).toMatch(/Not a folder/);
     for (const id of ['throws', 'fails-to-start', 'no-send', 'misnamed', 'other-name', 'linked']) expect(channelById(id)).toBeNull();

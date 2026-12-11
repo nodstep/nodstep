@@ -56,9 +56,10 @@ is attached."* Nodstep then:
 4. Tells the employee the outcome.
 5. Records every step in the job's timeline.
 
-Requests can come from the web inbox, by email or through Slack. Workflows can
-also start on a schedule, when another system reports an event, or when mail
-arrives in a shared mailbox.
+Requests can come from the web inbox, by email or in a chat app (Slack is
+built in, and others can be added). Workflows can also start on a schedule,
+when another system reports an event, or when mail arrives in a shared
+mailbox.
 
 ## What you can do with it
 
@@ -139,7 +140,7 @@ Email can be connected later. To create a first workflow, open **Workflows**,
 choose **New workflow**, describe a process in your own words, review the
 draft, and use **Test run** with a fictional request.
 
-Running Nodstep on a server, connecting email and Slack, and every setting are
+Running Nodstep on a server, connecting email and a chat app, and every setting are
 described in the [technical guide](docs/technical-guide.md).
 
 ## Your data and AI providers
@@ -164,8 +165,10 @@ and rules someone in the organisation can explain.
 ## Documentation
 
 - [Technical guide](docs/technical-guide.md): architecture, installation,
-  configuration, email, Slack, connectors, the workflow format and the
-  security model.
+  configuration, email, chat channels, connectors, the workflow format and
+  the security model.
+- [Writing a chat channel](docs/writing-a-chat-channel.md): adding a chat
+  app other than Slack.
 - [Security policy](SECURITY.md): how to report a vulnerability.
 - [Contributing](CONTRIBUTING.md): how to propose changes.
 - [Changelog](CHANGELOG.md)
