@@ -70,8 +70,8 @@ const why = (folder: string) => result.problems.find((p) => p.folder === folder)
 describe('loading chat channel packages', () => {
   it('loads a package that is right, with the SHA-256 of its code', () => {
     const sha256 = createHash('sha256').update(readFileSync(join(FIXTURE, 'channel.js'))).digest('hex');
-    expect(result.loaded).toEqual([{ id: 'example-chat', version: '1.0.0', nodstep: '0.7.1', sha256 }]);
-    expect(channelById('example-chat')).toMatchObject({ name: 'Example Chat', version: '1.0.0', package: { nodstep: '0.7.1', sha256 } });
+    expect(result.loaded).toEqual([{ id: 'example-chat', version: '1.0.0', nodstep: '0.8.0', sha256 }]);
+    expect(channelById('example-chat')).toMatchObject({ name: 'Example Chat', version: '1.0.0', package: { nodstep: '0.8.0', sha256 } });
   });
 
   it('refuses one built for another Nodstep before running any of its code', () => {
@@ -227,7 +227,7 @@ const mailTo = (address: string) => testOutbox.filter((m) => [m.to].flat().inclu
 describe('a chat channel package', () => {
   it('is listed for admins with the SHA-256 of its code, beside what was not loaded', async () => {
     const listed = (await admin.get('/api/channels')).body as ChannelsDto;
-    expect(listed.channels.find((c) => c.id === 'example-chat')).toMatchObject({ connected: true, package: { nodstep: '0.7.1', sha256: expect.stringMatching(/^[0-9a-f]{64}$/) } });
+    expect(listed.channels.find((c) => c.id === 'example-chat')).toMatchObject({ connected: true, package: { nodstep: '0.8.0', sha256: expect.stringMatching(/^[0-9a-f]{64}$/) } });
     expect(listed.channels.find((c) => c.id === 'slack')).toMatchObject({ package: null });
     expect(listed.problems.map((p) => p.folder)).toEqual(expect.arrayContaining(['too-new', 'throws', 'escapes']));
     expect(activeChannel()?.id).toBe('example-chat');
