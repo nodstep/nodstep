@@ -5,6 +5,26 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## 0.8.1 (2026-12-11)
+
+### Fixes
+
+- **Slack accounts can be linked again.** Nodstep asked Slack about the
+  person writing to the bot in a form Slack ignores, so Slack answered that
+  the account did not exist. No Slack account could be linked, and the bot
+  named people by their Slack id instead of their name. Nothing needs to
+  change in the Slack app.
+- **Linking a chat account says why it failed.** When the chat app refuses
+  to describe an account, the account page now gives the chat app's own
+  reason, such as a withdrawn token, and the server's log records it.
+  Before, it always suggested adding the `users:read.email` permission.
+
+### For chat channel authors
+
+- `ChatPerson` has a new optional field, `emailProblem`: the chat app's
+  reason when it could not describe an account. Channels built for 0.8.0
+  keep working without it.
+
 ## 0.8.0 (2026-12-11)
 
 Version 0.7.1 was prepared but not published as a release, so a server on

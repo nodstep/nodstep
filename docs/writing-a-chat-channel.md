@@ -113,7 +113,7 @@ Nodstep release carries it as a file, `nodstep-channel-sdk-<version>.tgz`.
 Install it from the release of the Nodstep version you build for:
 
 ```sh
-npm install --save-dev https://github.com/nodstep/nodstep/releases/download/v0.8.0/nodstep-channel-sdk-0.8.0.tgz
+npm install --save-dev https://github.com/nodstep/nodstep/releases/download/v0.8.1/nodstep-channel-sdk-0.8.1.tgz
 ```
 
 It holds the interface's types and one helper, `lineText`. Bundle the
@@ -136,7 +136,7 @@ example-chat/
 ```
 
 ```json
-{ "id": "example-chat", "version": "1.2.0", "nodstep": "0.8.0", "entry": "channel.js" }
+{ "id": "example-chat", "version": "1.2.0", "nodstep": "0.8.1", "entry": "channel.js" }
 ```
 
 | Field | What it is |
