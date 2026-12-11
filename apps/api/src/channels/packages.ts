@@ -28,7 +28,7 @@ import { channelById, installChannel } from './registry';
  * to the new version by any release that changes the channel interface in a
  * way that breaks channels built for an older one; the changelog says so.
  */
-export const OLDEST_CHANNEL_VERSION = '0.7.1';
+export const OLDEST_CHANNEL_VERSION = '0.8.0';
 
 const ID = /^[a-z][a-z0-9-]{0,39}$/;
 const VERSION = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;

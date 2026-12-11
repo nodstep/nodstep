@@ -5,7 +5,12 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
-## 0.7.1 (2026-12-07)
+## 0.8.0 (2026-12-11)
+
+Version 0.7.1 was prepared but not published as a release, so a server on
+0.7.0 moves straight to this version, and the changes made for 0.7.1 are
+included below. Two of them stop the server from starting until `.env` is
+changed: see **Upgrading** before you upgrade.
 
 ### Security
 
@@ -60,6 +65,64 @@ are called out here.
 - **A short encryption key is warned about at start.** A
   `CONNECTOR_SECRET_KEY` under 32 characters could be guessed by someone
   holding a copy of the database.
+
+### New and changed
+
+- **Add a chat app other than Slack.** Each chat app is now a chat channel,
+  and Slack is the one built in. Another chat app can be added as a chat
+  channel package without changing Nodstep: a folder placed in the image's
+  `/app/channels` (set with `CHANNELS_DIR`), which Nodstep loads at start.
+  Nodstep loads a package only when none of its files belongs to the user
+  Nodstep runs as and none can be changed by that user or by everyone, and
+  it loads none at all when Nodstep runs as root. A package runs with the
+  server's own rights, so install only packages you trust. Settings → Chat
+  lists each package with its version and the fingerprint (SHA-256) of its
+  code, so you can check it is the one you meant to install. One chat app is
+  connected at a time.
+- **Write a chat channel.** The new guide `docs/writing-a-chat-channel.md`
+  describes the interface, the rules a package must follow, and how to add
+  one to an installation. Each release now carries the chat channel SDK as
+  `nodstep-channel-sdk-<version>.tgz`. A package names the Nodstep version it
+  was built for; this release loads packages built for 0.8.0.
+- **Slack's settings are under Settings → Chat.** The old address
+  `/settings/slack` leads there. A new Slack app is given the addresses
+  `/api/channels/slack/hooks/events` and
+  `/api/channels/slack/hooks/interactions`; apps set up before keep working
+  at `/api/slack/events` and `/api/slack/interactions`. People's linked
+  Slack accounts and deliveries not yet handled move to new database tables
+  on start. The `SLACK_*` variables still work.
+- **Rename a workflow.** A system admin can rename a workflow with the pencil
+  beside its name. Each rename is written to the audit log with the old and
+  new names.
+- **Rules are offered only for workflows in use.** The **Add a rule** form
+  lists only workflows whose current version is approved and not retired.
+- **A step's input and output are easier to read.** Nested values are set
+  under their labels instead of being squeezed into narrow columns, a step
+  with nested data uses the card's full width, and lists of simple records
+  are shown as tables.
+- **A job page stops checking for changes once the job has ended.**
+- **Dependencies are updated** to versions without known vulnerabilities.
+
+### Upgrading
+
+A server on 0.7.0 moves straight to this version. Database changes are
+applied on start.
+
+Before upgrading:
+
+- **Set `POSTGRES_PASSWORD` in `.env`.** Docker Compose does not start
+  without it. If your `.env` does not set it yet, your database still has
+  the password `nodstep`: see the first item under **Security**.
+- **Make `SETUP_CODE` at least 16 characters, or remove it** if setup is
+  finished. The server does not start with a shorter one.
+
+After upgrading:
+
+- **Slack needs nothing set again.** Its settings and linked accounts are
+  kept, and appear under Settings → Chat.
+- **Rolling back to 0.7.0** leaves everyone's Slack account unlinked, because
+  the links have moved to tables that 0.7.0 does not read. Take a database
+  backup before upgrading if you may need to roll back.
 
 ## 0.7.0 (2026-12-07)
 
