@@ -5,6 +5,23 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## 0.8.2 (2026-12-12)
+
+### Fixes
+
+- **A job started from a chat message no longer fails at once.** When the
+  first step of a workflow read the request's attachments, the job could
+  fail with "That message does not belong to this job." The worker could
+  run the step before the message was linked to the job, which happened only
+  after the bot had said in the chat that the job started. Email requests
+  had the same race, less often. The message now belongs to the job from
+  the moment the job exists.
+- **Every job an email to a shared mailbox starts can read its
+  attachments.** When one email matched several triggers, only the first
+  job could read the email's files. The others failed when a step read
+  them, and their pages neither listed nor downloaded them. A job can still
+  read no other email.
+
 ## 0.8.1 (2026-12-11)
 
 ### Fixes
