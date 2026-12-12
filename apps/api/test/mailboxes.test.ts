@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { mailFilter, readMailFilter, type AuditEntryDto, type InboxItemDto, type JobDto, type JobSummaryDto, type MailboxDto, type MailboxOptionDto, type TriggerDto } from '@nodstep/shared';
+import { jobAttachments } from '../src/actions/attachments';
 import { buildApp } from '../src/app';
 import { db, pool } from '../src/db/client';
 import { messages, sharedMailboxes } from '../src/db/schema';
@@ -176,6 +177,56 @@ describe('mail in a shared mailbox', () => {
     expect((await options()).usedBy.map((u) => u.workflowName)).toEqual(['Enquiry log']);
     const [again] = (await manager.get('/api/workflows/' + logId + '/triggers')).body as TriggerDto[];
     expect(again!.mailbox!.alsoStarts).toEqual([]);
+  });
+
+  it('lets each workflow one email starts read its attachments', async () => {
+    // Both workflows hand the email's files to the AI.
+    const reading = (name: string) => ({ ...ENQUIRY, name, definition: { ...ENQUIRY.definition, nodes: ENQUIRY.definition.nodes.map((n) => (n.id === 'draft' ? { ...n, includeAttachments: true } : n)) } });
+    workflowId = (await saveWorkflow(reading('Order reader'), null)).id;
+    const { row } = await setUp();
+    const logId = (await saveWorkflow(reading('Order log'), null)).id;
+    expect((await manager.post('/api/workflows/' + logId + '/triggers', { ...TRIGGER, mailboxId: row.id })).status).toBe(201);
+
+    const withFile = [
+      'From: Buyer <buyer@customer.test>',
+      'To: sales@acme.test',
+      'Subject: Order',
+      'Message-ID: <order-' + ++counter + '@customer.test>',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary=b',
+      '',
+      '--b',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Our order is attached.',
+      '--b',
+      'Content-Type: text/plain; name="order.txt"',
+      'Content-Disposition: attachment; filename="order.txt"',
+      '',
+      '500 units of SKU-88',
+      '--b--',
+      '',
+    ].join('\r\n');
+    const { jobIds } = await receiveSharedMail(row, withFile);
+    expect(jobIds).toHaveLength(2);
+    await engine.runUntilIdle();
+
+    // The email is the first job's, yet both were started by it.
+    expect((await stored())[0]!.jobId).toBe(jobIds[0]);
+    for (const id of jobIds) {
+      const detail = await job(id);
+      expect(detail).toMatchObject({ status: 'waiting', error: null });
+      expect(detail.files.map((f) => f.filename)).toEqual(['order.txt']);
+      const download = await manager.download('/api/jobs/' + id + '/files/' + detail.files[0]!.id);
+      expect(download.status).toBe(200);
+      expect(download.body.toString()).toBe('500 units of SKU-88');
+    }
+    expect(model.calls.filter((c) => JSON.stringify(c.messages).includes('500 units of SKU-88'))).toHaveLength(2);
+
+    // Neither may read another email, one that started other jobs.
+    await receiveSharedMail(row, raw({ id: '<other@customer.test>' }));
+    const other = (await stored()).find((m) => m.messageId === '<other@customer.test>')!;
+    for (const id of jobIds) await expect(jobAttachments(id, other.id)).rejects.toThrow('That message does not belong to this job.');
   });
 
   it('starts the fixed workflow as the trigger owner, with the email as data', async () => {

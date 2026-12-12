@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, or, sql } from 'drizzle-orm';
 import mammoth from 'mammoth';
 import readXlsxFile from 'read-excel-file/node';
 import { db } from '../db/client';
@@ -27,6 +27,17 @@ const isSpreadsheet = (f: File) => f.contentType === XLSX || /\.xlsx$/i.test(f.f
 const OLD_WORD = ' is an old Word document (.doc), which cannot be read. Ask for it as .docx or PDF.';
 
 /**
+ * Whether a message is one a job may read: one that belongs to the job, or
+ * the one that started it. An email to a shared mailbox that starts several
+ * jobs belongs to the first, yet each of them was started by it. Which
+ * message started a job is written when the job starts, and nothing changes
+ * it after.
+ */
+export function messageOfJob(jobId: string) {
+  return or(eq(messages.jobId, jobId), eq(messages.id, sql`(select (${jobs.context}->'trigger'->>'messageId')::uuid from ${jobs} where ${jobs.id} = ${jobId})`));
+}
+
+/**
  * Attachments of a message that belongs to the job. Default: what came with
  * the request, the email that started it or the files attached in the web UI.
  */
@@ -34,9 +45,9 @@ export async function jobAttachments(jobId: string, messageId?: string): Promise
   const [job] = await db.select().from(jobs).where(eq(jobs.id, jobId));
   const id = messageId ?? ((job?.context as JobContext | undefined)?.trigger as { messageId?: string } | null)?.messageId;
   if (!id) return filesOfJob(jobId);
-  const [message] = await db.select().from(messages).where(eq(messages.id, id));
+  const [message] = await db.select({ id: messages.id }).from(messages).where(and(eq(messages.id, id), messageOfJob(jobId)));
   // A job may only read mail that is its own.
-  if (!message || message.jobId !== jobId) throw new StepError('That message does not belong to this job.');
+  if (!message) throw new StepError('That message does not belong to this job.');
   return db.select().from(messageAttachments).where(eq(messageAttachments.messageId, id)).orderBy(asc(messageAttachments.createdAt));
 }
 
