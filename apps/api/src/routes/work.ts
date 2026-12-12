@@ -44,6 +44,7 @@ import {
   startJob,
 } from '../services/jobs';
 import { saveWorkflow, workflowAccess, realJobCount } from '../services/workflows';
+import { messageOfJob } from '../actions/attachments';
 import { BUILTIN_ACTION_GUIDE } from '../actions/builtin';
 import { channelName } from '../channels/registry';
 
@@ -120,7 +121,7 @@ async function jobFiles(jobId: string): Promise<JobFileDto[]> {
     })
     .from(messageAttachments)
     .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
-    .where(eq(messages.jobId, jobId))
+    .where(messageOfJob(jobId))
     .orderBy(asc(messageAttachments.createdAt));
   const fromSystems = await db
     .select({
@@ -480,7 +481,7 @@ export async function workRoutes(app: FastifyInstance): Promise<void> {
           .select({ file: messageAttachments })
           .from(messageAttachments)
           .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
-          .where(and(eq(messageAttachments.id, fileId), eq(messages.jobId, id)));
+          .where(and(eq(messageAttachments.id, fileId), messageOfJob(id)));
     const file = uploaded ?? fromSystem ?? mailed?.file;
     if (!file) throw new HttpError(404, 'This job has no such file.');
     if (fromSystem?.contentRemovedAt) throw new HttpError(410, 'The contents of this file were removed after the number of days set under Settings.');
