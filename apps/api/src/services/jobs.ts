@@ -9,7 +9,7 @@ import { BLOCKED_BY_RULE, fieldName, idListAllows, WorkflowDefinitionSchema, typ
 import { audit } from '../audit';
 import type { AuthContext } from '../auth/session';
 import { db, type Tx } from '../db/client';
-import { approvals, escalations, jobs, proposedActions, stepRuns, workflowVersions, workflows } from '../db/schema';
+import { approvals, escalations, jobs, messages, proposedActions, stepRuns, workflowVersions, workflows } from '../db/schema';
 import type { ApprovalStepInput } from '../engine/runners/approval';
 import type { JobContext, JobRow } from '../engine/types';
 import { HttpError } from '../errors';
@@ -44,7 +44,7 @@ export interface TriggerInput {
   /** Quoted or forwarded content, from an email or pasted below a request in the web UI. Data, never instructions. */
   quoted?: string;
   attachments?: { filename: string; contentType: string; size: number }[];
-  /** Email only: the id of the stored message. */
+  /** Email or chat: the id of the stored message that made the request. The job owns it from the start. */
   messageId?: string;
   /** Web only: files attached to the request, stored with the job when it starts. */
   files?: UploadedFile[];
@@ -94,6 +94,10 @@ export async function startJob(auth: AuthContext, workflowId: string, trigger: T
       nodes: {},
     };
     const [saved] = await tx.update(jobs).set({ context }).where(eq(jobs.id, job!.id)).returning();
+    // The message that started the job is its own from the moment the job exists: a step may read
+    // its attachments as soon as the worker picks the job up, before whoever started it has answered.
+    // A message another job already owns stays that job's.
+    if (trigger.messageId) await tx.update(messages).set({ jobId: job!.id }).where(and(eq(messages.id, trigger.messageId), isNull(messages.jobId)));
     await audit(tx, { actor: auth.user, action: 'job.started', object: `job:${job!.id}`, detail: { number: job!.number, workflow: workflow.name } });
     return saved!;
   });
