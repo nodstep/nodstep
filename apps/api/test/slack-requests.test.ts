@@ -5,13 +5,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AuditEntryDto, JobDto, ReceivedEmailDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
 import { db, pool } from '../src/db/client';
-import { chatEvents, jobs, messages, triggers } from '../src/db/schema';
+import { chatEvents, jobs, messages, triggers, users, workflows } from '../src/db/schema';
 import { Engine } from '../src/engine/engine';
 import { testSlack, typedText } from '../src/channels/slack/api';
 import { CHAT_MESSAGES_PER_HOUR as SLACK_MESSAGES_PER_HOUR, ChatGateway as SlackGateway, processChatEvents as processSlackEvents } from '../src/gateway/chat/inbound';
 import { slackSignature } from '../src/channels/slack/verify';
 import { testOutbox } from '../src/mailer';
 import { MockAdapter, useModel, type CompleteRequest } from '../src/model';
+import { authForUser } from '../src/auth/session';
+import { startJob } from '../src/services/jobs';
 import { refreshSettings } from '../src/services/settings';
 import { saveWorkflow } from '../src/services/workflows';
 import { Client, company, linkSlack, resetDb } from './helpers';
@@ -269,5 +271,32 @@ describe('a reply in the thread of a job', () => {
     await dm('One more thing.', { thread: ts });
     expect(await outcome()).toBe('recorded');
     expect(lastPost().text).toMatch(/not waiting for anything from you/);
+  });
+});
+
+describe('the message that starts a job', () => {
+  /** A request as the gateway stores it, before it has started anything. */
+  const stored = async (ts: string, jobId: string | null = null) =>
+    (await db.insert(messages).values({ direction: 'inbound', channel: 'slack', messageId: 'slack.DU-MEI.' + ts, from: 'mei@acme.test', authorText: 'Two label printers please.', jobId }).returning())[0]!;
+  const startAsMei = async (messageId: string) => {
+    const [user] = await db.select().from(users).where(eq(users.email, 'mei@acme.test'));
+    const [workflow] = await db.select().from(workflows).where(eq(workflows.name, 'Purchase request'));
+    return startJob((await authForUser(user!.id))!, workflow!.id, { source: 'slack', text: 'Two label printers please.', messageId });
+  };
+  const ownerOf = async (id: string) => (await db.select().from(messages).where(eq(messages.id, id)))[0]!.jobId;
+
+  // The worker may run the first step before the requester has been told the job started.
+  // A step that reads the request's attachments must find the message already the job's.
+  it('is the job\'s as soon as the job exists', async () => {
+    const message = await stored(tsOf(1));
+    const started = await startAsMei(message.id);
+    expect(await ownerOf(message.id)).toBe(started.id);
+  });
+
+  it('stays with the job that already has it', async () => {
+    const first = await startAsMei((await stored(tsOf(2))).id);
+    const message = await stored(tsOf(3), first.id);
+    await startAsMei(message.id);
+    expect(await ownerOf(message.id)).toBe(first.id);
   });
 });
