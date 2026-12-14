@@ -19,7 +19,7 @@ whatever the company's rules say they must. Every step is visible and recorded.
 
 **Open source · Self-hosted · Apache 2.0**
 
-https://github.com/user-attachments/assets/837c9b28-f10d-4045-9b59-156ac4229b47
+https://github.com/user-attachments/assets/f8e4748f-c7c0-4ea9-a90e-d73a5bd51896
 
 > **Early release.** Nodstep is under active development. Begin with sample
 > data and test workflows before connecting live business systems.
