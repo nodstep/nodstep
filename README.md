@@ -23,8 +23,6 @@ whatever the company's rules say they must. Every step is visible and recorded.
   <img src="docs/images/nodstep-demo.gif" alt="An employee asks for something in plain words in the Nodstep inbox, and the AI starts the workflow that fits." width="1024">
 </a>
 
-▶ [Watch the full video with sound](https://github.com/user-attachments/assets/f8e4748f-c7c0-4ea9-a90e-d73a5bd51896)
-
 > **Early release.** Nodstep is under active development. Begin with sample
 > data and test workflows before connecting live business systems.
 
