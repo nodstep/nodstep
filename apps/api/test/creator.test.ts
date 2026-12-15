@@ -240,6 +240,33 @@ describe('a step approved by one named person', () => {
   });
 });
 
+describe('an approval with a time limit', () => {
+  const tell = { id: 'closed', type: 'action', name: 'Tell the requester nobody answered', action: 'notify_internal', params: { to: '{{requester.email}}', subject: 'Closed', body: 'Nobody answered within 2 days, so the request was closed.' } };
+  const timed = (afterTimeout: object) => ({
+    ...PLAN,
+    nodes: [...PLAN.nodes.slice(0, 3), { ...NODES.confirm, remindAfter: { days: 1 }, timeoutAfter: { days: 2 } }, NODES.send, afterTimeout],
+    edges: [...PLAN.edges, { from: 'confirm', to: (afterTimeout as { id: string }).id, when: 'timeout' }],
+  });
+
+  it('tells the creator about reminders, time limits and hand-over, and keeps a timeout branch that only tells people', async () => {
+    const answers = new MockAdapter(() => drafted(timed(tell)));
+    const draft = await draftWorkflow(answers, { brief: 'Remind me after a day. If nobody confirms within 2 days, tell the requester and close it.' });
+    const confirm = draft.definition.nodes.find((n) => n.id === 'confirm');
+    expect(confirm).toMatchObject({ remindAfter: { days: 1 }, timeoutAfter: { days: 2 } });
+    expect(draft.definition.edges).toContainEqual({ from: 'confirm', to: 'closed', when: 'timeout' });
+    const system = answers.calls[0]!.system!;
+    for (const field of ['"remindAfter"', '"timeoutAfter"', '"escalateTo"', '{ "workingDays": n }']) expect(system).toContain(field);
+    expect(system).toContain('"approved" or "rejected" (a rejection with no edge ends the job), and "timeout" when it has "timeoutAfter"');
+  });
+
+  it('refuses a timeout branch that sends what nobody approved', async () => {
+    const send = { ...NODES.send, id: 'send_anyway', params: { to: '{{nodes.draft.output.to}}', subject: '{{nodes.draft.output.subject}}', body: '{{nodes.draft.output.body}}' } };
+    const answers = new MockAdapter(() => drafted(timed(send)));
+    await expect(draftWorkflow(answers, { brief: 'If nobody confirms within 2 days, send it anyway.' })).rejects.toThrow(/still did not pass the checks/);
+    expect(answers.calls[1]!.messages[0]!.content).toContain('send_anyway');
+  });
+});
+
 describe('change requests, diffs and test runs', () => {
   const reference = () => saveWorkflow(file('reply-drafting.json'), null);
 

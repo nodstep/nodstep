@@ -68,12 +68,17 @@ Every node has "id" (lower-case letters, digits, underscores), "name" (short, fo
   With "mode": "provide_input", give "inputSchema" (a JSON Schema object with flat properties) instead of "editable".
   After an approval with "editable", later steps read the approved value at {{nodes.<approval id>.output.value.<field>}}.
   After an approval in approve mode, later steps read who decided at {{nodes.<approval id>.output.decidedBy.name}} and their comment at {{nodes.<approval id>.output.comment}}. A message telling the requester the decision names who decided and ends with a line "Comment: {{nodes.<approval id>.output.comment}}" (it is left out when there is none).
+  Timers, only when the request asks for them. A duration is { "minutes": n }, { "hours": n }, { "days": n } or { "workingDays": n } (working days skip weekends); use working days when the request says working or business days.
+  "remindAfter": a duration after which the people asked get a reminder ("remind the manager after 1 day").
+  "timeoutAfter": a duration after which the step stops waiting. Give the approval a "timeout" edge to the step that runs then ("if nobody approves within 2 days, tell the requester and close the request"); the job ends once that branch is done. That branch is not approved, so it may hold no write action that needs this approval: tell people what happened instead.
+  "escalateTo": with "timeoutAfter" and no "timeout" edge, the step is handed to this approver instead ("if the manager has not answered in 3 working days, ask Finance"), in the same form as "approver".
 - "condition": code chooses a branch from a JSONLogic "expression" over the job context, for example { "!=": [{ "var": "nodes.read.output.amount" }, null] }.
 - "wait": pause for { "duration": { "days": 1 } } or until { "event": "reply", "timeoutAfter": { "days": 14 } }.
 
 Edges are { "from": "<id>", "to": "<id>" }, with an optional "when":
 - after a condition: "true" or "false";
-- after an approval in approve mode: "approved" or "rejected" (a rejection with no edge ends the job);
+- after an approval in approve mode: "approved" or "rejected" (a rejection with no edge ends the job), and "timeout" when it has "timeoutAfter";
+- after an approval in provide_input mode: no "when" for the answer, and "timeout" when it has "timeoutAfter";
 - after a wait for an event: "event" or "timeout".
 An edge from an ai or action node has no "when". The graph must have no cycles: an edge never leads back to an earlier node. The only repetition is "forEach" on an action node.
 Normally a node has one edge for each outcome, and steps run one after another. Only when the request needs things done at the same time (for example two people approving independently), give a node several edges for the same outcome: the job then continues on all of them in parallel. A node that several parallel branches lead to starts once all of them have finished. A rejection on any branch ends the whole job.
