@@ -19,7 +19,11 @@ whatever the company's rules say they must. Every step is visible and recorded.
 
 **Open source · Self-hosted · Apache 2.0**
 
-https://github.com/user-attachments/assets/f8e4748f-c7c0-4ea9-a90e-d73a5bd51896
+<a href="https://github.com/user-attachments/assets/f8e4748f-c7c0-4ea9-a90e-d73a5bd51896">
+  <img src="docs/images/nodstep-demo.gif" alt="An employee asks for something in plain words in the Nodstep inbox, and the AI starts the workflow that fits." width="1024">
+</a>
+
+▶ [Watch the full video with sound](https://github.com/user-attachments/assets/f8e4748f-c7c0-4ea9-a90e-d73a5bd51896)
 
 > **Early release.** Nodstep is under active development. Begin with sample
 > data and test workflows before connecting live business systems.
@@ -71,6 +75,8 @@ mailbox.
 | **Connect existing systems** | Add actions from MCP servers and REST APIs, such as looking up an order or updating a spreadsheet. Each action is classified as reading or changing data. |
 | **Change a process safely** | Every change is a new version, tested before it replaces the one in use. |
 | **Review what happened** | Job timelines, received email and an append-only audit log show who did what. |
+
+![A system admin adds a connector on the Connectors page, linking Nodstep to a system the company already uses, such as its ERP.](docs/images/nodstep-connectors.gif)
 
 ## Rules
 
