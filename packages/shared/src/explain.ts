@@ -76,6 +76,17 @@ export function actsAsYouText(step: ActsAsYouDto): string {
   return 'If you approve, the step "' + step.step + '" will act in ' + step.system + ' as you, with your own key.';
 }
 
+/**
+ * How the AI read a request, as a sentence of its own: "The AI read your request as: a purchase
+ * request for two label printers." The AI writes its reading as one short sentence, with or without
+ * a capital and a closing full stop, so it is never set inside another sentence. Empty when the AI
+ * gave no reading. `who` is "The AI", or "I" where the AI speaks for itself, as in a chat.
+ */
+export function readingSentence(who: string, interpretation: string | null | undefined): string {
+  const reading = (interpretation ?? '').trim().replace(/[.\s]+$/, '');
+  return reading ? who + ' read your request as: ' + reading + '.' : '';
+}
+
 /** A path into the job's data, for example "nodes.read.output.amount", in words. */
 export function pathLabel(path: string, names: ExplainNames): string {
   const parts = path.split('.');

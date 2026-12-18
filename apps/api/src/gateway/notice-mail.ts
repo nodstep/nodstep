@@ -3,7 +3,7 @@
  * request for information, or a question from the AI. A reply to one of
  * these is how a person decides or answers by email.
  */
-import { actsAsYouLines, fieldName, nextActionLines, plainText } from '@nodstep/shared';
+import { actsAsYouLines, fieldName, nextActionLines, plainText, readingSentence } from '@nodstep/shared';
 import type { Notice, Person } from '../engine/actors';
 import type { ApprovalStepInput } from '../engine/runners/approval';
 import type { JobRow } from '../engine/types';
@@ -47,7 +47,7 @@ export function startedEmail(job: { id: string; number: number }, workflowName: 
   return {
     subject: 'Started: ' + workflowName,
     lines: [
-      'The AI read this as ' + (interpretation || 'a request for the ' + workflowName + ' workflow') + ' and started the ' + workflowName + ' workflow.',
+      ['The AI started the ' + workflowName + ' workflow.', readingSentence('It', interpretation)].filter(Boolean).join(' '),
       '',
       'Your job number is JOB-' + job.number + '. If the AI read it wrongly, open the job, cancel it, and send your request again with a little more detail.',
       'Follow it here: ' + appUrl('/jobs/' + job.id),

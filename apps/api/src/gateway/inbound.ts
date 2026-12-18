@@ -7,6 +7,7 @@
  * request. Only verified internal senders can instruct the AI.
  */
 import { and, count, desc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { readingSentence } from '@nodstep/shared';
 import { audit } from '../audit';
 import { authForUser, type AuthContext } from '../auth/session';
 import { hashToken, newToken } from '../auth/tokens';
@@ -519,14 +520,15 @@ export class Gateway {
       }
 
       case 'no_workflow': {
-        const understood = 'The AI understood your request' + (result.allocation.interpretation ? ' as ' + result.allocation.interpretation : '');
+        const reading = readingSentence('The AI', result.allocation.interpretation);
+        const said = (what: string) => [what, reading].filter(Boolean).join(' ');
         // Someone limited to some workflows may be asking for one they may not start: say so, without naming it.
         const anyWorkflow = auth.permissions.workflows.start === '*';
         await reply(
           anyWorkflow ? 'No workflow for this yet' : 'Nothing was started',
           anyWorkflow
-            ? [understood + ', but there is no workflow for it yet, so nothing was started.', '', 'A business manager can add one.']
-            : [understood + ', but none of the workflows you may start handles it, so nothing was started.', '', 'If you should be able to, ask a system admin.'],
+            ? [said('There is no workflow for this yet, so nothing was started.'), '', 'A business manager can add one.']
+            : [said('None of the workflows you may start handles this, so nothing was started.'), '', 'If you should be able to, ask a system admin.'],
         );
         return { disposition: 'no_workflow' };
       }

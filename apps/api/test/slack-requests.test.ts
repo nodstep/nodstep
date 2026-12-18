@@ -176,7 +176,8 @@ describe('a request by direct message', () => {
     const ts = await dm('Please book a courier to Kwun Tong.');
     expect(await outcome()).toBe('no_workflow');
     expect(lastPost()).toMatchObject({ thread_ts: ts });
-    expect(lastPost().text).toContain('there is no workflow for it yet, so nothing was started. A business manager can add one.');
+    expect(lastPost().text).toContain('There is no workflow for this yet, so nothing was started.');
+    expect(lastPost().text).toContain('A business manager can add one.');
     expect(lastPost().blocks).toBeUndefined();
     expect(model.calls.filter((c) => c.system?.startsWith('You are the workflow creator'))).toHaveLength(0);
     expect(await allJobs()).toHaveLength(0);
