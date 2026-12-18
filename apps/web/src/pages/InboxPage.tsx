@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { actsAsYouText, type AskResultDto, type InboxItemDto } from '@nodstep/shared';
+import { actsAsYouText, readingSentence, type AskResultDto, type InboxItemDto } from '@nodstep/shared';
 import { api, errorMessage, formatDate } from '../api';
 import { askConfirm } from '../confirm';
 import { encodeFiles, FilePicker, Fields, fileSize, filesFit, NoAiNote, useAiConnected, usePolling, Value } from '../components';
-
-/** The AI's words without a closing full stop, so a sentence around them does not get two. */
-const bare = (text: string): string => text.trim().replace(/[.\s]+$/, '');
-const sentence = (text: string): string => bare(text) + '.';
 
 /** Everything waiting for the signed-in user. */
 /** What was just done with an item, said once it has left the inbox: "Approved. JOB-1011 carries on." */
@@ -135,8 +131,8 @@ function AskPanel() {
       {error && <p className="error">{error}</p>}
       {result?.outcome === 'job_started' && (
         <p className="callout note">
-          Started <Link to={'/jobs/' + result.jobId}>JOB-{result.jobNumber}</Link>, using the {result.workflowName} workflow
-          {result.interpretation ? '. The AI read it as: ' + sentence(result.interpretation) : '.'} Anything that needs you will appear in this inbox.
+          Started <Link to={'/jobs/' + result.jobId}>JOB-{result.jobNumber}</Link>, using the {result.workflowName} workflow.{' '}
+          {readingSentence('The AI', result.interpretation)} Anything that needs you will appear in this inbox.
         </p>
       )}
       {result?.outcome === 'question' && (
@@ -146,10 +142,9 @@ function AskPanel() {
       )}
       {result?.outcome === 'no_workflow' && (
         <p className="callout note">
-          The AI understood {result.interpretation ? 'it as: ' + bare(result.interpretation) : 'your request'},{' '}
-          {result.limited
-            ? 'but none of the workflows you may start handles it, so nothing was started. If you should be able to, ask a system admin.'
-            : 'but there is no workflow for it yet, so nothing was started. A business manager can add one under Workflows.'}
+          {result.limited ? 'None of the workflows you may start handles this, so nothing was started.' : 'There is no workflow for this yet, so nothing was started.'}{' '}
+          {readingSentence('The AI', result.interpretation)}{' '}
+          {result.limited ? 'If you should be able to, ask a system admin.' : 'A business manager can add one under Workflows.'}
         </p>
       )}
       {result?.outcome === 'not_a_job' && <p className="callout note">That does not look like a request for work, so nothing was started.</p>}

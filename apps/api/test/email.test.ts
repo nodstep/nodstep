@@ -3,12 +3,13 @@ import type { FastifyInstance } from 'fastify';
 import { dkimSign } from 'mailauth';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_NOTIFICATIONS, type JobDto, type JobSummaryDto, type ReceivedEmailDto } from '@nodstep/shared';
+import { DEFAULT_NOTIFICATIONS, readingSentence, type JobDto, type JobSummaryDto, type ReceivedEmailDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
 import { db, pool } from '../src/db/client';
 import { emailConfirmations, jobs, messageAttachments, messages, triggers, users } from '../src/db/schema';
 import { Engine } from '../src/engine/engine';
 import { EMAILS_PER_HOUR, Gateway } from '../src/gateway/inbound';
+import { startedEmail } from '../src/gateway/notice-mail';
 import { splitAuthorText } from '../src/gateway/parse';
 import { deliveredBySender, dmarcVerdict, setDkimResolver } from '../src/gateway/verify';
 import { testOutbox } from '../src/mailer';
@@ -195,7 +196,7 @@ describe('requests by email', () => {
     // The acknowledgement carries the job number, the interpretation, and threads with the request.
     const ack = lastTo('mei@acme.test', /Started/);
     expect(ack.subject).toBe('[JOB-' + state.number + '] Started: Purchase request');
-    expect(ack.text).toContain('The AI read this as a purchase request for label printers and started the Purchase request workflow.');
+    expect(ack.text).toContain('The AI started the Purchase request workflow. It read your request as: a purchase request for label printers.');
     expect(ack.inReplyTo).toBe('<request-1@mail.acme.test>');
     expect((await db.select().from(triggers))[0]).toMatchObject({ status: 'allocated', jobId: id });
 
@@ -420,7 +421,7 @@ describe('the allocator', () => {
   it('says so when no workflow fits, and stays silent when nothing is asked', async () => {
     allocator = () => ({ decision: 'no_workflow', workflow_id: '', confidence: 0.9, question: '', interpretation: 'a request to book a flight' });
     expect((await gateway.receive(raw({ body: 'Book me a flight to Tokyo.' }))).disposition).toBe('no_workflow');
-    expect(lastTo('mei@acme.test', /No workflow/).text).toContain('as a request to book a flight');
+    expect(lastTo('mei@acme.test', /No workflow/).text).toContain('There is no workflow for this yet, so nothing was started. The AI read your request as: a request to book a flight.');
 
     testOutbox.length = 0;
     allocator = () => ({ decision: 'not_a_job', workflow_id: '', confidence: 0.9, question: '', interpretation: '' });
@@ -1013,5 +1014,25 @@ describe('the received email page', () => {
     expect((await mei.get('/api/received-email')).status).toBe(403);
     expect((await mei.get('/api/received-email/status')).status).toBe(403);
     expect((await admin.get('/api/received-email/status')).body).toMatchObject({ reading: expect.any(Boolean), error: null });
+  });
+});
+
+describe('how the AI read a request, in words', () => {
+  it('sets the reading apart, whether or not the AI began it with a capital and ended it with a full stop', () => {
+    const job = { id: 'j1', number: 1000 };
+    expect(startedEmail(job, 'Expense claim', 'An expense claim for £125 for a client lunch, with the receipt attached.').lines[0]).toBe(
+      'The AI started the Expense claim workflow. It read your request as: An expense claim for £125 for a client lunch, with the receipt attached.',
+    );
+    expect(startedEmail(job, 'Expense claim', 'an expense claim for a train fare').lines[0]).toBe(
+      'The AI started the Expense claim workflow. It read your request as: an expense claim for a train fare.',
+    );
+    expect(startedEmail(job, 'Expense claim', '').lines[0]).toBe('The AI started the Expense claim workflow.');
+    expect(readingSentence('I', '  A trip to Leeds..  ')).toBe('I read your request as: A trip to Leeds.');
+    expect(readingSentence('I', '   ')).toBe('');
+    // A long run of spaces that is not at the end is read in one pass.
+    const long = 'a' + '\t'.repeat(200_000) + 'b';
+    const started = Date.now();
+    expect(readingSentence('I', long)).toBe('I read your request as: ' + long + '.');
+    expect(Date.now() - started).toBeLessThan(200);
   });
 });

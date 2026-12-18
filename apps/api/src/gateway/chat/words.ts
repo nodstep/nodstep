@@ -4,7 +4,7 @@
  * escapes it for its own chat app.
  */
 import type { ChatContent, ChatLine } from '@nodstep/channel-sdk';
-import { actsAsYouLines, fieldName, nextActionLines, plainText } from '@nodstep/shared';
+import { actsAsYouLines, fieldName, nextActionLines, plainText, readingSentence } from '@nodstep/shared';
 import type { Notice } from '../../engine/actors';
 import type { ApprovalStepInput } from '../../engine/runners/approval';
 import type { JobSummary } from '../../engine/summary';
@@ -25,18 +25,22 @@ export function outcomeLines(result: RequestOutcome, anyWorkflow: boolean): Chat
       ];
     case 'job_started':
       return [
-        'I read this as ' + (result.allocation.interpretation || 'a request for the ' + result.workflow.name + ' workflow') + ' and started the ' + result.workflow.name + ' workflow as JOB-' + result.job.number + '.',
+        ['I started the ' + result.workflow.name + ' workflow as JOB-' + result.job.number + '.', readingSentence('I', result.allocation.interpretation)].filter(Boolean).join(' '),
         'If I read it wrongly, open the job, cancel it, and send your request again with a little more detail.',
         { text: 'Follow it here: ', link: appUrl('/jobs/' + result.job.id) },
       ];
     case 'question':
       return [result.question, '', 'Reply in this thread and I will carry on.'];
     case 'no_workflow': {
-      const understood = 'I understood your request' + (result.allocation.interpretation ? ' as ' + result.allocation.interpretation : '');
+      const reading = readingSentence('I', result.allocation.interpretation);
       return [
-        anyWorkflow
-          ? understood + ', but there is no workflow for it yet, so nothing was started. A business manager can add one.'
-          : understood + ', but none of the workflows you may start handles it, so nothing was started. If you should be able to, ask a system admin.',
+        [
+          anyWorkflow ? 'There is no workflow for this yet, so nothing was started.' : 'None of the workflows you may start handles this, so nothing was started.',
+          reading,
+          anyWorkflow ? 'A business manager can add one.' : 'If you should be able to, ask a system admin.',
+        ]
+          .filter(Boolean)
+          .join(' '),
       ];
     }
     case 'not_a_job':
