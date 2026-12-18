@@ -83,7 +83,12 @@ export function actsAsYouText(step: ActsAsYouDto): string {
  * gave no reading. `who` is "The AI", or "I" where the AI speaks for itself, as in a chat.
  */
 export function readingSentence(who: string, interpretation: string | null | undefined): string {
-  const reading = (interpretation ?? '').trim().replace(/[.\s]+$/, '');
+  // Closing full stops and spaces are dropped with a loop, not a regular expression: /[.\s]+$/
+  // backtracks over a long run of spaces that is not at the end, and the reading is the AI's text.
+  const text = (interpretation ?? '').trim();
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === '.' || /\s/.test(text[end - 1]!))) end--;
+  const reading = text.slice(0, end);
   return reading ? who + ' read your request as: ' + reading + '.' : '';
 }
 

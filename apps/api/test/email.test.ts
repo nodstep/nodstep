@@ -1029,5 +1029,10 @@ describe('how the AI read a request, in words', () => {
     expect(startedEmail(job, 'Expense claim', '').lines[0]).toBe('The AI started the Expense claim workflow.');
     expect(readingSentence('I', '  A trip to Leeds..  ')).toBe('I read your request as: A trip to Leeds.');
     expect(readingSentence('I', '   ')).toBe('');
+    // A long run of spaces that is not at the end is read in one pass.
+    const long = 'a' + '\t'.repeat(200_000) + 'b';
+    const started = Date.now();
+    expect(readingSentence('I', long)).toBe('I read your request as: ' + long + '.');
+    expect(Date.now() - started).toBeLessThan(200);
   });
 });
