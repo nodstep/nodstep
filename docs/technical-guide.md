@@ -744,13 +744,8 @@ overrides a variable; a dash means environment only.
 
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
-<<<<<<< HEAD
-| `CONNECTOR_SECRET_KEY` | generated | — | Key for encrypting stored credentials (at least 16 characters). Unset: a random key is generated at first start and kept as `secret.key` in the data folder. |
-| `SETUP_CODE` | generated | — | The code the setup page asks for (at least 16 characters, not counting spaces and hyphens), or `off`. |
-=======
 | `CONNECTOR_SECRET_KEY` | generated | — | Key for encrypting stored credentials (at least 16 characters; a random one of 32 or more is advised, such as the output of `openssl rand -hex 32`, and a shorter one is warned about at start). Unset: a random key is generated at first start and kept as `secret.key` in the data folder. |
-| `SETUP_CODE` | generated | — | The code the setup page asks for (at least 3 characters), or `off`. |
->>>>>>> Close smaller gaps in sign-in, email, connectors and the engine
+| `SETUP_CODE` | generated | — | The code the setup page asks for (at least 16 characters, not counting spaces and hyphens), or `off`. |
 | `SESSION_DAYS` | `30` | — | How long a sign-in session lasts. |
 | `LOGIN_LINK_MINUTES` | `15` | — | How long a password-reset link works. |
 | `INVITE_LINK_DAYS` | `7` | — | How long an invitation link works. |
