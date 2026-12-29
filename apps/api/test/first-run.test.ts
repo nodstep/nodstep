@@ -10,7 +10,7 @@ import { buildApp } from '../src/app';
 import { setSettingOverrides } from '../src/config';
 import { db, pool } from '../src/db/client';
 import { requestFiles } from '../src/db/schema';
-import { AnthropicAdapter, MockAdapter, useModel, type CompleteRequest } from '../src/model';
+import { AnthropicAdapter, MockAdapter, ModelError, useModel, type CompleteRequest } from '../src/model';
 import { ownWords } from '../src/services/requests';
 import { addWorkflow, Client, company, resetDb } from './helpers';
 
@@ -176,6 +176,31 @@ describe('asking the AI in the web UI', () => {
     await addWorkflow('leave-request');
     allocator = () => ({ decision: 'not_a_job', workflow_id: '', confidence: 0.9, question: '', interpretation: '' });
     expect((await mei.post('/api/requests', { text: 'Thanks!' })).body).toEqual({ outcome: 'not_a_job' });
+  });
+
+  it('says that nothing was started when the AI fails, and only a system admin why', async () => {
+    useTestModel();
+    await addWorkflow('leave-request');
+    allocator = () => {
+      throw new ModelError('provider', 'Could not reach the AI server at http://10.0.0.5:11434/v1.', true);
+    };
+    const forStaff = await mei.post('/api/requests', { text: 'Can I take leave from 3 to 7 March?' });
+    expect(forStaff.status).toBe(422);
+    expect(forStaff.body.error).toContain('nothing was started');
+    expect(forStaff.body.error).not.toContain('10.0.0.5');
+    const forAdmin = await admin.post('/api/requests', { text: 'Can I take leave from 3 to 7 March?' });
+    expect(forAdmin.status).toBe(422);
+    expect(forAdmin.body.error).toContain('Could not reach the AI server at http://10.0.0.5:11434/v1.');
+  });
+
+  it('shows a question cut off at its limit up to its last whole sentence', async () => {
+    useTestModel();
+    await addWorkflow('leave-request');
+    const cut = 'Is this 1.5 days of leave? ' + 'Please tell me more. '.repeat(20);
+    allocator = () => ({ decision: 'ask_clarification', workflow_id: '', confidence: 0.4, question: cut.slice(0, 300), interpretation: '' });
+    const { question } = (await mei.post('/api/requests', { text: 'Next week please' })).body as { question: string };
+    expect(question).toMatch(/^Is this 1\.5 days of leave\? .*tell me more\.$/);
+    expect(question.length).toBeLessThan(300);
   });
 
   it('says plainly when no AI model is connected', async () => {

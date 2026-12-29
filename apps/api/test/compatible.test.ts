@@ -169,6 +169,16 @@ describe('the OpenAI-compatible adapter', () => {
     });
   });
 
+  it('is asked to keep text within the limits given', async () => {
+    const server = fakeServer(() => ({ json: answer('{"amount": 1, "supplier": "A name longer than the limit"}') }));
+    const res = await adapter(server.fetch).complete({ ...ask, textLimits: { supplier: 10 } });
+    expect(server.sent[0]!.body.response_format).toMatchObject({
+      json_schema: { schema: { properties: { amount: { type: 'number' }, supplier: { type: 'string', maxLength: 10 } } }, strict: false },
+    });
+    // A server that does not hold the model to it still gives a usable answer.
+    expect(res.structured).toEqual({ amount: 1, supplier: 'A name longer than the limit' });
+  });
+
   it('says how to raise the context length when the request is too long', async () => {
     const server = fakeServer(() => ({
       status: 400,

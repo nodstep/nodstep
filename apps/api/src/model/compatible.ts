@@ -83,7 +83,7 @@ export class CompatibleAdapter implements ModelAdapter {
     const model = serverModel(request.model ?? this.options.defaultModel);
     const format = responseFormat(request.jsonSchema);
     const shapes = request.shapes && shapesFormat(request.shapes);
-    const sent = shapes ? responseFormat(shapes.schema) : format;
+    const sent = shapes ? responseFormat(shapes.schema) : request.textLimits ? limited(format, request.textLimits) : format;
     const memo = this.options.baseUrl + '\n' + model;
     const limitMs = this.options.answerLimitMs ?? ANSWER_LIMIT_MS;
     const signal = AbortSignal.timeout(limitMs);
@@ -179,6 +179,15 @@ export function shapesFormat(shapes: ObjectSchema[]): { schema: JsonSchema; rest
       return isObject(answer) ? Object.fromEntries(Object.entries(answer).map(([name, v]) => [own.get(name) ?? name, v])) : answer;
     },
   };
+}
+
+/** The schema with the text limits in it. Not strict: OpenAI's strict mode does not take them. */
+function limited(format: ReturnType<typeof responseFormat>, limits: Record<string, number>): ReturnType<typeof responseFormat> {
+  const properties = Object.entries((format.schema.properties ?? {}) as Record<string, object>).map(([name, schema]) => [
+    name,
+    limits[name] ? { ...schema, maxLength: limits[name] } : schema,
+  ]);
+  return { ...format, schema: { ...format.schema, properties: Object.fromEntries(properties) }, strict: false };
 }
 
 /** The request is longer than the server lets the model read, as Ollama and llama.cpp ("context size") and others ("context length") say it. */

@@ -17,6 +17,12 @@ are called out here.
 - **Slow local models get 14 minutes to answer.** A request to an
   OpenAI-compatible server was given up after 5 minutes and sent again from
   the start.
+- **Choosing a workflow no longer runs on with a small local model.** The
+  model could write a question for minutes until it was cut off. Its length is
+  now limited.
+- **"Ask the AI" says when the AI could not read a request.** The page showed
+  only "Something went wrong on the server." It now says that nothing was
+  started, and gives a system admin the reason.
 - **A request too long for the AI server says what to do.** Ollama's usual
   context length is too short for writing workflows. The message, the settings
   page and the technical guide now say how to raise it.

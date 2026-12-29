@@ -37,6 +37,12 @@ export interface CompleteRequest {
    * OpenAI-compatible server, which may run a small one, is sent these.
    */
   shapes?: ObjectSchema[];
+  /**
+   * The most characters a top-level text field may have. An OpenAI-compatible
+   * server is asked to hold the model to it, as a small one may otherwise go on
+   * writing until it is cut off. The answer is not checked against it.
+   */
+  textLimits?: Record<string, number>;
   /** Defaults to the platform default model. */
   model?: string;
   maxTokens?: number;
