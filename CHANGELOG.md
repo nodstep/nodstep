@@ -5,6 +5,28 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## Unreleased
+
+### Fixes
+
+- **Small models on Ollama give up less often on steps they can do.** Ollama
+  makes a model write the fields of an answer in alphabetical order, so it had
+  to write its question and reason before its result, and a small one then
+  asked a person although the request was clear. AI steps now have the fields
+  written in the intended order, and a result cannot be left empty.
+- **Slow local models get 14 minutes to answer.** A request to an
+  OpenAI-compatible server was given up after 5 minutes and sent again from
+  the start.
+- **Choosing a workflow no longer runs on with a small local model.** The
+  model could write a question for minutes until it was cut off. Its length is
+  now limited.
+- **"Ask the AI" says when the AI could not read a request.** The page showed
+  only "Something went wrong on the server." It now says that nothing was
+  started, and gives a system admin the reason.
+- **A request too long for the AI server says what to do.** Ollama's usual
+  context length is too short for writing workflows. The message, the settings
+  page and the technical guide now say how to raise it.
+
 ## 0.8.2 (2026-12-12)
 
 ### Fixes

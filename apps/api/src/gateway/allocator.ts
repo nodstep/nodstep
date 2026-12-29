@@ -45,6 +45,11 @@ Rules:
 - Choose "not_a_job" when the message asks for nothing, for example a thank-you or a greeting.
 - "interpretation" is one short sentence saying how you read the request, for example "a purchase request for two label printers". Leave "question" empty unless you ask for clarification. Set "workflow_id" to an empty string unless you start a workflow.`;
 
+const QUESTION_LIMIT = 300;
+
+/** A question that filled its limit was cut off there: end it at its last whole sentence, if it has one. */
+const wholeSentences = (text: string): string => (text.length === QUESTION_LIMIT ? (/^.*[.?!](?=\s)/s.exec(text)?.[0] ?? text) : text);
+
 interface Raw {
   decision: Allocation['decision'];
   workflow_id: string;
@@ -75,6 +80,7 @@ export async function allocate(model: ModelAdapter, input: AllocatorInput): Prom
     // Set under Settings, in AI model. Unset: the default model.
     ...(config.ALLOCATOR_MODEL ? { model: config.ALLOCATOR_MODEL } : {}),
     maxTokens: 2000,
+    textLimits: { question: QUESTION_LIMIT, interpretation: 200 },
     jsonSchema: {
       type: 'object',
       properties: {
@@ -96,7 +102,7 @@ export async function allocate(model: ModelAdapter, input: AllocatorInput): Prom
     decision: structured.decision === 'start_workflow' && !workflowId ? 'ask_clarification' : structured.decision,
     workflowId,
     confidence: Math.min(1, Math.max(0, structured.confidence)),
-    question: structured.question,
+    question: wholeSentences(structured.question),
     interpretation: structured.interpretation,
   };
 }

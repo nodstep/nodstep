@@ -20,6 +20,9 @@ export interface ModelFile {
   data: Buffer;
 }
 
+/** A schema of an object whose fields are listed. */
+export type ObjectSchema = JsonSchema & { properties: Record<string, unknown>; required: string[] };
+
 export interface CompleteRequest {
   /** Instructions for the model. Data to work on goes in `messages`. */
   system?: string;
@@ -28,6 +31,18 @@ export interface CompleteRequest {
   files?: ModelFile[];
   /** The response must be one JSON value matching this schema. */
   jsonSchema: JsonSchema;
+  /**
+   * The same answer, described more closely: it is one of these objects, with
+   * its fields written in this order. Large models need only `jsonSchema`; an
+   * OpenAI-compatible server, which may run a small one, is sent these.
+   */
+  shapes?: ObjectSchema[];
+  /**
+   * The most characters a top-level text field may have. An OpenAI-compatible
+   * server is asked to hold the model to it, as a small one may otherwise go on
+   * writing until it is cut off. The answer is not checked against it.
+   */
+  textLimits?: Record<string, number>;
   /** Defaults to the platform default model. */
   model?: string;
   maxTokens?: number;

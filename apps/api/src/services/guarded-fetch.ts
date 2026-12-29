@@ -77,13 +77,25 @@ const checkedLookup =
  * Two sets of connections, never mixed: a connection that was allowed to an address inside
  * a network is kept open for reuse, and must not be reused by a request that is not allowed one.
  */
-const agents = {
-  inside: new Agent({ connect: { lookup: checkedLookup(true) as never } }),
-  publicOnly: new Agent({ connect: { lookup: checkedLookup(false) as never } }),
-};
+const agentPair = (options: Agent.Options = {}) => ({
+  inside: new Agent({ ...options, connect: { lookup: checkedLookup(true) as never } }),
+  publicOnly: new Agent({ ...options, connect: { lookup: checkedLookup(false) as never } }),
+});
+const agents = agentPair();
+/**
+ * For AI servers: a model on a computer of the company's own can take many minutes to
+ * answer, and nothing arrives before the answer is complete. Without this, the connection
+ * is given up after five minutes. The caller sets its own time limit.
+ */
+const patientAgents = agentPair({ headersTimeout: 0, bodyTimeout: 0 });
 
-/** Fetch, for connectors, their sign-in services and AI servers. A refused address is a StepError: trying again would not help. */
-export async function guardedFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+/** Fetch, for connectors, their sign-in services and lists of models. A refused address is a StepError: trying again would not help. */
+export const guardedFetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => checkedFetch(agents, input, init);
+
+/** The same, for a model's answers: it waits for as long as the caller does, so the caller must give a signal that ends it. */
+export const patientFetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => checkedFetch(patientAgents, input, init);
+
+async function checkedFetch(pair: typeof agents, input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const inside = insideAllowed(host);
@@ -91,7 +103,7 @@ export async function guardedFetch(input: string | URL | Request, init?: Request
   const refused = isIP(host) ? refusal(host, host, inside) : null;
   if (refused) throw new StepError(refused);
   try {
-    return (await undiciFetch(input as never, { ...(init as object), dispatcher: inside ? agents.inside : agents.publicOnly })) as unknown as Response;
+    return (await undiciFetch(input as never, { ...(init as object), dispatcher: inside ? pair.inside : pair.publicOnly })) as unknown as Response;
   } catch (err) {
     const cause = (err as { cause?: { code?: string; message?: string } }).cause;
     if (cause?.code === BLOCKED) throw new StepError(cause.message ?? 'The address is not allowed.');

@@ -6,12 +6,12 @@ const ajv = new Ajv({ allErrors: true, strict: false });
 /**
  * Parse a model's text response and check it against the schema. This runs
  * for every provider, so the platform never trusts a provider's own
- * guarantee of schema conformance.
+ * guarantee of schema conformance. `prepare` changes the parsed value first.
  */
-export function parseStructured<T>(text: string, schema: JsonSchema): T {
+export function parseStructured<T>(text: string, schema: JsonSchema, prepare: (value: unknown) => unknown = (value) => value): T {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = prepare(JSON.parse(text));
   } catch (cause) {
     throw new ModelError('invalid_output', 'The model response was not valid JSON.', false, { cause });
   }

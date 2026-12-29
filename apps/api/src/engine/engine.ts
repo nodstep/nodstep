@@ -36,6 +36,7 @@ const RUNNERS = {
 /** A step that fails with a transient error is tried this many times in a row. */
 const MAX_ATTEMPTS = 3;
 const BACKOFF_MS = [5_000, 30_000];
+// Model calls must end sooner: see ANSWER_LIMIT_MS in model/compatible.ts.
 const LEASE = sql`now() + interval '15 minutes'`;
 
 /** A job the engine may still work on. */

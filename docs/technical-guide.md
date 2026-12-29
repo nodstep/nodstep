@@ -1890,6 +1890,29 @@ restarts. Either way every answer is checked against the schema. Small local
 models follow a schema less reliably than the large hosted ones, and an
 answer that does not match fails the step: give such steps a larger model.
 
+**Context length.** The server must take at least 8,000 tokens in one request,
+and better 16,000: writing a workflow alone sends more than 4,000, before the
+answer. Ollama's usual limit on a computer without a large GPU is 4,096, and a
+longer request is refused. Start Ollama with a higher one, which takes more
+memory:
+
+```bash
+OLLAMA_CONTEXT_LENGTH=16384 ollama serve
+```
+
+Where Ollama runs as an app or a service, set `OLLAMA_CONTEXT_LENGTH` in its
+settings or environment, and restart it.
+
+**Order of the answer.** Ollama makes a model write the fields of its answer
+in alphabetical order. In AI steps, Nodstep puts `f01_`, `f02_` and so on
+before the names of the answer's main fields, so that they are written in the intended
+order, and takes them off again. They are seen only in the server's own logs.
+
+**Time.** Nodstep waits up to 14 minutes for an answer, including the time a
+request waits for others on the server. After that the step fails, and is not
+sent again by itself. A reverse proxy in front of Nodstep may give up sooner
+while a workflow is being written: raise its read timeout if so.
+
 These servers are sent text and images, never PDF files: a step that reads
 PDFs needs a Claude, GPT or Gemini model. Costs are not shown for their
 models, since Nodstep does not know their prices. When Nodstep calls the

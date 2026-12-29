@@ -15,8 +15,9 @@ import { db } from '../db/client';
 import { triggers, workflowVersions, workflows } from '../db/schema';
 import { allocate, type Allocation } from '../gateway/allocator';
 import { splitAuthorText } from '../gateway/parse';
-import type { ModelAdapter } from '../model';
+import { ModelError, type ModelAdapter } from '../model';
 import { startJob, type TriggerInput } from './jobs';
+import { HttpError } from '../errors';
 import { fileList, type UploadedFile } from './request-files';
 
 type TriggerRow = typeof triggers.$inferSelect;
@@ -131,7 +132,13 @@ export async function askFromWeb(model: ModelAdapter, auth: AuthContext, request
     case 'not_a_job':
       return { outcome: 'not_a_job' };
     case 'failed':
-      // The page shows the problem as any other failed request.
-      throw result.error;
+      if (!(result.error instanceof ModelError)) throw result.error;
+      console.error('The AI could not read a request from the web UI', result.error);
+      // The reason may name the AI server's address, and only a system admin can do something about it.
+      throw new HttpError(
+        422,
+        'The AI could not read your request, so nothing was started. Please try again, in other words if it keeps happening.' +
+          (auth.permissions.system.admin ? ' The reason: ' + result.reason : ''),
+      );
   }
 }

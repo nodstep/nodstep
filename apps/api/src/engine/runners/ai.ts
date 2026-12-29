@@ -4,7 +4,7 @@ import { resolveTemplates, type AiNode, type EvidenceDto } from '@nodstep/shared
 import { config } from '../../config';
 import { db } from '../../db/client';
 import { escalations, stepRuns, users } from '../../db/schema';
-import { ModelError, type JsonSchema } from '../../model';
+import { ModelError, type JsonSchema, type ObjectSchema } from '../../model';
 import { costOf } from '../../model/pricing';
 import { softRulesFor } from '../../services/rules';
 import { readableJobFiles } from '../../services/job-files';
@@ -38,7 +38,7 @@ interface Envelope {
 }
 
 /** The output contract of an AI step: exactly one of result, needs_human or failed. */
-function envelopeSchema(outputSchema: JsonSchema): JsonSchema {
+function envelopeSchema(outputSchema: JsonSchema): ObjectSchema {
   return {
     type: 'object',
     properties: {
@@ -60,6 +60,20 @@ function envelopeSchema(outputSchema: JsonSchema): JsonSchema {
     required: ['status', 'result', 'evidence', 'question', 'missing', 'reason'],
     additionalProperties: false,
   };
+}
+
+/**
+ * The contract again, as what it means: a result with the status "result", and
+ * none otherwise. A small model held only to the schema above says it has a
+ * result and leaves it null.
+ */
+function envelopeShapes(outputSchema: JsonSchema): ObjectSchema[] {
+  const envelope = envelopeSchema(outputSchema);
+  const shape = (status: Envelope['status'][], result: JsonSchema): ObjectSchema => ({
+    ...envelope,
+    properties: { ...envelope.properties, status: { type: 'string', enum: status }, result },
+  });
+  return [shape(['result'], outputSchema), shape(['needs_human', 'failed'], { type: 'null' })];
 }
 
 const asText = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value, null, 2));
@@ -144,6 +158,7 @@ export const aiRunner: NodeRunner<AiNode> = {
       system,
       messages: [{ role: 'user' as const, content: user }],
       jsonSchema: envelopeSchema(node.outputSchema),
+      shapes: envelopeShapes(node.outputSchema),
       model: node.model,
       maxTokens: node.maxTokens,
       temperature: node.temperature,

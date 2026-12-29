@@ -10,7 +10,7 @@
 import OpenAI from 'openai';
 import { PROVIDERS } from '@nodstep/shared';
 import { StepError } from '../engine/types';
-import { ModelError, type CompleteRequest, type CompleteResult, type ModelAdapter, type ModelFile } from './adapter';
+import { ModelError, type CompleteRequest, type CompleteResult, type JsonSchema, type ModelAdapter, type ModelFile, type ObjectSchema } from './adapter';
 import { noteKeyRefused, noteKeyWorks } from './key-check';
 import { listingFailure, type Listing } from './listing';
 import { responseFormat } from './openai';
@@ -22,10 +22,19 @@ export interface CompatibleAdapterOptions {
   defaultModel: string;
   /** Replaces the HTTP client, for tests. */
   fetch?: typeof fetch;
+  /** Replaces ANSWER_LIMIT_MS, for tests. */
+  answerLimitMs?: number;
 }
 
 const PREFIX = PROVIDERS.compatible.modelPrefix;
 const DEFAULT_MAX_TOKENS = 16_000;
+/**
+ * How long one request may take, with everything tried again within it. A
+ * model on a computer without a GPU can need many minutes. It must stay under
+ * the time the engine holds a job for a step (LEASE in engine.ts): past that,
+ * the step counts as interrupted and is run a second time.
+ */
+export const ANSWER_LIMIT_MS = 14 * 60_000;
 /** Said when the server's address is not given. */
 export const NO_SERVER = 'No address is saved for the OpenAI-compatible server. A system admin gives it under Settings, in AI model.';
 
@@ -54,6 +63,8 @@ export class CompatibleAdapter implements ModelAdapter {
           adminAPIKey: null,
           organization: null,
           project: null,
+          // The signal given with each request ends it. The SDK's own limit would send the same request again from the start.
+          timeout: 2 * (options.answerLimitMs ?? ANSWER_LIMIT_MS),
           ...(options.fetch ? { fetch: options.fetch } : {}),
         })
       : null;
@@ -71,18 +82,25 @@ export class CompatibleAdapter implements ModelAdapter {
     const started = Date.now();
     const model = serverModel(request.model ?? this.options.defaultModel);
     const format = responseFormat(request.jsonSchema);
+    const shapes = request.shapes && shapesFormat(request.shapes);
+    const sent = shapes ? responseFormat(shapes.schema) : request.textLimits ? limited(format, request.textLimits) : format;
     const memo = this.options.baseUrl + '\n' + model;
+    const limitMs = this.options.answerLimitMs ?? ANSWER_LIMIT_MS;
+    const signal = AbortSignal.timeout(limitMs);
 
     const ask = (withSchema: boolean) =>
-      this.client!.chat.completions.create({
-        model,
-        messages: messages(request, withSchema ? undefined : JSON.stringify(format.schema)),
-        max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
-        ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
-        response_format: withSchema
-          ? { type: 'json_schema', json_schema: { name: 'response', schema: format.schema, strict: format.strict } }
-          : { type: 'json_object' },
-      });
+      this.client!.chat.completions.create(
+        {
+          model,
+          messages: messages(request, withSchema ? undefined : JSON.stringify(format.schema)),
+          max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+          ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+          response_format: withSchema
+            ? { type: 'json_schema', json_schema: { name: 'response', schema: sent.schema, strict: sent.strict } }
+            : { type: 'json_object' },
+        },
+        { signal },
+      );
 
     let response: OpenAI.Chat.Completions.ChatCompletion;
     try {
@@ -99,6 +117,14 @@ export class CompatibleAdapter implements ModelAdapter {
       }
     } catch (err) {
       if (err instanceof OpenAI.AuthenticationError) noteKeyRefused(this.options.apiKey);
+      if (signal.aborted) {
+        throw new ModelError(
+          'provider',
+          `The AI server did not finish its answer within ${Math.round(limitMs / 60_000)} minutes. Choose a smaller or faster model, or run it on a computer with a GPU.`,
+          false,
+          { cause: err },
+        );
+      }
       throw toModelError(err, this.options.baseUrl!);
     }
     noteKeyWorks(this.options.apiKey);
@@ -108,7 +134,7 @@ export class CompatibleAdapter implements ModelAdapter {
     if (choice?.finish_reason === 'content_filter') throw new ModelError('refusal', 'The model declined this request (content filter).');
     if (choice?.finish_reason === 'length') throw new ModelError('truncated', 'The model response was cut off at the token limit.');
 
-    const structured = parseStructured<unknown>(answerText(choice?.message.content ?? ''), format.schema);
+    const structured = parseStructured<unknown>(answerText(choice?.message.content ?? ''), format.schema, shapes?.restore);
     return {
       structured: (format.wrapped ? (structured as { value: unknown }).value : structured) as T,
       model: PREFIX + (response.model || model),
@@ -118,6 +144,54 @@ export class CompatibleAdapter implements ModelAdapter {
     };
   }
 }
+
+/**
+ * The shapes an answer may have, as one schema, and how to read the answer back.
+ *
+ * Ollama makes a model write the fields of an answer in alphabetical order,
+ * whatever order the schema gives them in. A small model made to write its
+ * "question" and "reason" before its "result" and "status" gives up on work
+ * it can do. So the fields are sent with names that sort in the order given
+ * (f01_status, f02_result), and get their own names back in the answer.
+ * Fields further down keep their names.
+ *
+ * The shapes are alternatives inside an object, since OpenAI's API takes none
+ * at the top of a schema.
+ */
+export function shapesFormat(shapes: ObjectSchema[]): { schema: JsonSchema; restore: (answer: unknown) => unknown } {
+  const own = new Map<string, string>();
+  const ordered = shapes.map((shape) => {
+    const names = Object.keys(shape.properties);
+    const sent = new Map(names.map((name, i) => [name, `f${String(i + 1).padStart(2, '0')}_${name}`]));
+    for (const [name, as] of sent) own.set(as, name);
+    return {
+      ...shape,
+      properties: Object.fromEntries(names.map((name) => [sent.get(name)!, shape.properties[name]])),
+      required: shape.required.map((name) => sent.get(name) ?? name),
+    };
+  });
+  const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  return {
+    schema: { type: 'object', properties: { answer: { anyOf: ordered } }, required: ['answer'], additionalProperties: false },
+    // A server that does not hold the model to the schema may answer without the object around it, or with the fields' own names.
+    restore: (value) => {
+      const answer = isObject(value) && isObject(value.answer) ? value.answer : value;
+      return isObject(answer) ? Object.fromEntries(Object.entries(answer).map(([name, v]) => [own.get(name) ?? name, v])) : answer;
+    },
+  };
+}
+
+/** The schema with the text limits in it. Not strict: OpenAI's strict mode does not take them. */
+function limited(format: ReturnType<typeof responseFormat>, limits: Record<string, number>): ReturnType<typeof responseFormat> {
+  const properties = Object.entries((format.schema.properties ?? {}) as Record<string, object>).map(([name, schema]) => [
+    name,
+    limits[name] ? { ...schema, maxLength: limits[name] } : schema,
+  ]);
+  return { ...format, schema: { ...format.schema, properties: Object.fromEntries(properties) }, strict: false };
+}
+
+/** The request is longer than the server lets the model read, as Ollama and llama.cpp ("context size") and others ("context length") say it. */
+const TOO_LONG = /context (size|length|window)/i;
 
 /** A server that does not take a JSON schema answers 400 (or 422) and says so. */
 function schemaRefused(err: unknown): boolean {
@@ -176,6 +250,15 @@ function toModelError(err: unknown, baseUrl: string): ModelError {
   // An address Nodstep does not connect to: said as it is, and trying again would not help.
   if (err instanceof OpenAI.APIConnectionError && err.cause instanceof StepError) return new ModelError('provider', err.cause.message, false, { cause: err });
   if (err instanceof OpenAI.APIConnectionError) return new ModelError('provider', unreachable(baseUrl), true, { cause: err });
+  if (err instanceof OpenAI.APIError && (err.status === 400 || err.status === 413) && TOO_LONG.test(err.message)) {
+    const tokens = /(\d+) tokens\).*?(\d+) tokens\)/.exec(err.message);
+    return new ModelError(
+      'provider',
+      `This request is too long for the AI server${tokens ? `: it has ${tokens[1]} tokens, and the server takes ${tokens[2]}` : ''}. Raise the context length on the server (for Ollama, start it with OLLAMA_CONTEXT_LENGTH=16384), or choose a model that takes more.`,
+      false,
+      { cause: err },
+    );
+  }
   if (err instanceof OpenAI.APIError) {
     const status = typeof err.status === 'number' ? err.status : 0;
     return new ModelError('provider', `AI server error ${status || ''}: ${err.message}`.replace(/\s+:/, ':'), status >= 500, { cause: err });

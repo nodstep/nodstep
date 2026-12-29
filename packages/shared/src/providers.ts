@@ -121,7 +121,7 @@ export const PROVIDERS = {
           address: 'http://localhost:11434/v1',
           needsKey: false,
           help:
-            "Models run on your own computer, so nothing leaves your network, except Ollama's cloud models, whose names end in :cloud. If Nodstep runs in Docker on the same computer as Ollama, use http://host.docker.internal:11434/v1.",
+            "Models run on your own computer, so nothing leaves your network, except Ollama's cloud models, whose names end in :cloud. If Nodstep runs in Docker on the same computer as Ollama, use http://host.docker.internal:11434/v1. Start Ollama with OLLAMA_CONTEXT_LENGTH=16384 or more: its usual limit without a large GPU is too short for writing workflows.",
         },
         {
           name: 'LM Studio',
