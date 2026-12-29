@@ -130,6 +130,69 @@ describe('the OpenAI-compatible adapter', () => {
 
     await expect(new CompatibleAdapter({ defaultModel: 'compatible/x' }).complete(ask)).rejects.toThrow(NO_SERVER);
   });
+
+  describe('an answer of several shapes', () => {
+    const shape = (status: string[], result: object) => ({
+      type: 'object',
+      properties: { status: { type: 'string', enum: status }, result, evidence: { type: 'array', items: { type: 'string' } } },
+      required: ['status', 'result', 'evidence'],
+      additionalProperties: false,
+    });
+    const RESULT = { type: 'object', properties: { supplier: { type: 'string' }, amount: { type: 'number' } }, required: ['supplier', 'amount'], additionalProperties: false };
+    const STEP = shape(['result', 'needs_human'], { anyOf: [RESULT, { type: 'null' }] });
+    const step = { ...ask, jsonSchema: STEP, shapes: [shape(['result'], RESULT), shape(['needs_human'], { type: 'null' })] };
+    const good = { status: 'result', result: { supplier: 'A', amount: 1 }, evidence: ['A'] };
+
+    it('is asked for with the fields in order, on a server that sorts them by name', async () => {
+      const server = fakeServer((body) => {
+        const { schema } = (body.response_format as { json_schema: { schema: { type: string; properties: { answer: { anyOf: (typeof STEP)[] } } } } }).json_schema;
+        // No alternatives at the top: OpenAI's API refuses them there.
+        expect(schema.type).toBe('object');
+        const [done, asks] = schema.properties.answer.anyOf;
+        for (const s of [done!, asks!]) {
+          expect(Object.keys(s.properties)).toEqual(['f01_status', 'f02_result', 'f03_evidence']);
+          expect(s.required).toEqual(['f01_status', 'f02_result', 'f03_evidence']);
+        }
+        // Fields further down keep their names.
+        expect(Object.values(done!.properties)[1]).toEqual(RESULT);
+        expect(Object.values(asks!.properties)[1]).toEqual({ type: 'null' });
+        return { json: answer(JSON.stringify({ answer: { f01_status: 'result', f02_result: good.result, f03_evidence: ['A'] } })) };
+      });
+      expect((await adapter(server.fetch).complete(step)).structured).toEqual(good);
+    });
+
+    it('may come with the plain names, and is checked against the whole schema', async () => {
+      const plain = fakeServer(() => ({ json: answer(JSON.stringify(good)) }));
+      expect((await adapter(plain.fetch).complete(step)).structured).toEqual(good);
+      const wrong = fakeServer(() => ({ json: answer('{"answer": {"f01_status": "maybe", "f02_result": null, "f03_evidence": []}}') }));
+      await expect(adapter(wrong.fetch).complete(step)).rejects.toMatchObject({ kind: 'invalid_output', message: expect.stringContaining('data/status must be equal to one of') });
+    });
+  });
+
+  it('says how to raise the context length when the request is too long', async () => {
+    const server = fakeServer(() => ({
+      status: 400,
+      json: { error: { message: 'request (4169 tokens) exceeds the available context size (4096 tokens), try increasing it', type: 'invalid_request_error' } },
+    }));
+    await expect(adapter(server.fetch).complete(ask)).rejects.toMatchObject({
+      kind: 'provider',
+      retryable: false,
+      message: expect.stringMatching(/it has 4169 tokens, and the server takes 4096\. .*OLLAMA_CONTEXT_LENGTH/),
+    });
+    expect(server.sent).toHaveLength(1);
+  });
+
+  it('gives up on an answer that takes too long, and does not send the request again', async () => {
+    let sent = 0;
+    const silent = ((_url: unknown, init?: RequestInit) => {
+      sent++;
+      return new Promise((_, reject) => init!.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))));
+    }) as typeof fetch;
+    const slow = new CompatibleAdapter({ baseUrl: 'http://ollama-slow.test/v1', defaultModel: 'compatible/x', fetch: silent, answerLimitMs: 50 });
+    await expect(slow.complete(ask)).rejects.toMatchObject({ kind: 'provider', retryable: false, message: expect.stringContaining('did not finish its answer within') });
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(sent).toBe(1);
+  });
 });
 
 describe('the models of an OpenAI-compatible server', () => {

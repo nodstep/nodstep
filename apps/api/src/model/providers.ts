@@ -7,7 +7,7 @@
  * own here, add it to PROVIDERS in the shared package, and add it below.
  */
 import type { ModelProvider } from '@nodstep/shared';
-import { guardedFetch } from '../services/guarded-fetch';
+import { patientFetch } from '../services/guarded-fetch';
 import type { ModelAdapter } from './adapter';
 import { AnthropicAdapter, listAnthropicModels } from './anthropic';
 import { CompatibleAdapter, listCompatibleModels } from './compatible';
@@ -49,7 +49,7 @@ export const PROVIDER_BACKENDS: Record<ModelProvider, ProviderBackend> = {
   },
   compatible: {
     // The address is an admin's choice, so the server is reached through the address check.
-    createAdapter: ({ apiKey, baseUrl, defaultModel }) => new CompatibleAdapter({ apiKey, baseUrl, defaultModel, fetch: guardedFetch as typeof fetch }),
+    createAdapter: ({ apiKey, baseUrl, defaultModel }) => new CompatibleAdapter({ apiKey, baseUrl, defaultModel, fetch: patientFetch as typeof fetch }),
     listModels: listCompatibleModels,
   },
 };
