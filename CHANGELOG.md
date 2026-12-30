@@ -5,7 +5,7 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
-## Unreleased
+## 0.8.3 (2026-12-29)
 
 ### Fixes
 
@@ -26,6 +26,19 @@ are called out here.
 - **A request too long for the AI server says what to do.** Ollama's usual
   context length is too short for writing workflows. The message, the settings
   page and the technical guide now say how to raise it.
+- **The workflow builder can draft approval reminders and time limits.** It
+  was never told that an approval can remind people, stop waiting after a time
+  or pass to someone else, so a request such as "if nobody approves within 2
+  days, close it" could not be drafted reliably.
+- **Replies say how the AI read a request in a sentence of its own.** Emails,
+  chat replies and the web inbox set the AI's own sentence inside another one,
+  which read badly.
+
+### Security
+
+- **A dependency with a known vulnerability is replaced.** The library that
+  writes Excel files pulled in minimatch 10 (GHSA-c859-jr93-m5j4). Other
+  dependencies are updated too.
 
 ## 0.8.2 (2026-12-12)
 
