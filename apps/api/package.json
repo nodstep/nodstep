@@ -37,7 +37,7 @@
     "imapflow": "^2.12.2",
     "json-logic-js": "^2.0.5",
     "mailauth": "^8.2.1",
-    "mailparser": "^3.15.4",
+    "mailparser": "^3.15.14",
     "mammoth": "1.13.1",
     "nodemailer": "^10.6.6",
     "openai": "^7.72.0",
