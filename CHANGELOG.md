@@ -5,6 +5,16 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## 0.8.4 (2026-12-30)
+
+### Security
+
+- **Dependencies with known vulnerabilities are updated.** The library that
+  reads emails no longer pulls in domutils, which could use too much CPU or
+  overflow on deeply nested HTML (GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr
+  and four more). hono (GHSA-fchq-xxfc-3c5m) and minimatch
+  (GHSA-p9q2-3w37-w9wr) move to fixed versions.
+
 ## 0.8.3 (2026-12-29)
 
 ### Fixes
