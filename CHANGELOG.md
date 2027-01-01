@@ -5,16 +5,21 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
-## Unreleased
+## 0.9.0 (2027-01-01)
 
-### Added
+### New and changed
 
 - **xAI (Grok)** can be used as the AI provider. Save an xAI key under
   Admin → Settings → AI model, then choose Grok models for the default
   model, the tiers or single steps, beside the other providers' models. Grok
   models are sent text and images, not PDF files: a step that reads PDFs
   needs a Claude, GPT or Gemini model.
-- `docker-compose.yml` has a new optional setting, `XAI_API_KEY`.
+
+### Upgrading
+
+- Nothing needs action. `docker-compose.yml` has a new optional setting,
+  `XAI_API_KEY`. It is usually set in the web interface instead.
+- Chat channel packages built for 0.8.0 or later keep working.
 
 ## 0.8.4 (2026-12-30)
 
