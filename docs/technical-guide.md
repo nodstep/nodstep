@@ -278,7 +278,7 @@ triggers reject `UPDATE`, `DELETE` and `TRUNCATE`.
 | --- | --- |
 | Docker with Docker Compose | For the supported installation. To [install without Docker](#install-without-docker), Node.js 22.19 or later and PostgreSQL 16 or later instead. |
 | Git | To obtain the source. |
-| An Anthropic, OpenAI or Google Gemini API key, or an OpenAI-compatible server such as Ollama | Needed for AI features. Usage is billed by the provider. |
+| An Anthropic, OpenAI, Google Gemini or xAI API key, or an OpenAI-compatible server such as Ollama | Needed for AI features. Usage is billed by the provider. |
 | Memory and disk | Modest: one Node.js process for the API server, one for the worker, and PostgreSQL. Files are stored in the database, so plan disk space for attachments. |
 
 ### Quick start with Docker Compose
@@ -761,10 +761,11 @@ overrides a variable; a dash means environment only.
 
 | Variable | Default | UI section | Meaning |
 | --- | --- | --- | --- |
-| `MODEL_PROVIDER` | `anthropic` | AI model | `anthropic`, `openai`, `gemini` or `compatible`. `mock` gives fixed sample answers, for automated tests; it is not offered in the web UI. |
+| `MODEL_PROVIDER` | `anthropic` | AI model | `anthropic`, `openai`, `gemini`, `xai` or `compatible`. `mock` gives fixed sample answers, for automated tests; it is not offered in the web UI. |
 | `ANTHROPIC_API_KEY` | unset | AI model | Anthropic API key. |
 | `OPENAI_API_KEY` | unset | AI model | OpenAI API key. |
 | `GEMINI_API_KEY` | unset | AI model | Google Gemini API key, from Google AI Studio. |
+| `XAI_API_KEY` | unset | AI model | xAI API key, for Grok models, from console.x.ai. |
 | `OPENAI_COMPATIBLE_BASE_URL` | unset | AI model | Address of an OpenAI-compatible server, such as `http://host.docker.internal:11434/v1` for Ollama. See [OpenAI-compatible servers](#openai-compatible-servers). |
 | `OPENAI_COMPATIBLE_API_KEY` | unset | AI model | That server's API key, if it needs one. |
 | `DEFAULT_MODEL` | provider's most capable model | AI model | Model used when a step names none. |
@@ -1826,7 +1827,8 @@ process.
 ### Providers and selection
 
 Nodstep calls Anthropic (Claude), OpenAI (GPT) or Google (Gemini) through their
-official SDKs, and any server that speaks OpenAI's Chat Completions API through
+official SDKs. xAI (Grok) speaks OpenAI's Responses API and any
+OpenAI-compatible server its Chat Completions API, so both are called through
 OpenAI's SDK.
 The provider, keys and models are set under **Admin → Settings → AI model**,
 where a key can be tested and the providers' model lists fetched. Each
@@ -1837,7 +1839,7 @@ the key is checked each time the server starts.
 | Setting | Meaning |
 | --- | --- |
 | Provider | The provider in use. |
-| Default model | Used when a step names none. Unset: the provider's most capable model (`claude-opus-5-5`, `gpt-6.2-astra` or `gemini-4-carbon`; an OpenAI-compatible server has none, so one of its models is chosen). |
+| Default model | Used when a step names none. Unset: the provider's most capable model (`claude-opus-5-5`, `gpt-6.2-astra`, `gemini-4-carbon` or `grok-4.7`; an OpenAI-compatible server has none, so one of its models is chosen). |
 | Allocator model | The model that reads requests and chooses the workflow. Unset: the default model. |
 | Workflow builder model | The model that writes workflows from a description, and the changes asked of them. Unset: the default model. |
 | Tiers 1 to 5 | Models that AI steps select with `"model": "tier-<n>"`. Changing a tier's model changes every step on that tier without editing workflows. An empty tier means the default model. |
@@ -1847,6 +1849,12 @@ A step that names a model by name is sent to that model's provider, so one
 workflow can use several providers; each one's key must then be saved.
 The worker fetches the providers' model lists once a day and warns about
 retired models in use.
+
+Grok models are sent text and images, never PDF files: xAI reads a PDF only
+after it is stored in its file service, which Nodstep does not use. A step
+that reads PDFs needs a Claude, GPT or Gemini model. The costs shown for Grok
+models are those of requests under 200,000 tokens; xAI charges twice as much
+for longer ones.
 
 ### OpenAI-compatible servers
 
@@ -1934,7 +1942,8 @@ Self-hosting Nodstep does not mean model processing happens locally: data sent
 to the provider is processed under that provider's terms. With Google Gemini,
 use a key from a Google Cloud project with billing set up: Google's terms let it
 use what is sent on the free tier to improve its products. Nodstep asks Google
-not to log its requests (`store: false`), as it asks OpenAI not to store them. Every step's full
+not to log its requests (`store: false`), as it asks OpenAI and xAI not to store them
+for later retrieval; xAI says it still keeps requests for 30 days for auditing, and does not train on them. Every step's full
 prompt and response is kept in the step's trace (the text of files from other
 systems is named in the trace rather than stored there).
 

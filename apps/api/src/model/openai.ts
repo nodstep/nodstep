@@ -141,9 +141,10 @@ function withFiles(request: CompleteRequest): OpenAI.Responses.ResponseInputItem
   );
 }
 
-function toModelError(err: unknown): ModelError {
+/** What went wrong in a call made with OpenAI's SDK, to OpenAI or to another provider that speaks its API. */
+export function toModelError(err: unknown, provider = 'OpenAI'): ModelError {
   if (err instanceof OpenAI.AuthenticationError) {
-    return new ModelError('provider', 'The OpenAI API key is missing or invalid.', false, { cause: err });
+    return new ModelError('provider', `The ${provider} API key is missing or invalid.`, false, { cause: err });
   }
   if (err instanceof OpenAI.RateLimitError) {
     return new ModelError('provider', 'The model provider is rate limiting requests.', true, { cause: err });

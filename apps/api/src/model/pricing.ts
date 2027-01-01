@@ -19,6 +19,11 @@ const PRICES: Record<string, [number, number]> = {
   'gemini-3.8-flash': [0.75, 3.75],
   'gemini-3.6-flash': [0.75, 3.75],
   'gemini-3.5-flash-lite': [0.3, 2.5],
+  // From xAI's models page, 1 January 2027, for requests under 200,000 tokens; longer ones cost twice as much.
+  'grok-4.7': [2, 6],
+  'grok-4.6': [2, 6],
+  'grok-4.5': [2, 6],
+  'grok-4.3': [1.25, 2.5],
 };
 
 /** Cost in US dollars, or null when the model's price is not known. */

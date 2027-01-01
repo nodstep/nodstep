@@ -14,6 +14,7 @@ import { CompatibleAdapter, listCompatibleModels } from './compatible';
 import { GeminiAdapter, listGeminiModels } from './gemini';
 import type { Listing } from './listing';
 import { listOpenAIModels, OpenAIAdapter } from './openai';
+import { listXaiModels, XaiAdapter } from './xai';
 
 /** What a provider is called with: its key, and for a server such as Ollama, its address. */
 export interface Connection {
@@ -46,6 +47,10 @@ export const PROVIDER_BACKENDS: Record<ModelProvider, ProviderBackend> = {
   gemini: {
     createAdapter: ({ apiKey, defaultModel }) => new GeminiAdapter({ apiKey, defaultModel }),
     listModels: ({ apiKey }, fetchFn) => listGeminiModels(apiKey ?? '', fetchFn),
+  },
+  xai: {
+    createAdapter: ({ apiKey, defaultModel }) => new XaiAdapter({ apiKey, defaultModel }),
+    listModels: ({ apiKey }, fetchFn) => listXaiModels(apiKey ?? '', fetchFn),
   },
   compatible: {
     // The address is an admin's choice, so the server is reached through the address check.
