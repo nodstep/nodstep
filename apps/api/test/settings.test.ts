@@ -42,11 +42,13 @@ beforeEach(async () => {
   config.ANTHROPIC_API_KEY = undefined;
   config.OPENAI_API_KEY = undefined;
   config.GEMINI_API_KEY = undefined;
+  config.XAI_API_KEY = undefined;
   config.OPENAI_COMPATIBLE_API_KEY = undefined;
   config.OPENAI_COMPATIBLE_BASE_URL = undefined;
   delete process.env.OPENAI_COMPATIBLE_BASE_URL;
   delete process.env.OPENAI_API_KEY;
   delete process.env.GEMINI_API_KEY;
+  delete process.env.XAI_API_KEY;
   await resetDb();
   await refreshSettings();
 });
@@ -218,11 +220,11 @@ describe('the Settings page', () => {
       provider: 'anthropic',
       defaultModel: 'claude-sonnet-5-5',
       hasKey: true,
-      keys: { anthropic: true, openai: false, gemini: false, compatible: false },
-      ready: { anthropic: true, openai: false, gemini: false, compatible: false },
+      keys: { anthropic: true, openai: false, gemini: false, xai: false, compatible: false },
+      ready: { anthropic: true, openai: false, gemini: false, xai: false, compatible: false },
       addresses: {},
       keyRefused: false,
-      refused: { anthropic: false, openai: false, gemini: false, compatible: false },
+      refused: { anthropic: false, openai: false, gemini: false, xai: false, compatible: false },
       refusalFallback: false,
       allocatorModel: '',
       builderModel: '',
@@ -434,7 +436,7 @@ describe('the Settings page', () => {
     expect(JSON.stringify(row)).not.toContain('AIza-test');
 
     const unknown = await admin.call('PUT', '/api/settings/model', { defaultModel: 'llama-4' });
-    expect(errorOf(unknown)).toContain('Its name starts with claude-, gpt-, gemini- or compatible/.');
+    expect(errorOf(unknown)).toContain('Its name starts with claude-, gpt-, gemini-, grok- or compatible/.');
   });
 
   it('uses an OpenAI-compatible server, such as Ollama, by its address and with no key', async () => {
@@ -547,7 +549,7 @@ describe('the Settings page', () => {
 
     // Adding the other provider's key keeps this one.
     await admin.call('PUT', '/api/settings/model', { defaultModel: 'claude-opus-5-5', apiKeys: { anthropic: 'sk-ant-test-0123456789' } });
-    expect((await get()).model.keys).toEqual({ anthropic: true, openai: true, gemini: false, compatible: false });
+    expect((await get()).model.keys).toEqual({ anthropic: true, openai: true, gemini: false, xai: false, compatible: false });
     expect(config.OPENAI_API_KEY).toBe('sk-proj-test-0123456789');
   });
 

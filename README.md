@@ -115,7 +115,7 @@ outcome, such as:
 ## Get started
 
 You need Git and Docker with Docker Compose. AI features need an API key from
-Anthropic, OpenAI or Google Gemini, or an AI server that speaks OpenAI's API, such
+Anthropic, OpenAI, Google Gemini or xAI, or an AI server that speaks OpenAI's API, such
 as Ollama on your own computers; a provider bills model usage separately.
 
 ```bash
@@ -151,7 +151,7 @@ described in the [technical guide](docs/technical-guide.md).
 
 Nodstep runs on your own infrastructure, and its database stays there. AI
 steps send the information they need to the model provider chosen under
-**Admin → Settings → AI model** (Anthropic, OpenAI, Google Gemini, or an
+**Admin → Settings → AI model** (Anthropic, OpenAI, Google Gemini, xAI, or an
 OpenAI-compatible server such as Ollama or OpenRouter), where it is processed
 under that provider's terms. Choose processes and data accordingly.
 

@@ -100,6 +100,22 @@ export const PROVIDERS = {
     keyHelp:
       'Create a key in Google AI Studio at aistudio.google.com, under Get API key, and paste it here. Use a project with billing set up: on the free tier, Google may use what is sent to improve its products.',
   },
+  xai: {
+    name: 'xAI',
+    label: 'xAI (Grok)',
+    keySetting: 'XAI_API_KEY',
+    defaultModel: 'grok-4.7',
+    models: [
+      { id: 'grok-4.7', label: 'Grok 4.7 (most capable)' },
+      { id: 'grok-4.3', label: 'Grok 4.3 (costs less)' },
+    ],
+    // Grok's models are told apart by version only, so the newest one offered is the default.
+    families: [],
+    modelPrefix: 'grok-',
+    ownsModel: /^grok/i,
+    keyPlaceholder: 'xai-…',
+    keyHelp: 'Create a key in your xAI account at console.x.ai, under API keys, and paste it here. Grok models read text and images, not PDF files.',
+  },
   compatible: {
     name: 'OpenAI-compatible server',
     label: 'OpenAI-compatible server',

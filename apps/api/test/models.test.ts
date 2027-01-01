@@ -20,7 +20,7 @@ afterEach(() => {
 
 /** A router over two mock adapters, one per provider, recording which was asked. */
 function router() {
-  const adapters = { anthropic: new MockAdapter(), openai: new MockAdapter(), gemini: new MockAdapter(), compatible: new MockAdapter() };
+  const adapters = { anthropic: new MockAdapter(), openai: new MockAdapter(), gemini: new MockAdapter(), xai: new MockAdapter(), compatible: new MockAdapter() };
   const built: string[] = [];
   const route = new ProviderRouter('anthropic', (p) => (built.push(p), adapters[p] as ModelAdapter));
   return { route, adapters, built };
@@ -52,6 +52,7 @@ describe('the provider of a model', () => {
     expect(providerOfModel('gpt-6-luna')).toBe('openai');
     expect(providerOfModel('gpt-6.2-astra-2026-10-01')).toBe('openai');
     expect(providerOfModel('o3')).toBe('openai');
+    expect(providerOfModel('grok-4.7')).toBe('xai');
     expect(providerOfModel('llama-4')).toBeNull();
   });
 });
@@ -188,6 +189,43 @@ describe('the Gemini models listed', () => {
       reply({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }, 400)) as unknown as typeof fetch;
     const result = await fetchModels({ gemini: { apiKey: 'AIza-bad' } }, fake);
     expect(result.errors).toEqual([{ provider: 'gemini', error: 'The provider refused the API key.' }]);
+  });
+});
+
+describe('the Grok models listed', () => {
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+  it('are the main text models, newest first, without dated copies, previews or image models', async () => {
+    const asked: { url: string; headers: unknown }[] = [];
+    const at = (id: string, created: number) => ({ id, created, object: 'model', owned_by: 'xai' });
+    const fake = (async (url: string | URL, init?: RequestInit) => {
+      asked.push({ url: String(url), headers: init?.headers });
+      return reply({
+        object: 'list',
+        data: [
+          at('grok-4.3', 200), at('grok-4.7', 400), at('grok-4.6', 300), at('grok-5-beta', 500), at('grok-4.7-latest', 400),
+          at('grok-4.20-0309-reasoning', 100), at('grok-4.20-multi-agent-0309', 100), at('grok-imagine-image', 450), at('grok-imagine-video', 450),
+        ],
+      });
+    }) as typeof fetch;
+    const result = await fetchModels({ xai: { apiKey: 'xai-test' } }, fake);
+    expect(result.models).toEqual([
+      { id: 'grok-4.7', label: 'Grok 4.7', provider: 'xai' },
+      { id: 'grok-4.6', label: 'Grok 4.6', provider: 'xai' },
+      { id: 'grok-4.3', label: 'Grok 4.3', provider: 'xai' },
+    ]);
+    // A step may still name one that is not listed.
+    expect(result.offered.xai).toContain('grok-5-beta');
+    expect(bestModel(result.models, 'xai')).toBe('grok-4.7');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.url).toBe('https://api.grok.com/v1/models');
+    expect(JSON.stringify(asked[0]!.headers)).toContain('xai-test');
+  });
+
+  it('says plainly that xAI refused the key', async () => {
+    const fake = (async () => reply({ code: 'unauthenticated:bad-credentials', error: 'Incorrect API key provided.' }, 401)) as unknown as typeof fetch;
+    const result = await fetchModels({ xai: { apiKey: 'xai-bad' } }, fake);
+    expect(result.errors).toEqual([{ provider: 'xai', error: 'The provider refused the API key.' }]);
   });
 });
 

@@ -29,6 +29,7 @@ export { OpenAIAdapter } from './openai';
 export { keyRefused } from './key-check';
 export { PROVIDER_BACKENDS, type AdapterOptions, type Connection, type ProviderBackend } from './providers';
 export { CompatibleAdapter } from './compatible';
+export { XaiAdapter } from './xai';
 
 /**
  * What an adapter was built from. When the model settings change, in the
