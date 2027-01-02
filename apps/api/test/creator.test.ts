@@ -526,7 +526,7 @@ describe('step lists and diffs', () => {
     // Step summaries read as words: no {{…}} placeholders, and actions by their plain names when given.
     const named = stepList(WorkflowDefinitionSchema.parse(file('purchase-request.json').definition), { action: (n) => (n === 'notify_internal' ? 'Email people inside the company' : undefined) });
     expect(named.find((s) => s.id === 'ask_amount')!.detail).toBe('Information from the requester: How much will [item from step 1] cost?');
-    expect(named.find((s) => s.id === 'manager_approval')!.detail).toMatch(/^Approval by a business manager: \[the requester's name\] asks to buy \[item from step 1\]/);
+    expect(named.find((s) => s.id === 'manager_approval')!.detail).toMatch(/^Approval by the Manager group: \[the requester's name\] asks to buy \[item from step 1\]/);
     expect(named.find((s) => s.id === 'tell_auto')!.detail).toBe('Action: Email people inside the company, to the requester: “Your purchase is approved”');
     // Each step carries its exact definition, and a condition reads as words.
     const purchase = stepList(WorkflowDefinitionSchema.parse(file('purchase-request.json').definition));

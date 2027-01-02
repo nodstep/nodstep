@@ -5,7 +5,7 @@
  * from the same definition the engine runs.
  */
 import { tierOf } from './settings';
-import type { ActsAsYouDto, NextActionDto } from './index';
+import { roleLabel, type ActsAsYouDto, type NextActionDto } from './index';
 import { MAX_FOR_EACH, type Actor, type WorkflowNode } from './workflow';
 
 export interface ExplainNames {
@@ -246,7 +246,7 @@ const actorLabel = (actor: Actor): string =>
     : 'direct_manager' in actor
       ? "the requester's manager"
       : 'role' in actor
-        ? 'anyone in the group ' + actor.role.replace(/_/g, ' ')
+        ? 'anyone in the ' + roleLabel(actor.role) + ' group'
         : actor.user;
 
 function durationLabel(d: { minutes?: number; hours?: number; days?: number; workingDays?: number }): string {

@@ -13,6 +13,7 @@ are called out here.
   name shown changes, on existing installations too: its members, its rights
   and its internal name `business_manager`, which workflows use, stay the
   same. A group you renamed yourself keeps your name.
+  The steps of a workflow now name groups as the Groups page does.
 - Help texts that said a business manager adds workflows now say a system
   admin does, which is how it works.
 - The AI that writes workflows is told the names people see for the starting

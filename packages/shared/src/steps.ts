@@ -4,6 +4,7 @@
  * results, not graphs.
  */
 import { describeLogic, describeTemplate, fieldName } from './explain';
+import { roleLabel } from './index';
 import type { Actor, NodeType, WorkflowDefinition, WorkflowNode } from './workflow';
 
 export interface StepLine {
@@ -21,14 +22,15 @@ export interface StepLine {
   node: WorkflowNode;
 }
 
-const groupName = (name: string) => name.replace(/_/g, ' ');
+/** A group as people know it: "the Manager group", not its internal name. */
+const groupName = (name: string) => 'the ' + roleLabel(name) + ' group';
 const actorLabel = (actor: Actor): string =>
   'requester' in actor
     ? 'the requester'
     : 'direct_manager' in actor
       ? "the requester's manager (otherwise " + groupName(actor.otherwise) + ')'
       : 'role' in actor
-        ? 'a ' + groupName(actor.role) + (actor.otherwise ? ' (otherwise ' + groupName(actor.otherwise) + ')' : '')
+        ? groupName(actor.role) + (actor.otherwise ? ' (otherwise ' + groupName(actor.otherwise) + ')' : '')
         : actor.user;
 
 const clip = (text: string, max = 160) => (text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text);
