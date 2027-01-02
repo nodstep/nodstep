@@ -15,6 +15,20 @@ are called out here.
   same. A group you renamed yourself keeps your name.
 - Help texts that said a business manager adds workflows now say a system
   admin does, which is how it works.
+- The AI that writes workflows is told the names people see for the starting
+  groups, so a description can say "ask the Manager group".
+- The **Manager** chosen for a user is now called **Direct manager**, so it is
+  not mistaken for the Manager group.
+- Workflow definitions name the requester's manager as
+  `{"direct_manager": true, "otherwise": "<group>"}`, no longer as
+  `{"manager": true, ...}`.
+
+### Upgrading
+
+- Saved workflows are changed to `direct_manager` when the new version starts.
+  Nothing needs action, and workflow files with the old `manager` still load.
+  Back up the database first: version 0.9.0 and older cannot run the changed
+  workflows, so going back needs that backup.
 
 ## 0.9.0 (2027-01-01)
 

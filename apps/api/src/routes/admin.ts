@@ -102,14 +102,14 @@ async function readableChanges(tx: Tx, set: Partial<typeof users.$inferInsert>):
   const { managerId, ...rest } = set;
   if (managerId === undefined) return rest;
   const [manager] = managerId ? await tx.select({ email: users.email }).from(users).where(eq(users.id, managerId)) : [];
-  return { ...rest, manager: manager?.email ?? null };
+  return { ...rest, directManager: manager?.email ?? null };
 }
 
 async function checkManager(tx: Tx, managerId: string | null | undefined, userId: string | null): Promise<void> {
   if (!managerId) return;
-  if (managerId === userId) throw new HttpError(400, 'Manager: a person cannot be their own manager.');
+  if (managerId === userId) throw new HttpError(400, 'Direct manager: a person cannot be their own manager.');
   const [manager] = await tx.select({ id: users.id }).from(users).where(eq(users.id, managerId));
-  if (!manager) throw new HttpError(400, 'Manager: that user does not exist.');
+  if (!manager) throw new HttpError(400, 'Direct manager: that user does not exist.');
 }
 
 const GroupName = z.string().trim().min(1, 'Give the group a name.').max(60, 'Use at most 60 characters for the name.');

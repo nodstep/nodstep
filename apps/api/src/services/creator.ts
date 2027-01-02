@@ -5,6 +5,7 @@
  */
 import {
   MAX_FOR_EACH,
+  roleLabel,
   validateWorkflow,
   WorkflowDefinitionSchema,
   type WorkflowDefinition,
@@ -61,8 +62,8 @@ Every node has "id" (lower-case letters, digits, underscores), "name" (short, fo
   { "id", "name", "type": "action", "action": "<action name>", "params": { ... } }
   To do the same action once for each item of a list that an earlier node produced (each line of an order, each lot of a reception), add "forEach": "{{nodes.<id>.output.<list>}}" and read the current item in "params" as {{item}} or {{item.<field>}}. Later steps read the results at {{nodes.<this id>.output.items}} and their number at {{nodes.<this id>.output.count}}. The list may have at most ${MAX_FOR_EACH} items; a longer one stops the job. Only an action node can repeat, and it repeats one action: there is no other kind of loop.
 - "approval": a person approves, edits or rejects ("mode": "approve"), or supplies missing information ("mode": "provide_input").
-  { "id", "name", "type": "approval", "approver": { "requester": true } | { "role": "<group name>" } | { "user": "<email address>" } | { "manager": true, "otherwise": "<group name>" }, "mode": "approve", "title": "<the question>", "show": [{ "label": "...", "value": "{{path}}" }], "editable": "{{nodes.<ai id>.output}}" }
-  { "manager": true } asks the requester's own manager; "otherwise" is the group asked when the requester has no manager or their manager may not approve this workflow. Use it when the request says the requester's manager, boss or team leader decides.
+  { "id", "name", "type": "approval", "approver": { "requester": true } | { "role": "<group name>" } | { "user": "<email address>" } | { "direct_manager": true, "otherwise": "<group name>" }, "mode": "approve", "title": "<the question>", "show": [{ "label": "...", "value": "{{path}}" }], "editable": "{{nodes.<ai id>.output}}" }
+  { "direct_manager": true } asks the requester's own manager, called their direct manager; "otherwise" is the group asked when the requester has no manager or their manager may not approve this workflow. Use it when the request says the requester's manager, boss or team leader decides.
   { "user": "<email address>" } asks one named person, by their email address from the list of people. Use it only when the request names a person for that step ("Tom approves", "then Mary signs it off"); when it names a job or a team, use a group. Different steps may ask different people. If the request names someone who is not in the list, or a name that fits several people, set "possible" to false and say so in "reason".
   The requester never decides their own request in a step that asks a group, a named person or a manager, unless the step sets "requesterMayDecide": true.
   With "mode": "provide_input", give "inputSchema" (a JSON Schema object with flat properties) instead of "editable".
@@ -94,7 +95,7 @@ ${creatorHints().join('\n\n')}
 Constraints that code enforces:
 - Use only the actions listed. An action marked "write" must come after an approval (mode "approve") on every path, unless it is marked as one a rule lets run without an approval in this workflow.
 - A write action with "forEach" needs an approval (mode "approve") that comes after the node producing the list and before the action. Show the list in that approval ("show": [{ "label": "...", "value": "{{nodes.<id>.output.<list>}}" }]), so the approver sees everything that will be done.
-- Use only the groups listed for approvers (including "otherwise"), and only the people listed for a named approver.
+- Use only the groups listed for approvers (including "otherwise"), and only the people listed for a named approver. Some groups are listed with the name people see, as in: business_manager (people call it "Manager"). People use that name in what they ask for; in the definition, write only the group name before the brackets. "The Manager group" is that group; "the requester's manager" or "direct manager" is a person, asked with { "direct_manager": true }.
 - The model never chooses the path and is never given actions.`;
 
 const SYSTEM = `You are the workflow creator of Nodstep, a company's AI workplace. You write workflow definitions for people to approve. You do not run anything.
@@ -177,7 +178,8 @@ export async function draftWorkflow(model: ModelAdapter, request: DraftRequest):
         })
         .join('\n');
     })(),
-    groups: roleNames.join(', '),
+    // A starting group is stored under an internal name; people write the name they see.
+    groups: roleNames.map((name) => '- ' + name + (roleLabel(name) === name ? '' : ' (people call it "' + roleLabel(name) + '")')).join('\n'),
     people: people.map((p) => '- ' + p.name + ' <' + p.email + '>').join('\n') || '(none)',
     rules: ruleLines.join('\n') || '(none)',
   };

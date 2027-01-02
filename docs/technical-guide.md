@@ -1574,7 +1574,7 @@ refused, including `$schema`.
         "id": "decide",
         "type": "approval",
         "name": "Manager decision",
-        "approver": { "manager": true, "otherwise": "business_manager" },
+        "approver": { "direct_manager": true, "otherwise": "business_manager" },
         "mode": "approve",
         "title": "{{requester.name}} asks for {{nodes.read.output.item}}",
         "show": [{ "label": "Reason", "value": "{{nodes.read.output.reason}}" }],
@@ -1713,7 +1713,7 @@ themselves, see [Files in a reply](#files-in-a-reply).
 | `{ "role": "<group>", "otherwise": "<group>"? }` | Members of a group, by internal name. `otherwise` is asked when nobody but the requester is in the group. |
 | `{ "user": "name@example.com" }` | One named user. |
 | `{ "requester": true }` | The job's requester. |
-| `{ "manager": true, "otherwise": "<group>" }` | The requester's manager (set under **Admin → Users**). `otherwise` is required and is asked when there is no usable manager or the manager may not approve this workflow. |
+| `{ "direct_manager": true, "otherwise": "<group>" }` | The requester's manager (**Direct manager** under **Admin → Users**). Written `"manager"` up to 0.9.0; that spelling is still read. `otherwise` is required and is asked when there is no usable manager or the manager may not approve this workflow. |
 
 Every group named in an `approver` or `escalateTo` must exist when the workflow
 is saved.

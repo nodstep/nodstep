@@ -32,18 +32,26 @@ export type Duration = z.infer<typeof DurationSchema>;
  * "otherwise" names the group asked instead when nobody else can: the
  * requester has no manager, their manager may not approve this workflow, or
  * the group asked holds nobody but the requester.
+ *
+ * Up to 0.9.0 "direct_manager" was written "manager". That is still read, so a
+ * workflow file saved then still loads, and always becomes "direct_manager".
  */
 export const ActorSchema = z.union([
   z.object({ role: z.string().min(1), otherwise: z.string().min(1).optional() }).strict(),
   z.object({ user: z.string().email() }).strict(),
   z.object({ requester: z.literal(true) }).strict(),
-  z.object({ manager: z.literal(true), otherwise: z.string().min(1) }).strict(),
+  z.object({ direct_manager: z.literal(true), otherwise: z.string().min(1) }).strict(),
+  z
+    .object({ manager: z.literal(true), otherwise: z.string().min(1) })
+    .strict()
+    .meta({ deprecated: true, description: 'The old spelling of "direct_manager".' })
+    .transform(({ otherwise }) => ({ direct_manager: true as const, otherwise })),
 ]);
 export type Actor = z.infer<typeof ActorSchema>;
 
 /** The groups an actor names: the group asked, and the "otherwise" group. */
 export const actorGroups = (actor: Actor): string[] =>
-  'role' in actor ? [actor.role, ...(actor.otherwise ? [actor.otherwise] : [])] : 'manager' in actor ? [actor.otherwise] : [];
+  'role' in actor ? [actor.role, ...(actor.otherwise ? [actor.otherwise] : [])] : 'direct_manager' in actor ? [actor.otherwise] : [];
 
 const JsonObject = z.record(z.string(), z.unknown());
 

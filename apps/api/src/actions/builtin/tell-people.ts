@@ -18,7 +18,8 @@ const actorParam = {
     role: { type: 'string' },
     user: { type: 'string' },
     requester: { const: true },
-    manager: { const: true },
+    direct_manager: { const: true },
+    manager: { const: true, description: 'The old spelling of direct_manager. Write direct_manager.' },
     otherwise: { type: 'string' },
   },
   additionalProperties: false,
@@ -35,7 +36,7 @@ async function tellPeople(params: Record<string, unknown>, identity: ActionIdent
   const named = (Array.isArray(params.to) ? params.to : [params.to]).map((given) => {
     const parsed = ActorSchema.safeParse(given);
     if (!parsed.success) {
-      throw new StepError('"to" names people as {"requester": true}, {"role": "<group>"}, {"user": "<their email>"} or {"manager": true, "otherwise": "<group>"}. Not: ' + JSON.stringify(given) + '.');
+      throw new StepError('"to" names people as {"requester": true}, {"role": "<group>"}, {"user": "<their email>"} or {"direct_manager": true, "otherwise": "<group>"}. Not: ' + JSON.stringify(given) + '.');
     }
     return parsed.data as Actor;
   });
@@ -88,7 +89,7 @@ export const tellPeopleAction: BuiltinAction = {
       {
         name: 'to',
         required: true,
-        about: 'Who, as approvers are named: {"requester": true}, {"role": "warehouse"}, {"user": "sam@example.com"} or {"manager": true, "otherwise": "managers"}. Or a list of them.',
+        about: 'Who, as approvers are named: {"requester": true}, {"role": "warehouse"}, {"user": "sam@example.com"} or {"direct_manager": true, "otherwise": "managers"}. Or a list of them.',
       },
       { name: 'subject', required: true, about: 'A short heading: the email subject, or the first line in the chat app. The job number is added in front.' },
       { name: 'message', required: true, about: 'What to say.' },

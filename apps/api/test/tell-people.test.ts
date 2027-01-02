@@ -113,6 +113,12 @@ const labelsMail = (email: string) => mailTo(email).filter((m) => /Labels for RC
 /* ---------- Tests ---------- */
 
 describe('Tell people', () => {
+  it.each(['direct_manager', 'manager'])('tells the direct manager, or the otherwise group, when written as "%s"', async (key) => {
+    const id = await start({ [key]: true, otherwise: 'business_manager' });
+    await goOn();
+    expect((await told(id)).told).toEqual([{ email: 'boss@acme.test', via: 'email' }]);
+  });
+
   it('tells each person where they are told, with the files: Slack if linked, otherwise email', async () => {
     const id = await start([{ requester: true }, { role: 'business_manager' }, { user: 'sam@acme.test' }]);
     await goOn();
