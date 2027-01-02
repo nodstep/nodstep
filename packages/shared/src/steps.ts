@@ -25,7 +25,7 @@ const groupName = (name: string) => name.replace(/_/g, ' ');
 const actorLabel = (actor: Actor): string =>
   'requester' in actor
     ? 'the requester'
-    : 'manager' in actor
+    : 'direct_manager' in actor
       ? "the requester's manager (otherwise " + groupName(actor.otherwise) + ')'
       : 'role' in actor
         ? 'a ' + groupName(actor.role) + (actor.otherwise ? ' (otherwise ' + groupName(actor.otherwise) + ')' : '')

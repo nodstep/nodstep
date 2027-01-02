@@ -271,7 +271,7 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
       )}
       <p className="muted">
         What people may do comes from their groups, set up under Groups: which workflows they may start, and whose steps they may approve. A
-        system admin may do everything, including managing users, groups and settings, and writing workflows and rules. Workflow steps that ask "the requester's manager" go to the person chosen as Manager here.
+        system admin may do everything, including managing users, groups and settings, and writing workflows and rules. Workflow steps that ask "the requester's manager" go to the person chosen as Direct manager here.
       </p>
 
       {draft && (
@@ -293,7 +293,7 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
               )}
             </label>
             <label>
-              Manager (optional)
+              Direct manager (optional)
               <select value={draft.managerId} onChange={(e) => setDraft({ ...draft, managerId: e.target.value })}>
                 <option value="">None</option>
                 {users
@@ -373,7 +373,7 @@ export function UsersPage({ meId, onSelfChange }: { meId: string; onSelfChange: 
             <th>Email</th>
             <th>System admin</th>
             <th>Groups</th>
-            <th>Manager</th>
+            <th>Direct manager</th>
             <th>Status</th>
             <th>Connectors</th>
             <th>Access expires</th>

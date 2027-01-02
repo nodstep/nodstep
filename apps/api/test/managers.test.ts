@@ -3,11 +3,14 @@
  * requester's manager, an "otherwise" group, and the rule that a requester
  * does not decide their own request unless the step allows it.
  */
+import { readFileSync } from 'node:fs';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AuditEntryDto, InboxItemDto, JobDto, JobSummaryDto, MeDto, RoleDto, UserDto, WorkflowDto } from '@nodstep/shared';
 import { buildApp } from '../src/app';
-import { pool } from '../src/db/client';
+import { db, pool } from '../src/db/client';
+import { workflowVersions } from '../src/db/schema';
 import { Engine } from '../src/engine/engine';
 import { MockAdapter } from '../src/model';
 import { Client, company, resetDb } from './helpers';
@@ -79,7 +82,7 @@ describe('managers', () => {
     expect((await admin.patch('/api/users/' + ids.mei, { managerId: null })).body).toMatchObject({ managerId: null });
     // The audit log names the manager by email, not by id.
     const updates = ((await admin.get('/api/audit-log')).body as AuditEntryDto[]).filter((e) => e.action === 'user.updated');
-    expect(updates.map((e) => (e.detail as { changes: { manager?: string | null } }).changes.manager)).toEqual([null, 'sam@acme.test']);
+    expect(updates.map((e) => (e.detail as { changes: { directManager?: string | null } }).changes.directManager)).toEqual([null, 'sam@acme.test']);
     // Only what changed is listed: the expiry date was not touched.
     expect(updates.every((e) => !('expiresAt' in (e.detail as { changes: object }).changes))).toBe(true);
     // The person sees their manager on their account page.
@@ -88,7 +91,7 @@ describe('managers', () => {
   });
 
   it("asks the requester's manager, or the otherwise group when the manager may not approve", async () => {
-    const id = await workflow({ manager: true, otherwise: 'business_manager' });
+    const id = await workflow({ direct_manager: true, otherwise: 'business_manager' });
     await admin.patch('/api/users/' + ids.mei, { managerId: ids.sam });
 
     // Sam is Mei's manager but may not approve, so the step asks the Manager group, and the job says why.
@@ -113,7 +116,7 @@ describe('managers', () => {
   });
 
   it('skips a manager whose access has expired, before the worker disables them', async () => {
-    const id = await workflow({ manager: true, otherwise: 'business_manager' });
+    const id = await workflow({ direct_manager: true, otherwise: 'business_manager' });
     await approvers('Team leads', ['sam']);
     await admin.patch('/api/users/' + ids.mei, { managerId: ids.sam });
     await pool.query("update users set expires_at = now() - interval '1 minute' where id = $1", [ids.sam]);
@@ -122,7 +125,7 @@ describe('managers', () => {
   });
 
   it('asks the otherwise group when the requester has no manager', async () => {
-    const id = await workflow({ manager: true, otherwise: 'business_manager' });
+    const id = await workflow({ direct_manager: true, otherwise: 'business_manager' });
     const job = await start(mei, id);
     expect(await inbox(manager)).toHaveLength(1);
     expect(((await manager.get('/api/jobs/' + job)).body as JobDto).steps.find((s) => s.approval)!.approval!.approverWhy).toMatch(/ has no manager$/);
@@ -165,10 +168,37 @@ describe('the requester and their own request', () => {
   });
 });
 
+describe('the old spelling "manager"', () => {
+  const stored = async (id: string) => (await db.select().from(workflowVersions).where(eq(workflowVersions.workflowId, id)))[0]!;
+
+  it('is still read from a workflow written before the rename, and saved as "direct_manager"', async () => {
+    const id = await workflow({ manager: true, otherwise: 'business_manager' });
+    expect((await stored(id)).definition).toMatchObject({ nodes: [{ approver: { direct_manager: true, otherwise: 'business_manager' } }] });
+  });
+
+  it('is rewritten in saved versions by the migration, and nothing else is', async () => {
+    const id = await workflow({ requester: true });
+    const old = { manager: true, otherwise: 'business_manager' };
+    const text = 'Keep {"manager": true, "otherwise": "x"} and the manager.';
+    const definition = (who: object) => ({
+      schemaVersion: 1,
+      start: 'check',
+      nodes: [
+        { id: 'check', type: 'approval', name: 'Approve', approver: who, escalateTo: who, timeoutAfter: { days: 1 }, mode: 'approve', title: text },
+        { id: 'tell', type: 'action', name: 'Tell', action: 'tell_people', params: { to: [{ requester: true }, who], subject: 'manager', message: text } },
+      ],
+      edges: [{ from: 'check', to: 'tell', when: 'approved' }],
+    });
+    await db.update(workflowVersions).set({ definition: definition(old) }).where(eq(workflowVersions.workflowId, id));
+    await pool.query(readFileSync(new URL('../drizzle/0009_direct_manager.sql', import.meta.url), 'utf8'));
+    expect((await stored(id)).definition).toEqual(definition({ direct_manager: true, otherwise: 'business_manager' }));
+  });
+});
+
 describe('a workflow page', () => {
   it('says which groups may start the workflow and approve its steps, and warns about the groups its steps ask', async () => {
     await admin.post('/api/roles', { name: 'Empty', permissions: groups.staff!.permissions });
-    const id = await workflow({ manager: true, otherwise: 'Empty' });
+    const id = await workflow({ direct_manager: true, otherwise: 'Empty' });
     const page = (await admin.get('/api/workflows/' + id)).body as WorkflowDto;
     expect(page.access).toEqual({
       start: expect.arrayContaining(['Manager', 'Staff']),
@@ -210,7 +240,7 @@ describe('a workflow page', () => {
       definition: {
         schemaVersion: 1,
         start: 'check',
-        nodes: [{ id: 'check', type: 'approval', name: 'Approve', approver: { manager: true, otherwise: 'nobody_here' }, mode: 'approve', title: 'OK?' }],
+        nodes: [{ id: 'check', type: 'approval', name: 'Approve', approver: { direct_manager: true, otherwise: 'nobody_here' }, mode: 'approve', title: 'OK?' }],
         edges: [],
       },
     });

@@ -168,7 +168,7 @@ const inbox = async (client: Client) => (await client.get('/api/inbox')).body as
 const workflowList = async (client: Client) => (await client.get('/api/workflows')).body as WorkflowSummaryDto[];
 
 describe('a request that no workflow fits', () => {
-  it('starts nothing and drafts nothing: the requester is told a business manager can add a workflow', async () => {
+  it('starts nothing and drafts nothing: the requester is told a system admin can add a workflow', async () => {
     expect((await gateway.receive(raw('Please book a courier for two parcels to Kwun Tong.'))).disposition).toBe('no_workflow');
     expect(lastTo('mei@acme.test', /No workflow for this yet/).text).toContain('A system admin can add one.');
     // The creator is not asked, no workflow is made, nothing waits in the inbox.
@@ -194,6 +194,21 @@ describe('the workflow builder model', () => {
     } finally {
       config.BUILDER_MODEL = saved;
     }
+  });
+});
+
+describe('the names of groups', () => {
+  it('gives the creator the name people see beside the internal one, and accepts only the internal one', async () => {
+    expect((await admin.post('/api/roles', { name: 'Finance', permissions: { system: { admin: false }, workflows: { start: '*', approve: '*' }, actions: { read: '*', write: '*' }, jobs: { view: 'own' } } })).status).toBe(201);
+    const asking = (role: string) => ({ ...PLAN, nodes: PLAN.nodes.map((n) => (n.id === 'confirm' ? { ...n, approver: { role } } : n)) });
+    const names = ['Manager', 'business_manager'];
+    const answers = new MockAdapter(() => drafted(asking(names.shift()!)));
+    const { definition } = await draftWorkflow(answers, { brief: 'Book a courier. Ask the Manager group to confirm.' });
+    const [first, second] = answers.calls.map((c) => JSON.stringify(c.messages));
+    expect(first).toContain(JSON.stringify('- business_manager (people call it "Manager")').slice(1, -1));
+    expect(first).toContain('- Finance\\n');
+    expect(second).toContain('does not exist');
+    expect(definition.nodes.find((n) => n.id === 'confirm')).toMatchObject({ approver: { role: 'business_manager' } });
   });
 });
 

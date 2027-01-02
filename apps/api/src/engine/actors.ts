@@ -58,7 +58,7 @@ async function mayApprove(userId: string, job: JobRow): Promise<boolean> {
  * group is asked instead.
  */
 export async function resolveActor(actor: Actor, job: JobRow, withoutRequester = false): Promise<ResolvedActor> {
-  if ('manager' in actor) {
+  if ('direct_manager' in actor) {
     const [requester] = await db.select({ managerId: users.managerId }).from(users).where(eq(users.id, job.requesterUserId));
     const [manager] = requester?.managerId ? await db.select().from(users).where(eq(users.id, requester.managerId)) : [];
     const usable = manager && isUsable({ status: manager.status, expiresAt: manager.expiresAt?.toISOString() ?? null });

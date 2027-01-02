@@ -243,7 +243,7 @@ function describeValue(v: unknown, names: ExplainNames): string {
 const actorLabel = (actor: Actor): string =>
   'requester' in actor
     ? 'the requester'
-    : 'manager' in actor
+    : 'direct_manager' in actor
       ? "the requester's manager"
       : 'role' in actor
         ? 'anyone in the group ' + actor.role.replace(/_/g, ' ')

@@ -128,6 +128,24 @@
                       {
                         "type": "object",
                         "properties": {
+                          "direct_manager": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "otherwise": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "direct_manager",
+                          "otherwise"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
                           "manager": {
                             "type": "boolean",
                             "const": true
@@ -141,7 +159,9 @@
                           "manager",
                           "otherwise"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "deprecated": true,
+                        "description": "The old spelling of \"direct_manager\"."
                       }
                     ]
                   },
@@ -294,6 +314,24 @@
                       {
                         "type": "object",
                         "properties": {
+                          "direct_manager": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "otherwise": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "direct_manager",
+                          "otherwise"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
                           "manager": {
                             "type": "boolean",
                             "const": true
@@ -307,7 +345,9 @@
                           "manager",
                           "otherwise"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "deprecated": true,
+                        "description": "The old spelling of \"direct_manager\"."
                       }
                     ]
                   },
@@ -445,6 +485,24 @@
                       {
                         "type": "object",
                         "properties": {
+                          "direct_manager": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "otherwise": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "direct_manager",
+                          "otherwise"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
                           "manager": {
                             "type": "boolean",
                             "const": true
@@ -458,7 +516,9 @@
                           "manager",
                           "otherwise"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "deprecated": true,
+                        "description": "The old spelling of \"direct_manager\"."
                       }
                     ]
                   },

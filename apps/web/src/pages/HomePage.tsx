@@ -31,7 +31,7 @@ export function HomePage({ me }: { me: MeDto }) {
       <h1>{me.user.name}</h1>
       <p className="muted">
         Signed in as {me.user.email}. {me.user.isAdmin ? 'System admin. ' : ''}Groups: {me.user.roles.map((r) => roleLabel(r.name)).join(', ') || 'none'}.
-        {' '}Manager: {me.managerName ?? 'none'}.
+        {' '}Direct manager: {me.managerName ?? 'none'}.
       </p>
       <EmailSection me={me} />
       <ChatLinkSection />
