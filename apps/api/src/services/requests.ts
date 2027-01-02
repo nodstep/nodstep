@@ -102,7 +102,7 @@ export async function handleRequest(
   }
 
   if (allocation.decision === 'no_workflow') {
-    // No workflow fits: nothing starts. A business manager can add one.
+    // No workflow fits: nothing starts. A system admin can add one.
     await finish('no_workflow', { allocatorDecision: allocation });
     return { outcome: 'no_workflow', allocation };
   }

@@ -5,6 +5,17 @@ All notable changes to Nodstep are recorded in this file. The project follows
 minor release may include changes that need action when upgrading, and these
 are called out here.
 
+## Unreleased
+
+### Changed
+
+- The starting group **Business manager** is now called **Manager**. Only the
+  name shown changes, on existing installations too: its members, its rights
+  and its internal name `business_manager`, which workflows use, stay the
+  same. A group you renamed yourself keeps your name.
+- Help texts that said a business manager adds workflows now say a system
+  admin does, which is how it works.
+
 ## 0.9.0 (2027-01-01)
 
 ### New and changed

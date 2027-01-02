@@ -143,7 +143,7 @@ export function JobsPage({ showTests, mayStart }: { showTests: boolean; mayStart
               : !mayStart
                 ? 'No jobs yet. You do not start jobs; the jobs you are asked to decide appear here.'
                 : workflows.length === 0
-                ? 'No jobs yet, and no workflow can be started yet. A business manager adds workflows under Workflows. You can also ask the AI from your Inbox.'
+                ? 'No jobs yet, and no workflow can be started yet. A system admin adds workflows under Workflows. You can also ask the AI from your Inbox.'
                 : 'No jobs yet. Start one with New job, or ask the AI from your Inbox.'}
         </p>
       )}

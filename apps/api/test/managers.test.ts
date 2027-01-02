@@ -91,7 +91,7 @@ describe('managers', () => {
     const id = await workflow({ manager: true, otherwise: 'business_manager' });
     await admin.patch('/api/users/' + ids.mei, { managerId: ids.sam });
 
-    // Sam is Mei's manager but may not approve, so the step asks the Business manager group, and the job says why.
+    // Sam is Mei's manager but may not approve, so the step asks the Manager group, and the job says why.
     const first = await start(mei, id);
     expect(await inbox(sam)).toEqual([]);
     expect(await inbox(manager)).toHaveLength(1);
@@ -171,8 +171,8 @@ describe('a workflow page', () => {
     const id = await workflow({ manager: true, otherwise: 'Empty' });
     const page = (await admin.get('/api/workflows/' + id)).body as WorkflowDto;
     expect(page.access).toEqual({
-      start: expect.arrayContaining(['Business manager', 'Staff']),
-      approve: ['Business manager'],
+      start: expect.arrayContaining(['Manager', 'Staff']),
+      approve: ['Manager'],
     });
     expect(page.checks).toEqual(['Step "Approve the leave" asks the group "Empty", which has nobody in it.']);
 
@@ -190,7 +190,7 @@ describe('a workflow page', () => {
       permissions: { ...groups.staff!.permissions, workflows: { start: [], approve: [id] } },
     });
     const page = (await admin.get('/api/workflows/' + id)).body as WorkflowDto;
-    expect(page.access.approve).toEqual(expect.arrayContaining(['Business manager', 'Deciders']));
+    expect(page.access.approve).toEqual(expect.arrayContaining(['Manager', 'Deciders']));
     expect(page.access.start).not.toContain('Deciders');
   });
 

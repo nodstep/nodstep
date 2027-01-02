@@ -527,7 +527,7 @@ export class Gateway {
         await reply(
           anyWorkflow ? 'No workflow for this yet' : 'Nothing was started',
           anyWorkflow
-            ? [said('There is no workflow for this yet, so nothing was started.'), '', 'A business manager can add one.']
+            ? [said('There is no workflow for this yet, so nothing was started.'), '', 'A system admin can add one.']
             : [said('None of the workflows you may start handles this, so nothing was started.'), '', 'If you should be able to, ask a system admin.'],
         );
         return { disposition: 'no_workflow' };

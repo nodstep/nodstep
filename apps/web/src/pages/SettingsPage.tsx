@@ -163,13 +163,13 @@ export function SettingsPage({ installing = false, onFinished }: { installing?: 
           {settings.todo.includes('model') ? (
             <p>
               Next, connect an AI model under Settings. Until then, asking the AI, writing and testing workflows and starting jobs are turned
-              off. Then try Nodstep under Workflows: describe a workflow of your own. You are a business manager
-              as well as the system admin, so you can do this yourself.
+              off. Then try Nodstep under Workflows: describe a workflow of your own. As the system admin,
+              you can do this yourself.
             </p>
           ) : (
             <p>
               Next, try Nodstep. Under Workflows, describe a workflow of your own, and use Test run to see each
-              step. You are a business manager as well as the system admin, so you can do this yourself. Then invite your colleagues.
+              step. As the system admin, you can do this yourself. Then invite your colleagues.
             </p>
           )}
           <div className="actions">

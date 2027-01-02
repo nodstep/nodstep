@@ -240,7 +240,7 @@ A new installation has two editable groups:
 
 | Group (internal name) | Permissions |
 | --- | --- |
-| Business manager (`business_manager`) | May start every workflow and approve its steps, may call every action, sees all jobs. |
+| Manager (`business_manager`) | May start every workflow and approve its steps, may call every action, sees all jobs. |
 | Staff (`staff`) | May start every workflow, may call every action (writes still need an approval), own jobs only. New users join it by default. |
 
 Workflow definitions name groups by their internal name, for example
@@ -500,7 +500,7 @@ already finished. Restarting the API server writes the code again until
 **Finish** is pressed.
 
 The wizard creates the system admin account (who is also added to the
-Business manager group), then offers the AI model, email, and address and
+Manager group), then offers the AI model, email, and address and
 time zone. The address the browser used becomes the saved web address. Email
 can be skipped with **Skip this step**; the installer closes when **Finish** is
 pressed on the last step, and the setup code is then deleted.
