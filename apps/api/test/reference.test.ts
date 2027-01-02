@@ -432,7 +432,7 @@ describe('the reference workflows', () => {
     });
     expect(byId.extract!.tokens).not.toBeNull();
     expect(byId.over_limit).toMatchObject({ outcome: 'false', rules: [{ summary: 'manager_limit = 5000' }] });
-    expect(byId.manager_approval!.approval).toMatchObject({ approver: 'Business manager', decision: 'approved', decidedBy: 'Bo Boss', comment: 'OK.' });
+    expect(byId.manager_approval!.approval).toMatchObject({ approver: 'Manager', decision: 'approved', decidedBy: 'Bo Boss', comment: 'OK.' });
     expect(byId.tell_approved).toMatchObject({
       input: { to: ['mei@acme.test', 'accounts@acme.test'] },
       output: { sent: true },

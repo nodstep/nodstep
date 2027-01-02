@@ -144,7 +144,7 @@ function AskPanel() {
         <p className="callout note">
           {result.limited ? 'None of the workflows you may start handles this, so nothing was started.' : 'There is no workflow for this yet, so nothing was started.'}{' '}
           {readingSentence('The AI', result.interpretation)}{' '}
-          {result.limited ? 'If you should be able to, ask a system admin.' : 'A business manager can add one under Workflows.'}
+          {result.limited ? 'If you should be able to, ask a system admin.' : 'A system admin can add one under Workflows.'}
         </p>
       )}
       {result?.outcome === 'not_a_job' && <p className="callout note">That does not look like a request for work, so nothing was started.</p>}

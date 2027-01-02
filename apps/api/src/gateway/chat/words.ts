@@ -37,7 +37,7 @@ export function outcomeLines(result: RequestOutcome, anyWorkflow: boolean): Chat
         [
           anyWorkflow ? 'There is no workflow for this yet, so nothing was started.' : 'None of the workflows you may start handles this, so nothing was started.',
           reading,
-          anyWorkflow ? 'A business manager can add one.' : 'If you should be able to, ask a system admin.',
+          anyWorkflow ? 'A system admin can add one.' : 'If you should be able to, ask a system admin.',
         ]
           .filter(Boolean)
           .join(' '),

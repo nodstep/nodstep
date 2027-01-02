@@ -170,7 +170,7 @@ const workflowList = async (client: Client) => (await client.get('/api/workflows
 describe('a request that no workflow fits', () => {
   it('starts nothing and drafts nothing: the requester is told a business manager can add a workflow', async () => {
     expect((await gateway.receive(raw('Please book a courier for two parcels to Kwun Tong.'))).disposition).toBe('no_workflow');
-    expect(lastTo('mei@acme.test', /No workflow for this yet/).text).toContain('A business manager can add one.');
+    expect(lastTo('mei@acme.test', /No workflow for this yet/).text).toContain('A system admin can add one.');
     // The creator is not asked, no workflow is made, nothing waits in the inbox.
     expect(model.calls.filter((c) => c.system?.startsWith('You are the workflow creator'))).toHaveLength(0);
     expect((await workflowList(manager)).map((w) => w.name)).toEqual(['Leave request']);

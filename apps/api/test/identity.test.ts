@@ -54,7 +54,7 @@ describe('first-run setup', () => {
     const { admin } = await setUpAdmin();
     const me = (await admin.get('/api/me')).body;
     expect(me.user.email).toBe(ADMIN.email);
-    // A system admin, and in the Business manager group so the example workflows' approvals reach them.
+    // A system admin, and in the Manager group so the example workflows' approvals reach them.
     expect(me.user.isAdmin).toBe(true);
     expect(me.user.roles.map((r: { name: string }) => r.name)).toEqual(['business_manager']);
     // A system admin may do everything, with or without groups.
@@ -402,13 +402,13 @@ describe('roles and permissions', () => {
 
     const notice = testOutbox.find((m) => m.subject === 'Access changed: mei@acme.test');
     expect(notice?.to).toEqual(expect.arrayContaining(['admin@acme.test', 'second@acme.test']));
-    expect(notice?.text).toContain('After: Business manager, Staff');
+    expect(notice?.text).toContain('After: Manager, Staff');
     expect(await auditActions(admin)).toContain('user.roles_changed');
 
     // Making someone a system admin is told the same way.
     testOutbox.length = 0;
     await admin.patch(`/api/users/${mei.id}`, { isAdmin: true });
-    expect(testOutbox.find((m) => m.subject === 'Access changed: mei@acme.test')?.text).toContain('After: System admin, Business manager, Staff');
+    expect(testOutbox.find((m) => m.subject === 'Access changed: mei@acme.test')?.text).toContain('After: System admin, Manager, Staff');
     expect(await auditActions(admin)).toContain('user.made_admin');
   });
 

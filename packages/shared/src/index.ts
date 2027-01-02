@@ -82,7 +82,7 @@ export const ROLE_STAFF = 'staff';
  */
 export const DEFAULT_ROLES: Record<string, { label: string; permissions: Permissions; isDefault?: boolean }> = {
   [ROLE_BUSINESS_MANAGER]: {
-    label: 'Business manager',
+    label: 'Manager',
     permissions: {
       system: { admin: false },
       workflows: { start: '*', approve: '*' },

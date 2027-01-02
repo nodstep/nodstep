@@ -173,7 +173,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       if (taken) throw new HttpError(409, 'A user with this email already exists. Use a different address.');
       const [user] = await tx.insert(users).values({ email, name: body.name, passwordHash, isAdmin: true }).returning();
       if (!user) throw new Error('Setup failed to create the first admin');
-      // Also in the Business manager group, so approvals sent to that group reach
+      // Also in the Manager group, so approvals sent to that group reach
       // whoever sets Nodstep up and tries it.
       const [managerRole] = await tx.select().from(roles).where(eq(roles.name, ROLE_BUSINESS_MANAGER));
       if (managerRole) await tx.insert(userRoles).values({ userId: user.id, roleId: managerRole.id });
