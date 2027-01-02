@@ -1548,7 +1548,7 @@ refused, including `$schema`.
 ```json
 {
   "name": "Equipment request",
-  "description": "A member of staff asks for equipment; a business manager decides.",
+  "description": "A member of staff asks for equipment; their direct manager decides.",
   "triggerExamples": ["Could I have a second monitor for my desk?"],
   "definition": {
     "schemaVersion": 1,
@@ -1799,7 +1799,7 @@ parameters and examples, is on the **Actions** page.
 | Action | Title | Class | Purpose |
 | --- | --- | --- | --- |
 | `notify_internal` | Email people inside the company | read | Emails users and company addresses from the AI mailbox. Refuses any outside address. Attachments: request files, job files, spreadsheets, Word documents, calendar invites, text files. |
-| `tell_people` | Tell people | read | Tells people inside the company something, named as actors (group, user, requester, manager). Nodstep chooses the channel: the requester hears back the way they asked; others in the chat app if linked, otherwise email. Same attachments as email. |
+| `tell_people` | Tell people | read | Tells people inside the company something, named as actors (group, user, requester, direct manager). Nodstep chooses the channel: the requester hears back the way they asked; others in the chat app if linked, otherwise email. Same attachments as email. |
 | `send_email` | Email people outside the company | write | Emails anyone, including people outside the company. Needs an approval and `OUTSIDE_EMAIL=on`; connector files go outside only where that connector allows it. |
 | `download_file` | Download a file | read | Downloads a file from a link another system gave and keeps it with the job. Only from the named connector's allowed hosts; the connector must be named literally, not through a template. |
 | `make_file` | Make a file | read | Makes a spreadsheet, CSV, Word document, calendar invite or text file from the job's data and keeps it with the job, so a later step can give it to another system. |
